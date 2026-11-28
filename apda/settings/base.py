@@ -416,7 +416,7 @@ NAV_MENU_LEFT = [
     },
     {
         "name": "Logout",
-        "url": "/auth/logout/",
+        "url": "/accounts/logout/",
         "validators": ["menu_generator.validators.is_authenticated"],
     },
 ]
