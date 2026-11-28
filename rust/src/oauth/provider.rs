@@ -55,7 +55,9 @@ impl OAuth {
         Ok(Self {
             token,
             authorize: base.join("oauth/authorize")?,
-            profile: base.join("oauth/me")?,
+            // WordPress redirects the slashless profile URL. Request its canonical
+            // URL directly so API requests can keep redirects disabled.
+            profile: base.join("oauth/me/")?,
             http: reqwest::Client::builder()
                 .timeout(Duration::from_secs(30))
                 .redirect(reqwest::redirect::Policy::none())
@@ -190,7 +192,7 @@ mod tests {
     use super::*;
     use axum::{
         Json, Router,
-        http::{HeaderMap, header},
+        http::{HeaderMap, StatusCode, header},
         routing::{get, post},
     };
     use serde_json::json;
@@ -226,6 +228,15 @@ mod tests {
             )
             .route(
                 "/oauth/me",
+                get(|| async {
+                    (
+                        StatusCode::MOVED_PERMANENTLY,
+                        [(header::LOCATION, "/oauth/me/")],
+                    )
+                }),
+            )
+            .route(
+                "/oauth/me/",
                 get(|headers: HeaderMap| async move {
                     assert_eq!(headers[header::AUTHORIZATION], "Bearer fixture-access");
                     Json(json!({

@@ -5131,27 +5131,38 @@ print(session.session_key)
 
 
 def assert_session_nav(driver, servers):
-    cookie = django_session()
-    try:
-        for server in servers:
+    for server in servers:
+        cookie = django_session()
+        try:
             driver.get(f"http://{HOST}:{server.port}/games/")
             driver.add_cookie({"name": "sessionid", "value": cookie})
             driver.refresh()
             nav = driver.find_element("tag name", "nav").get_attribute("textContent")
             assert "My Account" in nav
             assert "Django Admin" in nav
-            assert "Logout" in nav
             assert "Sign in to play." not in driver.find_element("tag name", "body").text
+            logout = driver.find_element("xpath", "//nav//a[normalize-space(.) = 'Logout']")
+            if not logout.is_displayed():
+                driver.find_element("css selector", "nav .navbar-toggler").click()
+                WebDriverWait(driver, 10).until(lambda _: logout.is_displayed())
+            logout.click()
+            assert urlsplit(driver.current_url).path == "/accounts/logout/", (server.name, driver.current_url)
+            assert driver.get_cookie("sessionid")["value"] == cookie
+            document = driver.find_element("tag name", "html")
+            driver.find_element("css selector", 'form[action="/accounts/logout/"] button[type="submit"]').click()
+            WebDriverWait(driver, 10).until(document_replaced(document))
+            assert urlsplit(driver.current_url).path == "/", (server.name, driver.current_url)
+            assert driver.get_cookie("sessionid") is None, server.name
+        finally:
             driver.delete_cookie("sessionid")
-    finally:
-        code = """
+            code = """
 import sys
 from django import setup
 setup()
 from django.contrib.sessions.backends.db import SessionStore
 SessionStore().delete(sys.stdin.read().strip())
 """
-        subprocess.run([str(ROOT / "venv/bin/python"), "-c", code], input=cookie, text=True, check=True)
+            subprocess.run([str(ROOT / "venv/bin/python"), "-c", code], input=cookie, text=True, check=True)
 
 
 def import_payload(fixture):
@@ -5234,7 +5245,11 @@ class OAuthProvider(BaseHTTPRequestHandler):
                 "speaker_results": [{"division": "varsity", "place": 1, "debater":
                     {"name": "Fixture First", "school": {"apda_id": 7}}}],
             })
-        elif location.path == "/oauth/me" and self.headers.get("Authorization") == "Bearer fixture-token":
+        elif location.path == "/oauth/me":
+            self.send_response(301)
+            self.send_header("Location", "/oauth/me/")
+            self.end_headers()
+        elif location.path == "/oauth/me/" and self.headers.get("Authorization") == "Bearer fixture-token":
             self.reply(self.server.oauth_profile)
         else:
             self.send_error(404)
