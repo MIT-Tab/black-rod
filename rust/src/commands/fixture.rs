@@ -121,6 +121,7 @@ fn sanitize(
 ) {
     match model {
         "core.user" => {
+            fields.insert("grid_incognito_key".to_owned(), Value::Null);
             let names = &examples.first_names;
             fields.insert("first_name".to_owned(), json!(names[index % names.len()]));
             fields.insert(

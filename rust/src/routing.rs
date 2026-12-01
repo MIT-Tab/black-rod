@@ -280,6 +280,10 @@ pub fn app(state: AppState) -> Router {
         .route("/games/", get(web::show))
         .route("/immaculate-grid/", get(immaculate::daily))
         .route(
+            "/immaculate-grid/incognito/",
+            axum::routing::post(immaculate::incognito),
+        )
+        .route(
             "/immaculate-grid/guess/",
             axum::routing::post(immaculate::guess),
         )

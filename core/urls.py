@@ -52,6 +52,7 @@ urlpatterns = [
     path("stats/", views.stats, name="stats"),
     path("games/", TemplateView.as_view(template_name="core/games.html"), name="games"),
     path("immaculate-grid/", immaculate_grid_views.grid, name="immaculate_grid"),
+    path("immaculate-grid/incognito/", immaculate_grid_views.incognito, name="immaculate_grid_incognito"),
     path("immaculate-grid/guess/", immaculate_grid_views.guess, name="immaculate_grid_guess"),
     path("immaculate-grid/infinite/", immaculate_grid_views.infinite_grid, name="immaculate_grid_infinite"),
     path("immaculate-grid/infinite/guess/", immaculate_grid_views.infinite_guess,
@@ -59,7 +60,7 @@ urlpatterns = [
     path("immaculate-grid/search/", immaculate_grid_views.search, name="immaculate_grid_search"),
     path("immaculate-grid/answers/", immaculate_grid_views.answers, name="immaculate_grid_answers"),
     path("immaculate-grid/leaderboard/", immaculate_grid_views.leaderboard, name="immaculate_grid_leaderboard"),
-    path("immaculate-grid/leaderboard/<int:player_id>/", immaculate_grid_views.player_board,
+    path("immaculate-grid/leaderboard/<slug:player_key>/", immaculate_grid_views.player_board,
          name="immaculate_grid_player_board"),
     path("core/schools/", school_views.SchoolListView.as_view(), name="school_list"),
     path(

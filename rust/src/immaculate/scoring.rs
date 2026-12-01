@@ -6,7 +6,7 @@ use serde_json::{Value, json};
 
 pub(super) const WIDTH: usize = 3;
 pub(super) const CELLS: usize = WIDTH * WIDTH;
-const EXTRA_GUESS_PENALTY: i64 = 5;
+const WRONG_GUESS_PENALTY: i64 = 5;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Guess {
@@ -139,6 +139,7 @@ pub(super) fn missed(guesses: &[Guess]) -> BTreeMap<usize, Vec<&Guess>> {
 #[derive(Clone, Copy, Serialize)]
 pub(super) struct Score {
     pub(super) attempts: usize,
+    pub(super) finished: bool,
     pub(super) rarity: i64,
     pub(super) penalty: i64,
     pub(super) best: Option<i64>,
@@ -150,9 +151,11 @@ pub(super) fn breakdown(guesses: &[Guess]) -> Score {
     let solved = solved(guesses);
     let scores = || solved.values().filter_map(|guess| guess.score);
     let rarity = scores().sum();
-    let penalty = guesses.len().saturating_sub(CELLS) as i64 * EXTRA_GUESS_PENALTY;
+    let penalty =
+        guesses.iter().filter(|guess| guess.score.is_none()).count() as i64 * WRONG_GUESS_PENALTY;
     Score {
         attempts: guesses.len(),
+        finished: solved.len() == CELLS,
         rarity,
         penalty,
         best: scores().max(),
@@ -260,13 +263,16 @@ mod tests {
     }
 
     #[test]
-    fn counts_only_solved_squares_and_penalizes_extra_guesses() {
+    fn counts_only_solved_squares_and_penalizes_every_wrong_guess() {
         let mut guesses = vec![guess(0, 1, Some(52)), guess(2, 2, Some(22))];
-        guesses.extend((3..=10).map(|id| guess(3, id, None)));
+        assert_eq!(breakdown(&guesses).penalty, 0);
+        guesses.push(guess(3, 11, None));
+        assert_eq!(breakdown(&guesses).penalty, 5);
+        guesses.extend((3..=9).map(|id| guess(3, id, None)));
         let score = breakdown(&guesses);
         assert_eq!(
             (score.attempts, score.rarity, score.penalty, score.score),
-            (10, 74, 5, 69)
+            (10, 74, 40, 34)
         );
         assert_eq!((score.best, score.worst), (Some(52), Some(22)));
         assert_eq!(solved(&guesses).len(), 2);

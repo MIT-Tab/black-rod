@@ -118,9 +118,10 @@
 ^/immaculate\-grid/\z
 ^/immaculate\-grid/answers/\z
 ^/immaculate\-grid/guess/\z
+^/immaculate\-grid/incognito/\z
 ^/immaculate\-grid/infinite/\z
 ^/immaculate\-grid/infinite/guess/\z
-^/immaculate\-grid/leaderboard/(?P<player_id>[0-9]+)/\z
+^/immaculate\-grid/leaderboard/(?P<player_key>[-a-zA-Z0-9_]+)/\z
 ^/immaculate\-grid/leaderboard/\z
 ^/immaculate\-grid/search/\z
 ^/llm/\z

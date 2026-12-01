@@ -255,10 +255,10 @@ def _record_partnership(catalog, careers, members, affiliations, placing, partne
                 careers[person].partner_schools.add(affiliations[partner_profile])
 
 
-def _record_team_results(day, catalog, careers, schools, affiliations, teams, redacted, profile_ids=None):
+def _record_team_results(day, catalog, careers, schools, affiliations, teams, profile_ids=None):
     partners = defaultdict(lambda: defaultdict(set))
     rows = TeamResult.objects.filter(
-        tournament__date__lte=day, team__synthetic=False, hidden_from_debaters__isnull=True
+        tournament__date__lte=day, team__synthetic=False
     ).values_list(
         "team_id", "place", "type_of_place", "tournament__season", "tournament__date",
         "tournament__host_id", "tournament__qual_type", "tournament_id",
@@ -268,8 +268,7 @@ def _record_team_results(day, catalog, careers, schools, affiliations, teams, re
     for team, place, division, season, event_day, host, kind, tournament_id in rows.iterator():
         members = teams[team]
         placing = place > 0
-        if team not in redacted:
-            _record_partnership(catalog, careers, members, affiliations, placing, partners, tournament_id)
+        _record_partnership(catalog, careers, members, affiliations, placing, partners, tournament_id)
         hybrid = len({affiliations[pk] for pk in members if pk in affiliations}) > 1
         for pk in members:
             person = catalog.aliases[pk]
@@ -279,7 +278,7 @@ def _record_team_results(day, catalog, careers, schools, affiliations, teams, re
             if not placing:
                 continue
             _placing_clues(catalog, person, place, host, kind, schools, event_day, tournament_id)
-            if hybrid and team not in redacted:
+            if hybrid:
                 catalog.add("hybrid", "Placed on a hybrid team", person, occurrences=(tournament_id,))
             if division == TeamResult.VARSITY and year is not None:
                 career.varsity_seasons.add(year)
@@ -295,7 +294,7 @@ def _record_team_results(day, catalog, careers, schools, affiliations, teams, re
 
 def _record_speaker_results(day, catalog, careers, schools, affiliations, profile_ids=None):
     rows = SpeakerResult.objects.filter(
-        tournament__date__lte=day, place__gt=0, hidden_from_profile=False, debater__in=Debater.objects.all()
+        tournament__date__lte=day, place__gt=0, debater__in=Debater.objects.all()
     ).values_list(
         "debater_id", "place", "tie", "type_of_place", "tournament__season",
         "tournament__date", "tournament__host_id", "tournament__qual_type", "tournament_id",
@@ -341,7 +340,7 @@ def _record_qual_points(year, catalog, careers):
             careers[person].record_points("QUAL", season, points)
 
 
-def _record_standings(year, catalog, careers, teams, redacted, profile_ids=None):
+def _record_standings(year, catalog, careers, teams, profile_ids=None):
     if profile_ids is None:
         _record_qual_points(year, catalog, careers)
 
@@ -353,7 +352,7 @@ def _record_standings(year, catalog, careers, teams, redacted, profile_ids=None)
             lookup = "debater_id__in" if award == "SOTY" else "team__debaters__in"
             rows = rows.filter(**{lookup: profile_ids}).distinct()
         for pk, season, place, points in rows.iterator():
-            members = (pk,) if award == "SOTY" else (() if pk in redacted else teams[pk])
+            members = (pk,) if award == "SOTY" else teams[pk]
             for member in members:
                 person = catalog.aliases.get(member)
                 if person is None:
@@ -424,7 +423,7 @@ def _years_before(day, years):
     return day.replace(year=year, day=min(day.day, monthrange(year, day.month)[1]))
 
 
-def _record_round_attendance(day, careers, aliases, teams, redacted_pairs):
+def _record_round_attendance(day, careers, aliases, teams):
     rounds = visible_canonical_rounds(
         Round.objects.filter(tournament__date__lte=day).exclude(victor__in=(Round.UNKNOWN, Round.BYE))
     )
@@ -432,13 +431,12 @@ def _record_round_attendance(day, careers, aliases, teams, redacted_pairs):
         rounds.values_list("tournament_id", "opp_id")
     )
     for tournament_id, team_id in entries.iterator():
-        if (team_id, tournament_id) not in redacted_pairs:
-            for pk in teams.get(team_id, ()):
-                careers[aliases[pk]].attended_tournaments.add(tournament_id)
+        for pk in teams.get(team_id, ()):
+            careers[aliases[pk]].attended_tournaments.add(tournament_id)
 
 
 def load_catalog(day, progress_topics=(), review_guesses=None):
-    """Load public records, optionally limited to the people in a completed square's guess history."""
+    """Load competition records, optionally limited to the people in a completed square's guess history."""
     year = day.year - (day.month < 8)
     schools = _schools()
     aliases, careers, affiliations = _profiles(year, schools)
@@ -448,21 +446,17 @@ def load_catalog(day, progress_topics=(), review_guesses=None):
         review_people = {aliases.get(guess.get("debater_id"), guess["person"]) for guess in review_guesses}
         profile_ids = {pk for pk, person in aliases.items() if person in review_people}
     teams = _team_members()
-    redacted_pairs = set(
-        TeamResult.objects.filter(hidden_from_debaters__isnull=False).values_list("team_id", "tournament_id")
-    )
-    redacted = {team_id for team_id, _ in redacted_pairs}
     partners = _record_team_results(
-        day, catalog, careers, schools, affiliations, teams, redacted, profile_ids=profile_ids,
+        day, catalog, careers, schools, affiliations, teams, profile_ids=profile_ids,
     )
     _record_speaker_results(day, catalog, careers, schools, affiliations, profile_ids=profile_ids)
-    _record_standings(year, catalog, careers, teams, redacted, profile_ids=profile_ids)
+    _record_standings(year, catalog, careers, teams, profile_ids=profile_ids)
     if profile_ids is not None:
         for person in review_people & careers.keys():
             _career_clues(catalog, person, careers[person], schools)
         return catalog
 
-    _record_round_attendance(day, careers, aliases, teams, redacted_pairs)
+    _record_round_attendance(day, careers, aliases, teams)
     hidden = hidden_people()
     cutoff = _years_before(day, DEBATER_ACTIVITY_YEARS)
     for person, career in careers.items():

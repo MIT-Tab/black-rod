@@ -5,14 +5,14 @@ from uuid import uuid4
 from django import forms
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
-from django.db.models import Case, Value, When
+from django.db.models import Case, Q, Value, When
 from django.db.models.functions import Concat, Lower, Trim
-from django.http import Http404, HttpResponseForbidden, JsonResponse
+from django.http import Http404, HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from core.models import Debater, ImmaculateGridBoard, ImmaculateGridPlay
+from core.models import Debater, ImmaculateGridBoard, ImmaculateGridPlay, User
 from core.utils.debater_aliases import load_linked_debater_ids
 from core.utils.immaculate_grid.boards import (
     GRID_WIDTH, GUESS_LIMIT, NoCompatibleBoard, build_board, clues_visible, daily_board, game_date,
@@ -100,20 +100,37 @@ def _correct_answers(board, guesses):
 @require_GET
 def grid(request):
     day = game_date()
+    incognito_enabled = bool(request.user.grid_incognito_key)
     try:
         board = daily_board(day)
     except NoCompatibleBoard as exc:
         logger.warning("%s", exc)
-        return render(request, "immaculate_grid/grid.html", {"day": day}, status=503)
+        return render(request, "immaculate_grid/grid.html", {"day": day, "incognito_enabled": incognito_enabled}, status=503)
     play = ImmaculateGridPlay.objects.filter(board=board, user=request.user).first()
     guesses = play.guesses if play else []
     today, week, week_days = rankings(day, request.user.pk)
     return render(request, "immaculate_grid/grid.html", {
         **_grid_context(board, guesses),
+        "incognito_enabled": incognito_enabled,
         "today_leaders": today[:3],
         "week_leaders": week[:3],
         "week_days": week_days,
     })
+
+
+@never_cache
+@login_required
+@require_POST
+def incognito(request):
+    enabled = request.POST.get("incognito")
+    if enabled not in ("on", "off"):
+        return HttpResponseBadRequest()
+    user = User.objects.filter(pk=request.user.pk)
+    if enabled == "on":
+        user.filter(grid_incognito_key__isnull=True).update(grid_incognito_key=uuid4().hex)
+    else:
+        user.update(grid_incognito_key=None)
+    return redirect(GRID_URL)
 
 
 def _grid_context(board, guesses, *, infinite=False):
@@ -198,7 +215,7 @@ def leaderboard(request):
 @never_cache
 @login_required
 @require_GET
-def player_board(request, player_id):
+def player_board(request, player_key):
     today = game_date()
     try:
         day = date.fromisoformat(request.GET.get("day", today.isoformat()))
@@ -213,7 +230,10 @@ def player_board(request, player_id):
         viewer = ImmaculateGridPlay.objects.filter(board=board, user=request.user).only("guesses").first()
         if viewer is None or len(solved_guesses(viewer.guesses)) != GUESS_LIMIT:
             return HttpResponseForbidden("Solve all nine squares on today's board to view other players' boards.")
-    play = get_object_or_404(ImmaculateGridPlay.objects.select_related("user"), board=board, user_id=player_id)
+    player = Q(user__grid_incognito_key=player_key)
+    if player_key.isascii() and player_key.isdecimal() and len(player_key) <= 19:
+        player |= Q(user_id=int(player_key), user__grid_incognito_key__isnull=True)
+    play = get_object_or_404(ImmaculateGridPlay.objects.select_related("user"), player, board=board)
     if not play.guesses:
         return redirect("core:immaculate_grid_leaderboard")
     correct = _correct_answers(board, play.guesses)

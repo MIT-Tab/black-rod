@@ -93,8 +93,8 @@ class ImmaculateGridTests(TestCase):
         self.assertContains(response, "Immaculate Grid (Beta)")
         self.assertContains(response, '<span class="immaculate-beta">Beta</span>', html=True)
         assert response.context["attempts"] == 2
-        assert response.context["score"] == 60
-        assert response.context["penalty"] == 0
+        assert response.context["score"] == 55
+        assert response.context["penalty"] == 5
         assert response.context["solved"] == 1
 
     def test_daily_progress_is_per_account_and_old_board_forms_expire(self):
@@ -110,8 +110,8 @@ class ImmaculateGridTests(TestCase):
         assert len(self._progress()) == 10
         response = self.client.get(self.grid_url)
         assert response.context["rarity"] == 60
-        assert response.context["penalty"] == 5
-        assert response.context["score"] == 55
+        assert response.context["penalty"] == 45
+        assert response.context["score"] == 15
         self._guess(self.alias, 1, 10)
         assert len(self._progress()) == 10
 
@@ -124,7 +124,7 @@ class ImmaculateGridTests(TestCase):
         self._guess(self.answer, 0, 0)
         assert ImmaculateGridPlay.objects.count() == 2
 
-    def test_old_nine_guess_games_resume_and_extra_misses_also_cost_five_points(self):
+    def test_saved_games_charge_for_each_miss_and_allow_correct_guesses_after_nine(self):
         previous = [
             {"cell": 0, "person": f"d{index}", "name": "Previous guess", "score": None}
             for index in range(1000, 1009)
@@ -135,8 +135,8 @@ class ImmaculateGridTests(TestCase):
         self._guess(self.answer, 0, 10)
         response = self.client.get(self.grid_url)
         assert len(self._progress()) == 11
-        assert response.context["score"] == 50
-        assert response.context["penalty"] == 10
+        assert response.context["score"] == 10
+        assert response.context["penalty"] == 50
 
     def test_share_results_gives_square_scores_and_hides_guessed_names(self):
         self.client.force_login(self.player)
@@ -146,8 +146,8 @@ class ImmaculateGridTests(TestCase):
         share = response.context["share_results"]
         assert "2026-11-18" in share
         assert "🟪 60 | ⬜ — | ⬜ —\n⬜ — | ⬜ — | ⬜ —\n⬜ — | ⬜ — | ⬜ —" in share
-        assert "1/9 solved · 60 points" in share
-        assert "2 guesses · 0 penalty points" in share
+        assert "1/9 solved · 55 points" in share
+        assert "2 guesses · 5 penalty points" in share
         assert self.answer.name not in share and self.miss.name not in share
         self.assertContains(response, f'data-play-url="{self.grid_url}"')
 
@@ -261,7 +261,7 @@ class ImmaculateGridTests(TestCase):
         self.client.force_login(self.other)
         assert self.client.get(self.answers_url, lookup).status_code == 403
 
-    def test_answer_review_explains_placement_and_season_shortfalls_from_public_records(self):
+    def test_answer_review_explains_shortfalls_using_profile_hidden_results(self):
         self._finish_grid()
         host = School.objects.create(name="Near Miss Host")
         older, recent, hidden, future = [
@@ -284,10 +284,10 @@ class ImmaculateGridTests(TestCase):
         SpeakerResult.objects.create(tournament=future, debater=self.answer, place=1)
 
         placement = f"host:{host.pk}:4"
-        seasons = "speaks_seasons:3"
+        seasons = "speaks_seasons:4"
         person = self.identity
         self.board.rows[0] = {"key": placement, "label": "Semis or better at Near Miss Host"}
-        self.board.columns[0] = {"key": seasons, "label": "Varsity speaker awards in 3+ seasons"}
+        self.board.columns[0] = {"key": seasons, "label": "Varsity speaker awards in 4+ seasons"}
         self.board.clue_memberships = {placement: [], seasons: []}
         self.board.save(update_fields=["rows", "columns", "clue_memberships"])
         play = ImmaculateGridPlay.objects.get(user=self.player, board=self.board)
@@ -306,7 +306,7 @@ class ImmaculateGridTests(TestCase):
             {
                 "name": self.alias.name,
                 "matches": [False, False],
-                "details": ["Reached quarterfinals", "Varsity speaker awards in 2 seasons"],
+                "details": [None, "Varsity speaker awards in 3 seasons"],
             },
             {"name": self.miss.name, "matches": [False, False]},
         ]
@@ -315,7 +315,7 @@ class ImmaculateGridTests(TestCase):
         self.board.save(update_fields=["clue_memberships"])
         first_miss = self.client.get(self.answers_url, lookup).json()["misses"][0]
         assert first_miss["matches"] == [True, False]
-        assert first_miss["details"] == [None, "Varsity speaker awards in 2 seasons"]
+        assert first_miss["details"] == [None, "Varsity speaker awards in 3 seasons"]
 
     def test_square_best_below_fifty_shares_rare_label_in_grid_and_answer_review(self):
         self._finish_grid()
@@ -355,21 +355,26 @@ class ImmaculateGridTests(TestCase):
         self.client.force_login(self.player)
         preview = self.client.get(self.grid_url)
         assert [row["score"] for row in preview.context["today_leaders"]] == [53, 52, 51]
-        assert preview.context["week_leaders"][0]["score"] == 85
+        assert preview.context["week_leaders"][0]["score"] == 52
         full = self.client.get(leaderboard_url)
         assert len(full.context["today_leaders"]) == 5
         you = full.context["today_leaders"][-1]
-        assert you["is_viewer"] and you["rank"] == 5 and you["score"] == 15
-        assert (you["attempts"], you["penalty"], you["best"], you["worst"]) == (10, 5, 13, 7)
+        assert you["is_viewer"] and you["rank"] == 5 and you["score"] == -20
+        assert (you["attempts"], you["penalty"], you["best"], you["worst"]) == (10, 40, 13, 7)
         assert full.context["week_days"] == [monday, tuesday, self.day]
         leader, runner_up = full.context["week_leaders"][:2]
-        assert leader["daily_scores"] == [(monday, 70), (tuesday, None), (self.day, 15)]
-        assert runner_up["daily_scores"] == [(monday, None), (tuesday, 0), (self.day, 53)]
+        assert [(day, play["score"] if play else None) for day, play in leader["daily_scores"]] == [
+            (monday, None), (tuesday, None), (self.day, 52),
+        ]
+        assert [(day, play["score"] if play else None) for day, play in runner_up["daily_scores"]] == [
+            (monday, None), (tuesday, None), (self.day, 51),
+        ]
+        self.assertContains(full, "Incomplete")
         self.assertContains(full, 'class="table-primary"')
         self.assertContains(full, '<th scope="col" class="text-right">Worst square</th>', html=True)
         self.assertContains(full, f"?day={monday.isoformat()}")
         self.assertContains(full, f"?day={tuesday.isoformat()}")
-        self.assertContains(full, "0 points. View Leaderboard 3’s grid")
+        self.assertContains(full, "-5 points. View Leaderboard 3’s grid")
         self.assertNotContains(full, f"?day={self.day.isoformat()}")
         self.assertNotContains(full, f"?day={previous.date.isoformat()}")
 
@@ -393,6 +398,42 @@ class ImmaculateGridTests(TestCase):
         self.assertContains(response, "1 incorrect")
         self.assertNotContains(response, "immaculate-miss-names")
         self.assertNotContains(response, "data-cell=")
+
+    def test_incognito_preserves_scores_and_answers_without_exposing_the_player(self):
+        setting_url = reverse("core:immaculate_grid_incognito")
+        leaderboard_url = reverse("core:immaculate_grid_leaderboard")
+        public_url = reverse("core:immaculate_grid_player_board", args=(self.other.pk,))
+        self._finish_grid()
+        ImmaculateGridPlay.objects.create(board=self.board, user=self.other, guesses=[
+            {"cell": cell, "name": "Public correct answer", "score": 10} for cell in range(9)
+        ])
+
+        self.client.force_login(self.other)
+        self.assertRedirects(self.client.post(setting_url, {"incognito": "on"}), self.grid_url)
+        self.other.refresh_from_db()
+        key = self.other.grid_incognito_key
+        anonymous_url = reverse("core:immaculate_grid_player_board", args=(key,))
+        self.client.post(setting_url, {"incognito": "on"})
+        self.other.refresh_from_db()
+        assert self.other.grid_incognito_key == key
+
+        self.client.force_login(self.player)
+        leaderboard = self.client.get(leaderboard_url)
+        self.assertNotContains(leaderboard, self.other.username)
+        self.assertNotContains(leaderboard, public_url)
+        self.assertContains(leaderboard, anonymous_url)
+        self.assertContains(leaderboard, "Complete")
+        anonymous = leaderboard.context["today_leaders"][1]
+        assert (anonymous["name"], anonymous["score"], anonymous["finished"]) == ("Incognito", 90, True)
+        assert leaderboard.context["all_time_leaders"][1]["name"] == "Incognito"
+        self.assertContains(self.client.get(anonymous_url), "Public correct answer")
+        assert self.client.get(public_url).status_code == 404
+
+        self.client.force_login(self.other)
+        self.assertRedirects(self.client.post(setting_url, {"incognito": "off"}), self.grid_url)
+        self.client.force_login(self.player)
+        assert self.client.get(anonymous_url).status_code == 404
+        self.assertContains(self.client.get(public_url), self.other.username)
 
     def test_past_player_boards_require_login_and_stay_within_current_week(self):
         url = reverse("core:immaculate_grid_player_board", args=(self.other.pk,))
@@ -551,13 +592,16 @@ class ImmaculateGridTests(TestCase):
         )
         team = Team.objects.create(name="Fixture Team")
         team.debaters.add(self.answer, self.miss)
-        TeamResult.objects.create(tournament=tournament, team=team, place=1)
+        result = TeamResult.objects.create(tournament=tournament, team=team, place=1)
+        result.hidden_from_debaters.add(self.answer)
+        SpeakerResult.objects.create(tournament=tournament, debater=self.alias, place=1, hidden_from_profile=True)
         SOTY.objects.create(debater=self.alias, season="2024", place=8, points=12)
 
         catalog = load_catalog(self.day)
         assert catalog.clues[f"school:{school.pk}"].people == {self.identity}
         assert catalog.recent_people == {self.identity, f"d{self.miss.pk}"}
         assert catalog.clues[f"host:{school.pk}:1"].people == {self.identity, f"d{self.miss.pk}"}
+        assert catalog.clues["top_speaker"].people == {self.identity}
         assert catalog.clues["event:Nationals:1"].people == {self.identity, f"d{self.miss.pk}"}
         assert catalog.clues["event:Nationals:8"].label == "Quarters or better at Nationals"
         assert catalog.clues[f"host:{school.pk}:8"].label == "Quarters or better at a tournament hosted by Fixture University"
@@ -644,7 +688,7 @@ class ImmaculateGridTests(TestCase):
             Round.objects.create(gov=team, opp=other, tournament=tournament, victor=Round.GOV)
 
         catalog = load_catalog(self.day)
-        assert catalog.rarity[self.identity] == rarity_score(1, 0, 8, attended_tournaments=3)
+        assert catalog.rarity[self.identity] == rarity_score(1, 0, 8, attended_tournaments=4)
 
     def test_multi_host_clue_counts_varsity_semifinals_at_distinct_hosts_in_one_season(self):
         hosts = [School.objects.create(name=f"Placement Host {i}") for i in range(3)]
