@@ -54,8 +54,9 @@ jobs:
         uses: appleboy/ssh-action@v1.0.3
         env:
           FORUM_PROFILE_API_TOKEN: ${{ secrets.FORUM_PROFILE_API_TOKEN }}
+          DEPLOY_REVISION: ${{ github.sha }}
         with:
-          envs: FORUM_PROFILE_API_TOKEN
+          envs: FORUM_PROFILE_API_TOKEN,DEPLOY_REVISION
           host: ${{ secrets.SSH_HOST }}
           username: root
           key: ${{ secrets.SSH_KEY }}
@@ -63,6 +64,14 @@ jobs:
             # Shell-native failure handling preserves multiline Python heredocs.
             set -e
             cd /home/rodda/black-rod
+            # Rust reads Django's schema but does not run migrations at startup.
+            # Use the prepared release's revision before the host deploy activates it.
+            test "$(cat /var/lib/standings-rust/prepared/revision)" = "$DEPLOY_REVISION"
+            git fetch origin "$DEPLOY_REVISION"
+            git merge --ff-only "$DEPLOY_REVISION"
+            test "$(git rev-parse HEAD)" = "$DEPLOY_REVISION"
+            venv/bin/python -m pip install -r requirements.txt -c constraints.txt
+            ENV=production venv/bin/python manage.py migrate --noinput
             # Update only this integration's key before deploy.sh restarts Django.
             # Never print the token or the rest of the production configuration.
             if [ -n "${FORUM_PROFILE_API_TOKEN:-}" ] && ! venv/bin/python -c 'from dotenv import set_key'; then

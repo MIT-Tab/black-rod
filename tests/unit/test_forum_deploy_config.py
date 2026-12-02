@@ -1,4 +1,4 @@
-"""Exercise the deployment's credential writer without real credentials."""
+"""Exercise deployment migrations and credential updates without production access."""
 import os
 from pathlib import Path
 import subprocess
@@ -6,6 +6,7 @@ import shlex
 import sys
 import tempfile
 
+import pytest
 import yaml
 
 
@@ -52,38 +53,75 @@ def test_missing_or_invalid_secret_never_overwrites_config():
             assert path.read_text() == original
 
 
-def test_remote_deployment_script_handles_heredoc_and_stops_on_failure():
-    """Run the shell consumed by ssh-action, including its script_stop expansion."""
+@pytest.mark.parametrize(
+    "token,install_exit,migrate_exit,expected",
+    [("", 0, 0, 0), ("a" * 64, 0, 0, 0), ("bad-token", 0, 0, 1),
+     ("", 17, 0, 17), ("", 0, 23, 23)],
+)
+def test_remote_deployment_script_handles_heredoc_and_stops_on_failure(
+        token, install_exit, migrate_exit, expected):
+    """Exercise migration ordering and failure handling in the actual SSH script."""
     config = django_deploy_config()
-    for token, expected in (('a' * 64, 0), ('invalid', 1)):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            (root / 'venv/bin').mkdir(parents=True)
-            # CI installs dependencies only in the real test environment.
-            (root / 'venv/pyvenv.cfg').write_text(
-                f'home = {sys.base_prefix}/bin\ninclude-system-site-packages = false\n'
-            )
-            # A relocated Python symlink can lose its real virtualenv's packages.
-            # Execute the original interpreter path while preserving stdin/arguments.
-            launcher = root / 'venv/bin/python'
-            launcher.write_text('#!/bin/sh\nexec ' + shlex.quote(sys.executable) + ' "$@"\n')
-            launcher.chmod(0o700)
-            (root / '.env').write_text('UNCHANGED=keep\n')
-            deploy = root / 'deploy.sh'
-            deploy.write_text('#!/bin/sh\ntouch deployed\n')
-            deploy.chmod(0o700)
-            (root / 'install').write_text('#!/bin/sh\nexit 0\n')
-            (root / 'install').chmod(0o700)
-            script = config['script'].replace('/home/rodda/black-rod', directory)
-            if config.get('script_stop'):
-                # drone-ssh checks each line, even lines inside a heredoc.
-                check = 'DRONE_SSH_PREV_COMMAND_EXIT_CODE=$?; if [ $DRONE_SSH_PREV_COMMAND_EXIT_CODE -ne 0 ]; then exit $DRONE_SSH_PREV_COMMAND_EXIT_CODE; fi;'
-                script = '\n'.join(line + '\n' + check for line in script.splitlines())
-            result = subprocess.run(['bash', '-c', script], capture_output=True,
-                                    env={**os.environ, 'FORUM_PROFILE_API_TOKEN': token,
-                                         'DOT_ENV_FILE': str(root / '.env'),
-                                         'PATH': directory + os.pathsep + os.environ['PATH']})
-            assert result.returncode == expected, result.stderr.decode()
-            assert (root / 'deployed').exists() == (expected == 0)
-            assert result.stdout == b''
+    assert config.get('script_stop') is not True
+    assert 'DEPLOY_REVISION' in config['envs'].split(',')
+    with tempfile.TemporaryDirectory() as directory:
+        root = Path(directory)
+        binary = root / 'venv' / 'bin' / 'python'
+        binary.parent.mkdir(parents=True)
+        binary.write_text(
+            '#!/bin/sh\n'
+            'if [ "$1" = "-m" ]; then\n'
+            '  echo "$*" >> stages\n'
+            '  exit "$INSTALL_EXIT"\n'
+            'fi\n'
+            'if [ "$1" = "manage.py" ]; then\n'
+            '  echo "$ENV $*" >> stages\n'
+            '  exit "$MIGRATE_EXIT"\n'
+            'fi\n'
+            'exec ' + shlex.quote(sys.executable) + ' "$@"\n'
+        )
+        binary.chmod(0o700)
+        git = binary.parent / 'git'
+        git.write_text(
+            '#!/bin/sh\n'
+            'echo "git $*" >> stages\n'
+            'if [ "$1" = "rev-parse" ]; then echo "$DEPLOY_REVISION"; fi\n'
+        )
+        git.chmod(0o700)
+        revision = 'a' * 40
+        prepared = root / 'revision'
+        prepared.write_text(revision + '\n')
+        deploy = root / 'deploy.sh'
+        deploy.write_text('#!/bin/sh\necho activated >> stages\ntouch deployed\n')
+        deploy.chmod(0o700)
+        (root / '.env').write_text('UNCHANGED=keep\n')
+        script = config['script'].replace(
+            '/home/rodda/black-rod', shlex.quote(str(root)),
+        ).replace('/var/lib/standings-rust/prepared/revision', shlex.quote(str(prepared)))
+        script = script.split('install -m 644', 1)[0]
+        result = subprocess.run(
+            ['bash', '-c', script],
+            env={**os.environ, 'DOT_ENV_FILE': str(root / '.env'),
+                 'FORUM_PROFILE_API_TOKEN': token, 'DEPLOY_REVISION': revision,
+                 'INSTALL_EXIT': str(install_exit), 'MIGRATE_EXIT': str(migrate_exit),
+                 'PATH': str(binary.parent) + os.pathsep + os.environ['PATH']},
+            capture_output=True,
+        )
+        assert result.returncode == expected, result.stderr.decode()
+        assert (root / 'deployed').exists() == (expected == 0)
+        stages = (root / 'stages').read_text().splitlines()
+        assert stages[:4] == [
+            f'git fetch origin {revision}', f'git merge --ff-only {revision}',
+            'git rev-parse HEAD', '-m pip install -r requirements.txt -c constraints.txt',
+        ]
+        if not install_exit:
+            assert stages[4] == 'production manage.py migrate --noinput'
+        if expected == 0:
+            assert stages[-1] == 'activated'
+        expected_config = 'UNCHANGED=keep\n'
+        if token and expected == 0:
+            expected_config += f"FORUM_PROFILE_API_TOKEN='{token}'\n"
+        assert (root / '.env').read_text() == expected_config
+        assert result.stdout == b''
+        if token:
             assert token.encode() not in result.stderr
