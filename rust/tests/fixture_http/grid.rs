@@ -477,6 +477,96 @@ async fn completed_grid_review_uses_published_clues_and_explains_dated_near_miss
 }
 
 #[tokio::test]
+async fn completed_daily_grid_keeps_its_share_text_and_uses_the_same_rarity_in_review() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let player = support::create_user(&pool, "completed-grid-player").await;
+    let campus = school(&pool, "Completed Grid School").await;
+    let mut answers = Vec::new();
+    let mut aliases = BTreeMap::new();
+    let mut guesses = Vec::new();
+    for cell in 0..9 {
+        let name = format!("Completed Answer{}", cell + 1);
+        let person = profile(&pool, &name, campus, None).await;
+        let key = format!("d{person}");
+        let score = if cell == 0 { 35 } else { 60 };
+        answers.push(json!({(key.clone()):score}));
+        guesses
+            .push(json!({"cell":cell,"person":key,"debater_id":person,"name":name,"score":score}));
+        aliases.insert(person, key);
+    }
+    let day = grid_day().to_string();
+    let id = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
+         VALUES ($1,$2,$3,$4,$5,'{}') RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(&day)
+    .bind(json!(clues("Row")).to_string())
+    .bind(json!(clues("Column")).to_string())
+    .bind(json!(answers).to_string())
+    .bind(json!(aliases).to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let board = Board { date: day, id };
+    let review = format!("{GRID}answers/?day={}&board={id}&cell=0", board.date);
+    let app = support::router(pool.clone());
+    for path in [GRID, &review] {
+        let (status, headers, _) = support::send(&app, "GET", path, &[], "").await;
+        assert_eq!(status, StatusCode::FOUND, "{path}");
+        assert!(
+            headers[header::LOCATION]
+                .to_str()
+                .unwrap()
+                .starts_with("/auth/login?next="),
+            "{path}"
+        );
+    }
+    assert!(board.moves(&pool, player).await.is_empty());
+
+    sqlx::query("INSERT INTO core_immaculategridplay (board_id,user_id,guesses) VALUES ($1,$2,$3)")
+        .bind(id)
+        .bind(player)
+        .bind(json!(guesses).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (browser, _) = Browser::signin_as(&app, "completed-grid-player", false, "/").await;
+    let (status, _, html) = browser.get(&app, GRID).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(html.contains("You solved every square!"));
+    let document = Html::parse_document(&html);
+    let puzzle_inputs = Selector::parse("#immaculate-guess, #immaculate-give-up").unwrap();
+    assert!(document.select(&puzzle_inputs).next().is_none());
+    let share = Selector::parse("#immaculate-share-results").unwrap();
+    let share = document
+        .select(&share)
+        .next()
+        .unwrap()
+        .text()
+        .collect::<String>();
+    assert!(share.contains("🟪 35"));
+    assert!(share.contains("9/9 solved · 515 points"));
+    assert!(!share.contains("Completed Answer"));
+    let copy = Selector::parse("button[data-copy-results]").unwrap();
+    assert!(
+        document
+            .select(&copy)
+            .any(|button| button.text().collect::<String>().contains("Copy results"))
+    );
+    assert!(html.contains("Rare · 35 pts"));
+    let (status, _, payload) = browser.get(&app, &review).await;
+    assert_eq!(status, StatusCode::OK);
+    let payload: Value = serde_json::from_str(&payload).unwrap();
+    assert_eq!(payload["answers"][0]["score"], 35);
+    assert_eq!(payload["answers"][0]["name"], "Completed Answer1");
+    assert_eq!(payload["answers"][0]["tier"]["key"], "rare");
+
+    let first_answer = guesses[0]["debater_id"].as_i64().unwrap();
+    board.guess(&app, &browser, 0, 9, Some(first_answer)).await;
+    assert_eq!(board.moves(&pool, player).await, guesses);
+}
+
+#[tokio::test]
 async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress() {
     let (_directory, pool) = support::empty_sqlite().await;
     let player = support::create_staff(&pool).await;
@@ -556,7 +646,10 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
         board.date, board.id
     );
     let player_path = format!("{GRID}leaderboard/{player}/");
-    assert_eq!(browser.get(&app, GRID).await.0, StatusCode::OK);
+    let (status, _, initial) = browser.get(&app, GRID).await;
+    assert_eq!(status, StatusCode::OK);
+    let give_up = Selector::parse(r#"[form="immaculate-give-up"]"#).unwrap();
+    assert_eq!(Html::parse_document(&initial).select(&give_up).count(), 9);
     assert_eq!(
         browser.get(&app, &answers_path).await.0,
         StatusCode::FORBIDDEN
@@ -610,7 +703,17 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
         browser.get(&app, &answers_path).await.0,
         StatusCode::FORBIDDEN
     );
-    for cell in 1..9 {
+    board.guess(&app, &browser, 1, 2, None).await;
+    let after_give_up = board.moves(&pool, player).await;
+    assert_eq!(after_give_up[2]["name"], "Backup Entry1");
+    assert_eq!(after_give_up[2]["score"], 0);
+    board.guess(&app, &browser, 1, 3, None).await;
+    assert_eq!(board.moves(&pool, player).await, after_give_up);
+    let (status, _, page) = browser.get(&app, GRID).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("Given up · 0 pts"));
+    assert_eq!(Html::parse_document(&page).select(&give_up).count(), 7);
+    for cell in 2..9 {
         board.guess(&app, &browser, cell, cell + 1, None).await;
     }
     let moves = board.moves(&pool, player).await;

@@ -1,5 +1,7 @@
 use std::collections::HashMap;
 
+use flate2::read::GzDecoder;
+
 use super::*;
 use scoring::Clue;
 
@@ -150,6 +152,173 @@ async fn past_player_boards_require_login_and_hide_guess_history_from_other_play
     let body = std::str::from_utf8(&bytes).unwrap();
     assert!(body.contains("Missed guess"));
     assert!(body.contains("Guess history"));
+}
+
+pub(super) async fn archived_grid_database() -> (tempfile::NamedTempFile, AnyPool) {
+    let fixture = tempfile::NamedTempFile::new().unwrap();
+    std::io::copy(
+        &mut GzDecoder::new(
+            &include_bytes!(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/tests/fixtures/standings.sqlite3.gz"
+            ))[..],
+        ),
+        &mut fixture.as_file(),
+    )
+    .unwrap();
+    sqlx::any::install_default_drivers();
+    let database = format!("sqlite://{}?mode=rw", fixture.path().display());
+    let pool = crate::migrations::connect_for_migration(&database)
+        .await
+        .unwrap();
+    crate::migrations::migrate(&pool).await.unwrap();
+    (fixture, pool)
+}
+
+#[tokio::test]
+async fn hiding_a_linked_partner_generates_a_new_daily_board() {
+    let (_fixture, pool) = archived_grid_database().await;
+    let owner: i64 = sqlx::query_scalar(
+        "INSERT INTO core_user (username,password,email,first_name,last_name,date_joined,
+         is_active,is_staff,is_superuser,can_view_private_videos)
+         VALUES ('grid-replacement-owner','fixture','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE)
+         RETURNING CAST(id AS BIGINT)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let group: i64 = sqlx::query_scalar(
+        "INSERT INTO core_debateraliasgroup (label) VALUES ('Original Grid Partner')
+         RETURNING CAST(id AS BIGINT)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let insert_partner = async |first: &str| {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO core_debater (first_name,last_name,status,alias_group_id,
+             dino_judge_contact_opt_in,dino_to_contact_opt_in,region,temporary,elo_manual_opt,synthetic)
+             VALUES ($1,'Grid Partner',1,$2,FALSE,FALSE,'[]',FALSE,'',FALSE)
+             RETURNING CAST(id AS BIGINT)",
+        )
+        .bind(first)
+        .bind(group)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    insert_partner("Original").await;
+    let linked_partner = insert_partner("Linked").await;
+    let day = NaiveDate::from_ymd_opt(2026, 4, 25).unwrap();
+    let clues = |axis: &str| {
+        (0..3)
+            .map(|index| Clue {
+                key: format!("{axis}-{index}"),
+                label: format!("{axis} clue {index}"),
+                subject: None,
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut rows = clues("row");
+    let private_label = "Partnered with Original Grid Partner";
+    rows[0] = Clue {
+        key: format!("partner:a{group}"),
+        label: private_label.into(),
+        subject: Some(format!("a{group}")),
+    };
+    let previous = {
+        let mut tx = pool.begin().await.unwrap();
+        let previous = save_daily_board(
+            &mut tx,
+            Board {
+                id: 0,
+                date: day,
+                rows,
+                columns: clues("column"),
+                answers: vec![HashMap::new(); CELLS],
+                aliases: HashMap::new(),
+                clue_memberships: HashMap::new(),
+            },
+        )
+        .await
+        .unwrap();
+        tx.commit().await.unwrap();
+        previous
+    };
+    let moves: Vec<_> = (0..CELLS)
+        .map(|cell| Guess {
+            cell,
+            person: format!("d{}", 42 + cell),
+            debater_id: None,
+            name: format!("Previous answer {}", cell + 1),
+            score: Some(60),
+        })
+        .collect();
+    assert!(
+        write_guess(&pool, previous.id, owner, None, moves)
+            .await
+            .unwrap()
+    );
+    let state = AppState::new(pool.clone(), 2026).with_session_secret("grid-fixture".into());
+    let open = daily_data(&state, day, owner).await.unwrap().unwrap();
+    assert_eq!(open["board_id"], previous.id.to_string());
+    assert_eq!(open["rows"][0]["label"], private_label);
+    assert_eq!(open["solved"], 9);
+
+    sqlx::query("INSERT INTO core_immaculategridhiddendebater (debater_id) VALUES ($1)")
+        .bind(linked_partner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let page = daily_data(&state, day, owner)
+        .await
+        .unwrap()
+        .expect("the archived results can generate a replacement board on this date");
+    let replacement = current_board(&state, day).await.unwrap().unwrap();
+    assert_ne!(previous.id, replacement.id);
+    assert_eq!(page["board_id"], replacement.id.to_string());
+    assert_eq!(page["moves"], 0);
+    assert!(!page.to_string().contains("Original Grid Partner"));
+    assert!(replacement.answers.iter().all(|cell| !cell.is_empty()));
+    assert_eq!(daily_data(&state, day, owner).await.unwrap().unwrap(), page);
+    let (published, retired): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*) FILTER (WHERE replaced_at IS NULL),
+                COUNT(*) FILTER (WHERE replaced_at IS NOT NULL)
+         FROM core_immaculategridboard WHERE CAST(date AS TEXT)=$1",
+    )
+    .bind(day.to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((published, retired), (1, 1));
+    let retained = guesses(&pool, previous.id, owner).await.unwrap();
+    assert_eq!(
+        scoring::grid(&previous, &retained, false)["rows"],
+        open["rows"]
+    );
+
+    let key = session::create(
+        &pool,
+        &HeaderMap::new(),
+        state.secret.as_deref().unwrap(),
+        owner,
+        "fixture",
+        false,
+        "django.contrib.auth.backends.ModelBackend",
+    )
+    .await
+    .unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(header::COOKIE, format!("sessionid={key}").parse().unwrap());
+    for (id, status) in [
+        (previous.id, StatusCode::NOT_FOUND),
+        (replacement.id, StatusCode::FORBIDDEN),
+    ] {
+        let path = format!("/immaculate-grid/answers/?day={day}&board={id}&cell=0");
+        let uri = path.parse().unwrap();
+        let response = answers(State(state.clone()), OriginalUri(uri), headers.clone()).await;
+        assert_eq!(response.status(), status, "{path}");
+    }
 }
 
 #[tokio::test]

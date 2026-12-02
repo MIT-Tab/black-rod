@@ -2,6 +2,35 @@ use super::*;
 use axum::{body::Body, http::header};
 use sqlx::any::{AnyPoolOptions, install_default_drivers};
 
+async fn signed_in(pool: &AnyPool, user: i64, secret: &str) -> (HeaderMap, String) {
+    let session_key = session::create(
+        pool,
+        &HeaderMap::new(),
+        secret.as_bytes(),
+        user,
+        "fixture",
+        false,
+        "django.contrib.auth.backends.ModelBackend",
+    )
+    .await
+    .unwrap();
+    let (csrf_cookie, csrf) = login::csrf_tokens(&HeaderMap::new()).unwrap();
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::COOKIE,
+        format!("sessionid={session_key}; csrftoken={csrf_cookie}")
+            .parse()
+            .unwrap(),
+    );
+    headers.insert(header::HOST, "127.0.0.1".parse().unwrap());
+    headers.insert(header::ORIGIN, "http://127.0.0.1".parse().unwrap());
+    headers.insert(
+        header::CONTENT_TYPE,
+        "application/x-www-form-urlencoded".parse().unwrap(),
+    );
+    (headers, csrf)
+}
+
 fn fixture_board(id: u128) -> Board {
     let clues = |axis: &str| {
         (0..3)
@@ -24,7 +53,100 @@ fn fixture_board(id: u128) -> Board {
 }
 
 #[tokio::test]
+async fn starting_another_practice_board_expires_the_previous_review() {
+    let (_fixture, pool) = super::super::tests::archived_grid_database().await;
+    let user: i64 = sqlx::query_scalar(
+        "INSERT INTO core_user (username,password,email,first_name,last_name,date_joined,
+         is_active,is_staff,is_superuser,can_view_private_videos)
+         VALUES ('practice-restart-owner','fixture','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE)
+         RETURNING CAST(id AS BIGINT)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let secret = "practice-restart-fixture";
+    let (headers, csrf) = signed_in(&pool, user, secret).await;
+    let state = AppState::new(pool.clone(), 2026).with_session_secret(secret.into());
+    let day = NaiveDate::from_ymd_opt(2026, 4, 25).unwrap();
+    let send = async |method, body: Body| {
+        let mut request = Request::builder()
+            .method(method)
+            .uri(URL)
+            .body(body)
+            .unwrap();
+        *request.headers_mut() = headers.clone();
+        page_on(&state, request, day).await
+    };
+    let start = send(Method::GET, Body::empty()).await;
+    assert_eq!(start.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(start.into_body(), 1024 * 1024)
+        .await
+        .unwrap();
+    assert!(
+        std::str::from_utf8(&body)
+            .unwrap()
+            .contains("Play random board")
+    );
+
+    let new_board = async || {
+        let response = send(
+            Method::POST,
+            Body::from(format!("csrfmiddlewaretoken={csrf}")),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::FOUND);
+        assert_eq!(response.headers()[header::LOCATION], URL);
+        let stored = StoredSession::read(&pool, &headers, secret.as_bytes())
+            .await
+            .unwrap()
+            .unwrap();
+        let practice = play(&stored).unwrap();
+        assert_eq!(practice.board.date, day);
+        assert!(practice.guesses.is_empty());
+        assert!(
+            practice
+                .board
+                .answers
+                .iter()
+                .all(|square| !square.is_empty())
+        );
+        practice.board.id
+    };
+    let first = new_board().await;
+    let review = async |board| {
+        let uri = format!("/immaculate-grid/answers/?day={day}&board={board}&cell=0&mode=infinite")
+            .parse()
+            .unwrap();
+        super::super::answers(State(state.clone()), OriginalUri(uri), headers.clone())
+            .await
+            .status()
+    };
+    assert_eq!(review(first).await, StatusCode::FORBIDDEN);
+    let second = new_board().await;
+    assert_ne!(first, second);
+    assert_eq!(review(first).await, StatusCode::NOT_FOUND);
+    assert_eq!(review(second).await, StatusCode::FORBIDDEN);
+    let saved: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM core_immaculategridinfiniteplay),
+                (SELECT COUNT(*) FROM core_immaculategridboard)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved, (0, 0));
+}
+
+#[tokio::test]
 async fn completing_practice_by_giving_up_keeps_daily_progress_and_saves_one_result() {
+    exercise_practice_completion(true).await;
+}
+
+#[tokio::test]
+async fn solving_practice_squares_preserves_daily_rankings_and_unlocks_review() {
+    exercise_practice_completion(false).await;
+}
+
+async fn exercise_practice_completion(give_up: bool) {
     install_default_drivers();
     let pool = AnyPoolOptions::new()
         .max_connections(1)
@@ -55,7 +177,7 @@ async fn completing_practice_by_giving_up_keeps_daily_progress_and_saves_one_res
         .unwrap();
         let identity = format!("d{id}");
         board.aliases.insert(id, identity.clone());
-        board.answers[cell].insert(identity, 50);
+        board.answers[cell].insert(identity, 100);
     }
     let daily: i64 = sqlx::query_scalar(
         "INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
@@ -78,31 +200,7 @@ async fn completing_practice_by_giving_up_keeps_daily_progress_and_saves_one_res
         .unwrap();
 
     let secret = "practice-fixture-key";
-    let session_key = session::create(
-        &pool,
-        &HeaderMap::new(),
-        secret.as_bytes(),
-        1,
-        "fixture",
-        false,
-        "django.contrib.auth.backends.ModelBackend",
-    )
-    .await
-    .unwrap();
-    let (csrf_cookie, csrf) = login::csrf_tokens(&HeaderMap::new()).unwrap();
-    let mut headers = HeaderMap::new();
-    headers.insert(
-        header::COOKIE,
-        format!("sessionid={session_key}; csrftoken={csrf_cookie}")
-            .parse()
-            .unwrap(),
-    );
-    headers.insert(header::HOST, "127.0.0.1".parse().unwrap());
-    headers.insert(header::ORIGIN, "http://127.0.0.1".parse().unwrap());
-    headers.insert(
-        header::CONTENT_TYPE,
-        "application/x-www-form-urlencoded".parse().unwrap(),
-    );
+    let (headers, csrf) = signed_in(&pool, 1, secret).await;
     let mut stored = StoredSession::read(&pool, &headers, secret.as_bytes())
         .await
         .unwrap()
@@ -123,10 +221,27 @@ async fn completing_practice_by_giving_up_keeps_daily_progress_and_saves_one_res
         .unwrap();
 
     let state = AppState::new(pool.clone(), 2026).with_session_secret(secret.to_owned());
+    let review = async || {
+        let path = format!("/immaculate-grid/answers/?day={date}&board={id}&cell=0&mode=infinite");
+        super::super::answers(
+            State(state.clone()),
+            OriginalUri(path.parse().unwrap()),
+            headers.clone(),
+        )
+        .await
+    };
+    assert_eq!(review().await.status(), StatusCode::FORBIDDEN);
     for cell in 0..CELLS {
+        let action = if give_up {
+            "give_up=1".to_owned()
+        } else {
+            format!("debater={}", cell + 1)
+        };
         let mut request = Request::post("/immaculate-grid/infinite/guess/")
-                .body(Body::from(format!("csrfmiddlewaretoken={csrf}&day={date}&board={id}&cell={cell}&attempts={cell}&give_up=1")))
-                .unwrap();
+            .body(Body::from(format!(
+                "csrfmiddlewaretoken={csrf}&day={date}&board={id}&cell={cell}&attempts={cell}&{action}"
+            )))
+            .unwrap();
         *request.headers_mut() = headers.clone();
         let response = guess(State(state.clone()), request).await;
         assert_eq!(response.status(), StatusCode::FOUND, "square {cell}");
@@ -138,12 +253,30 @@ async fn completing_practice_by_giving_up_keeps_daily_progress_and_saves_one_res
         .unwrap();
     let saved = play(&stored).unwrap();
     let totals = scoring::grid(&saved.board, &saved.guesses, true);
+    let expected_solved = if give_up { 0 } else { 9 };
+    let expected_score = 100 * expected_solved;
     assert_eq!(totals["finished"], true);
-    assert_eq!(totals["given_up"], 9);
-    for field in ["score", "attempts", "solved"] {
-        assert_eq!(totals[field], 0, "{field}");
+    assert_eq!(totals["given_up"], 9 - expected_solved);
+    assert_eq!(totals["score"], expected_score);
+    for field in ["attempts", "solved"] {
+        assert_eq!(totals[field], expected_solved, "{field}");
     }
     assert_eq!(saved.guesses[0].name, "Practice 0");
+    assert_eq!(review().await.status(), StatusCode::OK);
+    let daily_summary = super::super::rankings(&pool, date, 1, true).await.unwrap();
+    assert!(daily_summary.all_time.is_empty());
+    for scores in [
+        daily_summary.today,
+        daily_summary.week,
+        daily_summary.career_total,
+        daily_summary.career_average,
+    ] {
+        assert_eq!(scores[0]["score"].as_f64(), Some(50.0));
+    }
+    assert_eq!(
+        rankings(&pool, 1).await.unwrap()[0]["score"],
+        expected_score
+    );
     let mut request = Request::get(URL).body(Body::empty()).unwrap();
     *request.headers_mut() = headers;
     let response = page(State(state), request).await;
@@ -156,12 +289,18 @@ async fn completing_practice_by_giving_up_keeps_daily_progress_and_saves_one_res
             .unwrap()
             .contains("Copy results and link")
     );
-    let results: Vec<String> =
-        sqlx::query_scalar("SELECT share_key FROM core_immaculategridinfiniteplay WHERE user_id=1")
-            .fetch_all(&pool)
-            .await
-            .unwrap();
-    assert_eq!(results, [format!("{id:032x}")]);
+    let results: Vec<(String, String)> = sqlx::query_as(
+        "SELECT share_key,guesses FROM core_immaculategridinfiniteplay WHERE user_id=1",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(results.len(), 1);
+    assert_eq!(results[0].0, format!("{id:032x}"));
+    assert_eq!(
+        serde_json::from_str::<Value>(&results[0].1).unwrap(),
+        json!(saved.guesses)
+    );
     let daily_after: String = sqlx::query_scalar(
         "SELECT guesses FROM core_immaculategridplay WHERE board_id=$1 AND user_id=1",
     )

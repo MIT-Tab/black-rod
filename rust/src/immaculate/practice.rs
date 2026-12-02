@@ -3,6 +3,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
+use chrono::NaiveDate;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -42,9 +43,8 @@ fn seed() -> Result<u128, ring::error::Unspecified> {
     Ok(u128::from_be_bytes(bytes))
 }
 
-async fn generate(state: &AppState) -> Result<Option<Board>, crate::ApiError> {
+async fn generate(state: &AppState, day: NaiveDate) -> Result<Option<Board>, crate::ApiError> {
     let id = seed().map_err(|_| crate::ApiError::Serialization)?;
-    let day = game_day();
     let mut conn = state.pool.acquire().await?;
     let catalog = catalog::load(&mut conn, day, &[]).await?;
     drop(conn);
@@ -54,6 +54,10 @@ async fn generate(state: &AppState) -> Result<Option<Board>, crate::ApiError> {
 }
 
 pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Response {
+    page_on(&state, request, game_day()).await
+}
+
+async fn page_on(state: &AppState, request: Request, day: NaiveDate) -> Response {
     let headers = request.headers();
     let Ok(user) = session::user(&state.pool, headers, state.secret.as_deref()).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -87,7 +91,7 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
     let post = request.method() == Method::POST;
     let (parts, body) = request.into_parts();
     let mut status = StatusCode::OK;
-    let mut data = json!({"day":game_day().to_string(), "infinite":true});
+    let mut data = json!({"day":day.to_string(), "infinite":true});
     if post {
         let fields = match login::parse_form(&parts.headers, body, 128 * 1024).await {
             Ok(fields) => fields,
@@ -100,7 +104,7 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
         ) {
             return login::csrf_failure();
         }
-        match generate(&state).await {
+        match generate(state, day).await {
             Ok(Some(board)) if clues_visible(&state.pool, &board).await.unwrap_or(false) => {
                 let Ok(value) = serde_json::value::to_raw_value(&Play {
                     board,
@@ -160,7 +164,7 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
     data["messages"] = json!(messages);
     data["practice_post_failed"] = json!(post);
     let mut response = render(
-        &state,
+        state,
         &user,
         &parts.uri,
         "immaculate_grid/grid.html",
