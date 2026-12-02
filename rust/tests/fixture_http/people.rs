@@ -1,10 +1,172 @@
 use std::collections::BTreeSet;
 
-use axum::http::{StatusCode, header};
+use axum::{
+    Router,
+    http::{StatusCode, header},
+};
 use scraper::{Html, Selector};
 use serde_json::{Value, json};
 
 use crate::support::{self, Browser, profile, school, tournament};
+
+async fn directory_json(app: &Router, path: &str) -> Value {
+    let (status, _, body) =
+        support::send(app, "GET", path, &[("accept", "application/json")], "").await;
+    assert_eq!(status, StatusCode::OK, "{path}");
+    serde_json::from_str(&body).unwrap()
+}
+
+#[tokio::test]
+async fn active_school_directory_caps_and_caches_schools_in_activity_order() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let inactive = school(&pool, "Inactive College").await;
+    profile(&pool, "Old Graduate", inactive, Some("2023")).await;
+    let empty = support::router(pool.clone());
+    assert_eq!(
+        directory_json(&empty, "/api/schools/").await,
+        json!({"count":0,"schools":[]})
+    );
+
+    let busiest = school(&pool, "Zeta University").await;
+    let boundary = school(&pool, "Boundary University").await;
+    for name in ["Current One", "Current Two", "Current Three"] {
+        profile(&pool, name, busiest, Some("2026")).await;
+    }
+    profile(&pool, "Boundary Speaker", boundary, Some("2024")).await;
+    let app = support::router(pool.clone());
+    let active_path = "/api/schools/";
+    let all_path = "/api/schools/all/";
+    let active = directory_json(&app, active_path).await;
+    assert_eq!(active["count"], 2);
+    assert_eq!(active["schools"][0]["id"], busiest);
+    assert_eq!(active["schools"][0]["name"], "Zeta University");
+    assert_eq!(active["schools"][1]["id"], boundary);
+    let all = directory_json(&app, all_path).await;
+    assert_eq!(all["count"], 3);
+    assert_eq!(all["schools"][2]["id"], inactive);
+
+    let mut additional = Vec::new();
+    for number in 0..25 {
+        let campus = school(&pool, &format!("District {number:02}")).await;
+        profile(&pool, "District Member", campus, Some("2026")).await;
+        additional.push(campus);
+    }
+    assert_eq!(directory_json(&app, active_path).await, active);
+    assert_eq!(directory_json(&app, all_path).await, all);
+
+    let fresh = support::router(pool);
+    let expanded = directory_json(&fresh, active_path).await;
+    assert_eq!(expanded["count"], 25);
+    let ids: Vec<_> = expanded["schools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(
+        ids,
+        [busiest, boundary]
+            .into_iter()
+            .chain(additional.into_iter().take(23))
+            .collect::<Vec<_>>()
+    );
+    let expanded = directory_json(&fresh, all_path).await;
+    assert_eq!(expanded["count"], 28);
+    assert!(
+        expanded["schools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|row| row["id"] == inactive)
+    );
+}
+
+#[tokio::test]
+async fn school_rosters_use_five_season_cutoffs_and_rank_by_recent_competition() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let home = school(&pool, "Roster University").await;
+    let rival = school(&pool, "Rival University").await;
+    let empty = school(&pool, "Empty University").await;
+    let latest = profile(&pool, "Casey Debater", home, Some("2026")).await;
+    let novice = profile(&pool, "Avery Novice", home, Some("2026")).await;
+    let boundary = profile(&pool, "Drew Boundary", home, Some("2021")).await;
+    let no_results = profile(&pool, "Frank NoResults", home, Some("2026")).await;
+    profile(&pool, "Old Graduate", home, Some("2020")).await;
+    let visitor = profile(&pool, "Jordan Visitor", rival, Some("2026")).await;
+    sqlx::query("UPDATE core_debater SET status=0 WHERE id=$1")
+        .bind(novice)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for (debater, campus, name, date, season) in [
+        (latest, home, "November Open", "2026-11-01", "2026"),
+        (novice, home, "September Open", "2026-09-01", "2026"),
+        (boundary, home, "Historic Open", "2021-10-01", "2021"),
+        (visitor, rival, "Rival Open", "2026-10-01", "2026"),
+    ] {
+        let event = tournament(&pool, name, campus).await;
+        sqlx::query("UPDATE core_tournament SET date=$1,season=$2 WHERE id=$3")
+            .bind(date)
+            .bind(season)
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let team: i64 = sqlx::query_scalar(
+            "INSERT INTO core_team (name,short_name,synthetic) VALUES ($1,'',FALSE) RETURNING CAST(id AS BIGINT)",
+        ).bind(name).fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+            .bind(team)
+            .bind(debater)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+                     VALUES ($1,$2,1,-1,FALSE,TRUE)")
+            .bind(team).bind(event).execute(&pool).await.unwrap();
+    }
+
+    let app = support::router(pool);
+    let schools = directory_json(&app, "/api/schools/all/").await;
+    let school_ids: Vec<_> = schools["schools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(school_ids, [home, rival, empty]);
+    let roster = directory_json(&app, &format!("/api/debaters/{home}/")).await;
+    assert_eq!(roster["school"]["id"], home);
+    assert_eq!(roster["school"]["name"], "Roster University");
+    assert_eq!(roster["count"], 4);
+    let people = roster["debaters"].as_array().unwrap();
+    let ids: Vec<_> = people
+        .iter()
+        .map(|person| person["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [latest, novice, boundary, no_results]);
+    assert_eq!(people[1]["first_name"], "Avery");
+    assert_eq!(people[1]["last_name"], "Novice");
+    assert_eq!(people[1]["status"], "Novice");
+    assert_eq!(people[1]["school_id"], home);
+    assert_eq!(people[1]["school_name"], "Roster University");
+    let empty_roster = directory_json(&app, &format!("/api/debaters/{empty}/")).await;
+    assert_eq!(empty_roster["count"], 0);
+    assert_eq!(empty_roster["debaters"], json!([]));
+    assert_eq!(
+        support::send(
+            &app,
+            "GET",
+            "/api/debaters/9999/",
+            &[("accept", "application/json")],
+            ""
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
+}
 
 #[tokio::test]
 async fn outreach_directories_respect_role_opt_ins_and_group_linked_profiles() {

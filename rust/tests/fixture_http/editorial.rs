@@ -21,6 +21,98 @@ async fn grant(pool: &AnyPool, user: i64, permissions: [&str; 2]) {
 }
 
 #[tokio::test]
+async fn schedule_api_and_page_agree_on_grouping_and_use_season_specific_award_notes() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let host = school(&pool, "Calendar University").await;
+    for (name, date, season, qualification) in [
+        ("Alpha Invitational", "2026-09-06", "2026", 0_i64),
+        ("Expansion BP", "2026-10-09", "2026", 4),
+        ("GM BIPOC Invitational", "2026-11-14", "2026", 10),
+        ("Legacy BIPOC Invitational", "2024-11-15", "2024", 15),
+    ] {
+        let event = tournament(&pool, name, host).await;
+        sqlx::query(
+            "UPDATE core_tournament SET date=$1,season=$2,qual_type=$3,qual=TRUE WHERE id=$4",
+        )
+        .bind(date)
+        .bind(season)
+        .bind(qualification)
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let app = support::router(pool);
+    let get = async |path: &str, format: &str| {
+        let (status, _, body) = support::send(&app, "GET", path, &[("accept", format)], "").await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        body
+    };
+    let data: Value =
+        serde_json::from_str(&get("/api/schedule/", "application/json").await).unwrap();
+    assert_eq!(data["season"], "2026");
+    let months = data["months"].as_array().unwrap();
+    let labels: Vec<_> = months
+        .iter()
+        .map(|month| month["display"].as_str().unwrap())
+        .collect();
+    assert_eq!(labels, ["September", "October", "November"]);
+    assert_eq!(months[0]["weeks"][0]["date"], 6);
+    assert_eq!(months[0]["weeks"][0]["one_more"], 7);
+    let regular = &months[0]["weeks"][0]["tournaments"][0]["otys"];
+    for key in ["toty_points", "soty_points", "coty_points"] {
+        assert_eq!(regular[key], true, "{key}");
+    }
+    let expansion = &months[1]["weeks"][0]["tournaments"][0]["otys"];
+    for key in ["toty_points", "soty_points", "coty_points"] {
+        assert_eq!(expansion[key], false, "{key}");
+    }
+    assert!(expansion["notes"][0].as_str().unwrap().contains("autoqual"));
+    let points_and_qualification = &months[2]["weeks"][0]["tournaments"][0]["otys"];
+    assert_eq!(points_and_qualification["coty_points"], true);
+    assert!(
+        points_and_qualification["notes"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|note| {
+                let note = note.as_str().unwrap();
+                note.contains("BIPOC") && note.contains("autoqual finalists")
+            })
+    );
+
+    let page = Html::parse_document(&get("/core/schedules/", "text/html").await);
+    let headings = Selector::parse(".card-body > h6").unwrap();
+    let tournament_links = Selector::parse(".card-body table td a").unwrap();
+    let text = |element: scraper::ElementRef| element.text().collect::<String>().trim().to_owned();
+    assert_eq!(page.select(&headings).map(text).collect::<Vec<_>>(), labels);
+    let names: Vec<_> = months
+        .iter()
+        .map(|month| {
+            month["weeks"][0]["tournaments"][0]["tournament"]["name"]
+                .as_str()
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(
+        page.select(&tournament_links).map(text).collect::<Vec<_>>(),
+        names
+    );
+
+    let prior: Value =
+        serde_json::from_str(&get("/api/schedule/?season=2024", "application/json").await).unwrap();
+    assert_eq!(prior["season"], "2024");
+    assert_eq!(prior["months"].as_array().unwrap().len(), 1);
+    assert_eq!(prior["months"][0]["display"], "November");
+    let previous = &prior["months"][0]["weeks"][0]["tournaments"][0];
+    assert_eq!(previous["tournament"]["name"], "Legacy BIPOC Invitational");
+    assert_eq!(
+        previous["otys"]["notes"],
+        serde_json::json!(["BIPOC invitationals award COTY/qual points only"])
+    );
+}
+
+#[tokio::test]
 async fn tournament_directory_filters_reviewed_results_and_sorts_by_field_size() {
     let (_directory, pool) = support::empty_sqlite().await;
     let campus = school(&pool, "Directory University").await;
