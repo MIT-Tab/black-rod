@@ -69,6 +69,103 @@ fn cookie(response: &reqwest::Response, name: &str) -> Option<String> {
         })
 }
 
+async fn legacy_password_recovery(
+    client: &Client,
+    base: &str,
+    csrf: &str,
+    messages: &mut mpsc::Receiver<String>,
+) {
+    let submit = |path: &str, fields: &[(&str, &str)], session: Option<&str>| {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("csrfmiddlewaretoken", csrf)
+            .extend_pairs(fields)
+            .finish();
+        let mut cookies = format!("csrftoken={csrf}");
+        if let Some(session) = session {
+            cookies.push_str(&format!("; sessionid={session}"));
+        }
+        client
+            .post(format!("{base}{path}"))
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .header(header::ORIGIN, base)
+            .header(header::COOKIE, cookies)
+            .body(body)
+            .send()
+    };
+    let reset = "/auth/password_reset/";
+    let malformed = submit(reset, &[("email", "no address")], None)
+        .await
+        .unwrap();
+    assert_eq!(malformed.status(), StatusCode::OK);
+    assert!(
+        malformed
+            .text()
+            .await
+            .unwrap()
+            .contains("Enter a valid email address.")
+    );
+    let unknown = submit(reset, &[("email", "missing@example.invalid")], None)
+        .await
+        .unwrap();
+    assert_eq!(unknown.status(), StatusCode::FOUND);
+    assert_eq!(
+        unknown.headers()[header::LOCATION],
+        "/auth/password_reset/done/"
+    );
+    assert!(messages.try_recv().is_err());
+    let known = submit(reset, &[("email", "recipient@example.invalid")], None)
+        .await
+        .unwrap();
+    assert_eq!(known.status(), StatusCode::FOUND);
+    assert_eq!(
+        unknown.headers()[header::LOCATION],
+        known.headers()[header::LOCATION]
+    );
+    let message = timeout(Duration::from_secs(5), messages.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let unfolded = message.replace("=\r\n", "");
+    let prefix = format!("{base}/auth/reset/");
+    let link = unfolded
+        .split_whitespace()
+        .find(|part| part.starts_with(&prefix))
+        .unwrap();
+    assert!(unfolded.contains("native_mail_fixture"));
+    let staged = client.get(link).send().await.unwrap();
+    assert_eq!(staged.status(), StatusCode::FOUND);
+    let path = staged.headers()[header::LOCATION].to_str().unwrap();
+    assert!(path.ends_with("/set-password/"));
+    let session = cookie(&staged, "sessionid").unwrap();
+    let form = client
+        .get(format!("{base}{path}"))
+        .header(header::COOKIE, format!("sessionid={session}"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(form.status(), StatusCode::OK);
+    assert!(form.text().await.unwrap().contains("Enter new password"));
+    let password = "River!640-tree-arch";
+    let updated = submit(
+        path,
+        &[("new_password1", password), ("new_password2", password)],
+        Some(&session),
+    )
+    .await
+    .unwrap();
+    assert_eq!(updated.status(), StatusCode::FOUND);
+    assert_eq!(updated.headers()[header::LOCATION], "/auth/reset/done/");
+    let replay = client.get(link).send().await.unwrap();
+    assert_eq!(replay.status(), StatusCode::OK);
+    assert!(
+        replay
+            .text()
+            .await
+            .unwrap()
+            .contains("Password reset unsuccessful")
+    );
+}
+
 #[tokio::test]
 async fn signup_email_confirmation_and_password_recovery_use_real_delivery() {
     let (directory, pool) = support::sqlite_fixture().await;
@@ -91,6 +188,11 @@ async fn signup_email_confirmation_and_password_recovery_use_real_delivery() {
         .port();
     let bind = format!("127.0.0.1:{port}");
     let base = format!("http://{bind}");
+    sqlx::query("UPDATE django_site SET domain=$1 WHERE id=1")
+        .bind(&bind)
+        .execute(&pool)
+        .await
+        .unwrap();
     let files = directory.path();
     std::fs::create_dir_all(files.join("apda/assets")).unwrap();
     std::fs::create_dir_all(files.join("rust/static/vendor")).unwrap();
@@ -266,6 +368,7 @@ async fn signup_email_confirmation_and_password_recovery_use_real_delivery() {
     let reused = client.get(link).send().await.unwrap();
     assert_eq!(reused.status(), StatusCode::OK);
     assert!(cookie(&reused, "sessionid").is_none());
+    legacy_password_recovery(&client, &base, &csrf, &mut messages).await;
     #[cfg(unix)]
     {
         drop(reused);

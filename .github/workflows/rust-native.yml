@@ -76,4 +76,4 @@ jobs:
             rust-coverage.txt
           if-no-files-found: error
       - name: Enforce the Rust line coverage floor
-        run: cargo +1.94.0 llvm-cov report --manifest-path rust/Cargo.toml --fail-under-lines 62 > /dev/null
+        run: cargo +1.94.0 llvm-cov report --manifest-path rust/Cargo.toml --fail-under-lines 70 > /dev/null

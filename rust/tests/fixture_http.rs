@@ -1,11 +1,15 @@
 #[path = "fixture_http/account_delivery.rs"]
 mod account_delivery;
+#[path = "fixture_http/account_management.rs"]
+mod account_management;
 #[path = "fixture_http/agent.rs"]
 mod agent;
 #[path = "fixture_http/browser.rs"]
 mod browser;
 #[path = "fixture_http/editorial.rs"]
 mod editorial;
+#[path = "fixture_http/grid.rs"]
+mod grid;
 #[path = "fixture_http/live.rs"]
 mod live;
 #[path = "fixture_http/maintenance.rs"]
@@ -20,7 +24,13 @@ mod results_review;
 mod school_roles;
 #[path = "fixture_http/site_admin.rs"]
 mod site_admin;
+#[path = "fixture_http/speaker_positions.rs"]
+mod speaker_positions;
+#[path = "fixture_http/speaks_statistics.rs"]
+mod speaks_statistics;
 mod support;
+#[path = "fixture_http/synthetic.rs"]
+mod synthetic;
 #[path = "fixture_http/tournament_audit.rs"]
 mod tournament_audit;
 #[path = "fixture_http/videos.rs"]

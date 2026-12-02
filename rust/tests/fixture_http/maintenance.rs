@@ -1,8 +1,12 @@
 use std::fs;
 
 use serde_json::{Value, json};
+use sqlx::AnyPool;
 
-use super::people::{profile, school};
+use super::{
+    people::{profile, school},
+    tournament_audit::tournament,
+};
 use crate::support;
 
 #[tokio::test]
@@ -188,4 +192,338 @@ async fn rebuilding_synthetic_team_names_handles_hybrids_and_respects_dry_run() 
         .await
         .unwrap();
     assert_eq!(labels().await.unwrap(), renamed);
+}
+
+#[tokio::test]
+async fn maintenance_commands_rebuild_short_names_and_remove_only_empty_duplicates() {
+    let (_files, pool) = support::empty_sqlite().await;
+    let host = school(&pool, "Fixture University").await;
+    sqlx::query("UPDATE core_school SET short_name='FU' WHERE id=$1")
+        .bind(host)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let saved = profile(&pool, "Duplicate Speaker", host, None).await;
+    let hidden = profile(&pool, "Duplicate Speaker", host, None).await;
+    let orphan = profile(&pool, "Duplicate Speaker", host, None).await;
+    let other = profile(&pool, "Unique Speaker", host, None).await;
+    sqlx::query("UPDATE core_debater SET temporary=TRUE WHERE id=$1")
+        .bind(hidden)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let event = tournament(&pool, "Fixture University (APDA Meeting)", host).await;
+    let roster = team(&pool, "Fixture University DS", saved).await;
+    sqlx::query(
+        "INSERT INTO core_debateralias (source_name,normalized_name,debater_id,created_at,updated_at)
+        VALUES ('Unused table name','unused table name',$1,CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)",
+    )
+    .bind(orphan)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = support::state(pool.clone());
+    let command = |mode: &str| vec!["--min-id".to_owned(), saved.to_string(), mode.to_owned()];
+    state
+        .run_command("clean_duplicate_debaters", &command("--dry-run"))
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(
+            &pool,
+            "SELECT CAST(id AS BIGINT) FROM core_debater ORDER BY id"
+        )
+        .await,
+        [saved, hidden, orphan, other]
+    );
+    state
+        .run_command("clean_duplicate_debaters", &command("--confirm"))
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(
+            &pool,
+            "SELECT CAST(id AS BIGINT) FROM core_debater ORDER BY id"
+        )
+        .await,
+        [saved, hidden, other]
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_debateralias")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+
+    let read_names = || async {
+        let event = sqlx::query_as::<_, (String, String)>(
+            "SELECT name,short_name FROM core_tournament WHERE id=$1",
+        )
+        .bind(event)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let team = sqlx::query_as::<_, (String, String)>(
+            "SELECT name,short_name FROM core_team WHERE id=$1",
+        )
+        .bind(roster)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        (event, team)
+    };
+    let original = read_names().await;
+    state
+        .run_command("shorten_names", &["--dry-run".into()])
+        .await
+        .unwrap();
+    assert_eq!(read_names().await, original);
+    state.run_command("shorten_names", &[]).await.unwrap();
+    let shortened = read_names().await;
+    let ((event_name, _), (team_name, _)) = original;
+    assert_eq!(
+        shortened,
+        ((event_name, "FU".into()), (team_name, "FU DS".into()))
+    );
+    state.run_command("shorten_names", &[]).await.unwrap();
+    assert_eq!(read_names().await, shortened);
+}
+
+async fn team(pool: &AnyPool, name: &str, speaker: i64) -> i64 {
+    let id: i64 = sqlx::query_scalar("INSERT INTO core_team (name,short_name,synthetic) VALUES ($1,'',FALSE) RETURNING CAST(id AS BIGINT)")
+        .bind(name).fetch_one(pool).await.unwrap();
+    sqlx::query("INSERT INTO core_team_debaters(team_id,debater_id) VALUES ($1,$2)")
+        .bind(id)
+        .bind(speaker)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+async fn ids(pool: &AnyPool, sql: &'static str) -> Vec<i64> {
+    sqlx::query_scalar(sql).fetch_all(pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn qualification_commands_preserve_historical_awards_and_rebuild_current_totals() {
+    let (_files, pool) = support::empty_sqlite().await;
+    let host = school(&pool, "Qualification University").await;
+    let excluded = school(&pool, "Non-Member College").await;
+    sqlx::query("UPDATE core_school SET included_in_oty=FALSE WHERE id=$1")
+        .bind(excluded)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let [winner, low, already, outside, unused, synthetic] = [
+        profile(&pool, "Future Winner", host, Some("2025")).await,
+        profile(&pool, "Near Miss", host, None).await,
+        profile(&pool, "Already Qualified", host, None).await,
+        profile(&pool, "Outside Entrant", excluded, None).await,
+        profile(&pool, "Unused Entrant", host, None).await,
+        profile(&pool, "Synthetic Entrant", host, None).await,
+    ];
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE WHERE id=$1")
+        .bind(synthetic)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (person, points) in [
+        (winner, 11.5),
+        (low, 11.25),
+        (already, 12.0),
+        (outside, 40.0),
+    ] {
+        sqlx::query("INSERT INTO core_qualpoints(season,debater_id,points) VALUES ('2025',$1,$2)")
+            .bind(person)
+            .bind(points)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO core_qual(season,debater_id,qual_type,points,place,tied)
+        VALUES ('2025',$1,2,-1,-1,FALSE)",
+    )
+    .bind(already)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let state = support::state(pool.clone());
+    let historical = || async {
+        sqlx::query_as::<_, (i64, i64)>("SELECT CAST(debater_id AS BIGINT),CAST(qual_type AS BIGINT) FROM core_qual WHERE season='2025' ORDER BY debater_id")
+            .fetch_all(&pool).await.unwrap()
+    };
+    state
+        .run_command(
+            "reconstruct_historical_point_quals",
+            &["--season=2025".into(), "--dry-run".into()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(historical().await, [(already, 2)]);
+    for _ in 0..2 {
+        state
+            .run_command(
+                "reconstruct_historical_point_quals",
+                &[
+                    "--season=2025".into(),
+                    "--season=2021".into(),
+                    "--season=2026".into(),
+                ],
+            )
+            .await
+            .unwrap();
+        assert_eq!(historical().await, [(winner, 0), (already, 2)]);
+    }
+    for _ in 0..2 {
+        state.run_command("seed_qual_bars", &[]).await.unwrap();
+    }
+    let bars = sqlx::query_as::<_, (String, f64)>(
+        "SELECT season,CAST(points AS DOUBLE PRECISION) FROM core_qualbar ORDER BY season",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(bars, [("2025".into(), 11.5)]);
+
+    let prior = tournament(&pool, "Prior Ranking Fixture", host).await;
+    sqlx::query("INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+        VALUES ($1,$2,1,1,FALSE,TRUE,FALSE)").bind(prior).bind(already).execute(&pool).await.unwrap();
+    let event = tournament(&pool, "Current Ranking Fixture", host).await;
+    sqlx::query("UPDATE core_tournament SET season='2026',date='2026-10-12',qual=TRUE WHERE id=$1")
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let contender = team(&pool, "Future Winner", winner).await;
+    let loser = team(&pool, "Outside Entrant", outside).await;
+    let empty = team(&pool, "Round without recorded results", unused).await;
+    let imported = team(&pool, "Synthetic roster from import", synthetic).await;
+    for person in [winner, outside, unused, synthetic] {
+        sqlx::query("INSERT INTO core_qualpoints(season,debater_id,points) VALUES ('2026',$1,9)")
+            .bind(person)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    for (roster, place) in [(contender, 1), (loser, 2)] {
+        sqlx::query("INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,ghost_points,counts_for_points) VALUES ($1,$2,1,$3,FALSE,TRUE)")
+            .bind(event).bind(roster).bind(place).execute(&pool).await.unwrap();
+    }
+    for roster in [empty, imported] {
+        sqlx::query("INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,import_key,import_origin,metadata,round_label,stage)
+            VALUES (1,1,$1,$2,$3,'','manual','{}','P1','prelim')").bind(roster).bind(loser).bind(event).execute(&pool).await.unwrap();
+    }
+    state.run_command("redo_rankings", &[]).await.unwrap();
+    assert_eq!(
+        ids(
+            &pool,
+            "SELECT CAST(id AS BIGINT) FROM core_team ORDER BY id"
+        )
+        .await,
+        [contender, loser, imported]
+    );
+    assert_eq!(
+        ids(&pool, "SELECT CAST(gov_id AS BIGINT) FROM core_round").await,
+        [imported]
+    );
+    let current = sqlx::query_as::<_, (i64, f64)>("SELECT CAST(debater_id AS BIGINT),CAST(points AS DOUBLE PRECISION) FROM core_qualpoints WHERE season='2026' ORDER BY debater_id").fetch_all(&pool).await.unwrap();
+    assert_eq!(current, [(winner, 14.0), (unused, 9.0), (synthetic, 9.0)]);
+    assert_eq!(
+        ids(
+            &pool,
+            "SELECT CAST(debater_id AS BIGINT) FROM core_qual WHERE season='2026' AND qual_type=0"
+        )
+        .await,
+        [winner]
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT latest_season FROM core_debater WHERE id=$1")
+            .bind(winner)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        "2026"
+    );
+
+    for command in ["update_otys", "rerank_current_awards"] {
+        state.run_command(command, &[]).await.unwrap();
+        let winners: Vec<i64> = ids(
+            &pool,
+            "SELECT CAST(team_id AS BIGINT) FROM core_toty WHERE season='2026' AND place=1",
+        )
+        .await;
+        assert_eq!(winners, [contender]);
+        assert_eq!(historical().await, [(winner, 0), (already, 2)]);
+    }
+}
+
+#[tokio::test]
+async fn novice_and_season_commands_scope_changes_to_participation() {
+    let (_files, pool) = support::empty_sqlite().await;
+    let host = school(&pool, "Season Fixture School").await;
+    let current_only = profile(&pool, "Current Entrant", host, None).await;
+    let returning = profile(&pool, "Returning Entrant", host, None).await;
+    let absentee = profile(&pool, "No Shows", host, Some("2024")).await;
+    let recent = tournament(&pool, "Current Season Registration", host).await;
+    let old = tournament(&pool, "Prior Season Registration", host).await;
+    sqlx::query("UPDATE core_tournament SET season='2026' WHERE id=$1")
+        .bind(recent)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (debater, event, place) in [
+        (current_only, recent, 1),
+        (returning, recent, 2),
+        (returning, old, 1),
+    ] {
+        sqlx::query("INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile) VALUES ($1,$2,1,$3,FALSE,TRUE,FALSE)")
+            .bind(event).bind(debater).bind(place).execute(&pool).await.unwrap();
+    }
+    let state = support::state(pool.clone());
+    let seasons = |person| {
+        let pool = &pool;
+        async move {
+            sqlx::query_as::<_, (Option<String>, Option<String>, i64)>("SELECT first_season,latest_season,CAST(status AS BIGINT) FROM core_debater WHERE id=$1")
+                .bind(person).fetch_one(pool).await.unwrap()
+        }
+    };
+    state
+        .run_command("fix_novice_debaters", &["--dry-run".into()])
+        .await
+        .unwrap();
+    assert_eq!(seasons(current_only).await, (None, None, 1));
+    state
+        .run_command("fix_novice_debaters", &["--confirm".into()])
+        .await
+        .unwrap();
+    assert_eq!(
+        seasons(current_only).await,
+        (Some("2026".into()), Some("2026".into()), 0)
+    );
+    assert_eq!(seasons(returning).await, (None, None, 1));
+
+    state
+        .run_command(
+            "seed_season_filters",
+            &["--first-only".into(), "--active-in-season=2026".into()],
+        )
+        .await
+        .unwrap();
+    assert_eq!(seasons(returning).await, (Some("2025".into()), None, 1));
+    assert_eq!(
+        seasons(absentee).await,
+        (Some("2024".into()), Some("2024".into()), 1)
+    );
+    state
+        .run_command("seed_season_filters", &["--latest-only".into()])
+        .await
+        .unwrap();
+    assert_eq!(
+        seasons(returning).await,
+        (Some("2025".into()), Some("2026".into()), 1)
+    );
+    assert_eq!(seasons(absentee).await, (Some("2024".into()), None, 1));
 }
