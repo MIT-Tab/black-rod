@@ -5,10 +5,16 @@ use sqlx::{AnyPool, any::AnyPoolOptions};
 const SQLITE_BASELINE: &str = include_str!("../migrations/sqlite/0001_baseline.sql");
 const POSTGRES_BASELINE: &str = include_str!("../migrations/postgres/0001_baseline.sql");
 const LEGACY_BASELINE: &str = "0080_immaculate_grid_infinite_play";
-const MIGRATIONS: &[(&str, &str)] = &[(
-    include_str!("../migrations/sqlite/0002_tab_cards.sql"),
-    include_str!("../migrations/postgres/0002_tab_cards.sql"),
-)];
+const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        include_str!("../migrations/sqlite/0002_tab_cards.sql"),
+        include_str!("../migrations/postgres/0002_tab_cards.sql"),
+    ),
+    (
+        include_str!("../migrations/sqlite/0003_forum_publication.sql"),
+        include_str!("../migrations/postgres/0003_forum_publication.sql"),
+    ),
+];
 
 const LEDGER: &str = "CREATE TABLE black_rod_schema_migrations (version BIGINT PRIMARY KEY)";
 
