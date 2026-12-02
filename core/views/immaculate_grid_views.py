@@ -36,7 +36,14 @@ class GuessForm(forms.Form):
     board = forms.IntegerField(min_value=1)
     cell = forms.IntegerField(min_value=0, max_value=GUESS_LIMIT - 1)
     attempts = forms.IntegerField(min_value=0)
-    debater = forms.ModelChoiceField(queryset=Debater.objects.all())
+    debater = forms.ModelChoiceField(queryset=Debater.objects.all(), required=False)
+    give_up = forms.CharField(required=False)
+
+    def clean(self):
+        data = super().clean()
+        if data.get("give_up") != "1" and not data.get("debater") and not self.has_error("debater"):
+            self.add_error("debater", forms.ValidationError("Select a debater."))
+        return data
 
 
 class AnswerReviewForm(forms.Form):
@@ -76,15 +83,21 @@ def _board_rows(board, correct, misses):
 
 
 def _share_results(day, correct, attempts, score, penalty, *, infinite=False):
-    squares = [
-        f"{correct[index]['tier']['emoji']} {correct[index]['score']}" if index in correct else "⬜ —"
-        for index in range(GUESS_LIMIT)
-    ]
+    squares = []
+    for index in range(GUESS_LIMIT):
+        answer = correct.get(index)
+        if answer is None:
+            squares.append("⬜ —")
+        elif answer["score"] == 0:
+            squares.append("⬜ 0")
+        else:
+            squares.append(f"{answer['tier']['emoji']} {answer['score']}")
+    solved = sum(answer["score"] > 0 for answer in correct.values())
     rows = [" | ".join(squares[start:start + GRID_WIDTH]) for start in range(0, GUESS_LIMIT, GRID_WIDTH)]
     return "\n".join([
         f"APDA Immaculate Grid · {'Infinite mode' if infinite else day.isoformat()}",
         *rows,
-        f"{len(correct)}/9 solved · {score} points",
+        f"{solved}/9 solved · {score} points",
         f"{attempts} guesses · {penalty} penalty points",
     ])
 
@@ -139,17 +152,20 @@ def _grid_context(board, guesses, *, infinite=False):
     misses = _misses_by_cell(guesses)
     breakdown = score_breakdown(guesses)
     finished = len(correct) == GUESS_LIMIT
+    given_up = sum(item["score"] == 0 for item in correct.values())
     return {
         "day": board.date,
         "board_id": board.pk,
         "columns": board.columns,
         "rows": _board_rows(board, correct, misses),
         "miss_names": _miss_names(misses),
-        "solved": len(correct),
+        "solved": len(correct) - given_up,
+        "given_up": given_up,
+        "moves": len(guesses),
         "finished": finished,
         **breakdown,
         "share_results": _share_results(
-            board.date, correct, len(guesses), breakdown["score"], breakdown["penalty"], infinite=infinite,
+            board.date, correct, breakdown["attempts"], breakdown["score"], breakdown["penalty"], infinite=infinite,
         ),
         "rarity_tiers": RARITY_TIERS,
         "latest_guess": guesses[-1] if guesses else None,
@@ -239,22 +255,19 @@ def player_board(request, player_key):
     if day == today:
         viewer = ImmaculateGridPlay.objects.filter(board=board, user=request.user).only("guesses").first()
         if viewer is None or len(solved_guesses(viewer.guesses)) != GUESS_LIMIT:
-            return HttpResponseForbidden("Solve all nine squares on today's board to view other players' boards.")
+            return HttpResponseForbidden("Finish all nine squares on today's board to view other players' boards.")
     player = Q(user__grid_incognito_key=player_key)
     if player_key.isascii() and player_key.isdecimal() and len(player_key) <= 19:
         player |= Q(user_id=int(player_key), user__grid_incognito_key__isnull=True)
     play = get_object_or_404(ImmaculateGridPlay.objects.select_related("user"), player, board=board)
     if not play.guesses:
         return redirect("core:immaculate_grid_leaderboard")
-    correct = _correct_answers(board, play.guesses)
-    misses = _misses_by_cell(play.guesses)
     own_board = play.user_id == request.user.pk
+    context = _grid_context(board, play.guesses)
+    if not own_board:
+        context["miss_names"] = None
     return render(request, "immaculate_grid/player_board.html", {
-        "day": board.date, "player_name": player_name(play.user), "solved": len(correct),
-        **score_breakdown(play.guesses), "columns": board.columns,
-        "rows": _board_rows(board, correct, misses), "read_only": True,
-        "board_id": board.pk, "own_board": own_board, "finished": len(correct) == GUESS_LIMIT,
-        "miss_names": _miss_names(misses) if own_board else None,
+        **context, "player_name": player_name(play.user), "read_only": True, "own_board": own_board,
     })
 
 
@@ -321,15 +334,14 @@ def answers(request):
         play = ImmaculateGridPlay.objects.filter(board=board, user=request.user).first()
         guesses = play.guesses if play else []
     if len(solved_guesses(guesses)) != GUESS_LIMIT:
-        return JsonResponse({"error": "Solve all nine squares to view valid answers."}, status=403)
+        return JsonResponse({"error": "Finish all nine squares to view valid answers."}, status=403)
     if not clues_visible(board):
         return JsonResponse({"error": "This grid is unavailable."}, status=503)
 
     cell = form.cleaned_data["cell"]
     scores = board.answers[cell]
     square_best = max(scores.values(), default=None)
-    profile_ids = [int(pk) for pk, person in board.aliases.items() if person in scores]
-    profiles = Debater.objects.filter(pk__in=profile_ids).select_related("school").order_by("pk")
+    profiles = _answer_profiles(board, scores).select_related("school").order_by("pk")
     seen = set()
     options = []
     for profile in profiles:
@@ -434,7 +446,27 @@ def guess(request):
     return redirect(GRID_URL)
 
 
+def _answer_profiles(board, scores):
+    return Debater.objects.filter(pk__in=[int(pk) for pk, person in board.aliases.items() if person in scores])
+
+
+def _give_up(board, guesses, data):
+    cell = data["cell"]
+    issue = _guess_issue(guesses, data["attempts"], cell, set(), set())
+    if issue:
+        return issue, None
+    scores = board.answers[cell]
+    profile = min(_answer_profiles(board, scores).only("first_name", "last_name"),
+                  key=lambda profile: (scores[board.aliases[str(profile.pk)]], profile.pk), default=None)
+    if profile is None:
+        return "There is no available answer to reveal for that square.", None
+    return None, {"cell": cell, "person": board.aliases[str(profile.pk)], "debater_id": profile.pk,
+                  "name": profile.name, "score": 0}
+
+
 def _evaluate_guess(board, guesses, data):
+    if data["give_up"] == "1":
+        return _give_up(board, guesses, data)
     debater = data["debater"]
     person = board.aliases.get(str(debater.pk)) or person_key(debater.pk, debater.alias_group_id)
     profile_ids = load_linked_debater_ids([debater.pk]) if debater.alias_group_id else {debater.pk}

@@ -133,6 +133,15 @@
   }
 }
 
+.immaculate-give-up {
+  display: block;
+  margin: 0.15rem auto 0;
+}
+
+.immaculate-given-up {
+  color: var(--grid-muted);
+}
+
 .immaculate-correct {
   border-color: #badcc9;
 }

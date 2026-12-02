@@ -60,8 +60,12 @@ def cooldowns(day, history):
     return blocked_clues, blocked_pairs
 
 
+def _partner(clue):
+    return clue.kind[0] in ("partner", "partner_school")
+
+
 def _answer_minimums(*clues):
-    if any(clue.key.startswith("partner:") for clue in clues):
+    if any(map(_partner, clues)):
         return PARTNER_MINIMUM_ANSWERS, PARTNER_MINIMUM_RECENT_ANSWERS
     return MINIMUM_ANSWERS, MINIMUM_RECENT_ANSWERS
 
@@ -76,7 +80,7 @@ def compatible_pairs(clues, rarity, recent_people):
     for first, second in combinations(candidates, 2):
         if first.topic == second.topic:
             continue
-        partnered = first.key.startswith("partner:") or second.key.startswith("partner:")
+        partnered = _partner(first) or _partner(second)
         minimum, recent_minimum = _answer_minimums(first, second)
         overlap = first.people & second.people
         if not minimum <= len(overlap) <= MAXIMUM_ANSWERS:
@@ -94,7 +98,7 @@ def compatible_pairs(clues, rarity, recent_people):
 
 def answer_rarities(people, rarity, clues):
     weighted_clues = [
-        (clue, REPEAT_PARTNER_DISCOUNT if clue.kind[0] == "partner" else REPEAT_CLUE_DISCOUNT)
+        (clue, REPEAT_PARTNER_DISCOUNT if _partner(clue) else REPEAT_CLUE_DISCOUNT)
         for clue in clues
     ]
     return {
@@ -127,16 +131,16 @@ def scale_scores(scores):
 
 def _column_choices(shared, order, clues, kinds, row_topics, row_kinds):
     candidates = sorted(
-        (key for key in shared if clues[key].topic not in row_topics and not key.startswith("partner:")),
+        (key for key in shared if clues[key].topic not in row_topics),
         key=lambda key: (kinds[key] in row_kinds, order[key]),
     )
     for columns in combinations(candidates, GRID_WIDTH):
-        if len({clues[key].topic for key in columns}) != GRID_WIDTH:
+        if len({clues[key].topic for key in columns}) != GRID_WIDTH or sum(_partner(clues[key]) for key in columns) > 1:
             continue
         column_kinds = {kinds[key] for key in columns}
         board_kinds = column_kinds | row_kinds
         if (
-            len(column_kinds) == GRID_WIDTH
+            len(column_kinds) >= 2
             and len(board_kinds) >= MINIMUM_CLUE_KINDS
             and any(category != "placement" for category, _ in board_kinds)
         ):
@@ -157,19 +161,19 @@ def choose_clues(day, clues, pairs, blocked_clues, blocked_pairs, *, seed=None):
     order = {key: index for index, key in enumerate(keys)}
     kinds = {key: clues[key].kind for key in keys}
     partners = [key for key in keys if key.startswith("partner:")]
-    other_keys = [key for key in keys if not key.startswith("partner:")]
+    other_keys = [key for key in keys if not _partner(clues[key])]
 
     for first in partners:
         for second_index, second in enumerate(other_keys):
             first_topics = {clues[first].topic, clues[second].topic}
             first_kinds = {kinds[first], kinds[second]}
-            if len(first_topics) < 2 or len(first_kinds) < 2:
+            if len(first_topics) < 2:
                 continue
             shared = neighbors[first] & neighbors[second] & order.keys()
             if len(shared) < GRID_WIDTH:
                 continue
             for third in other_keys[second_index + 1:]:
-                if clues[third].topic in first_topics or kinds[third] in first_kinds:
+                if clues[third].topic in first_topics:
                     continue
                 columns = _column_choices(
                     shared & neighbors[third], order, clues, kinds,

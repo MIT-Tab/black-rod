@@ -12,12 +12,12 @@
                 {% for cell in row.cells %}
                     <td>
                         {% if read_only and not own_board %}
-                            <div class="immaculate-square {% if cell.answer %}immaculate-correct immaculate-rarity-{{ cell.answer.tier.key }}{% else %}immaculate-open{% endif %}">
+                            <div class="immaculate-square {% if cell.answer and cell.answer.score == 0 %}immaculate-given-up{% elif cell.answer %}immaculate-correct immaculate-rarity-{{ cell.answer.tier.key }}{% else %}immaculate-open{% endif %}">
                                 {% include "immaculate_grid/square_content.html" %}
                             </div>
                         {% elif cell.answer or read_only %}
                             <button type="button"
-                                    class="immaculate-square {% if cell.answer %}immaculate-correct immaculate-rarity-{{ cell.answer.tier.key }}{% else %}immaculate-open{% endif %}"
+                                    class="immaculate-square {% if cell.answer and cell.answer.score == 0 %}immaculate-given-up{% elif cell.answer %}immaculate-correct immaculate-rarity-{{ cell.answer.tier.key }}{% else %}immaculate-open{% endif %}"
                                     data-review-cell="{{ cell.index }}"
                                     disabled
                                     aria-label="Review {{ row.label }} and {{ cell.column }}{% if cell.answer %}, {{ cell.answer.name }}, {{ cell.answer.score }} points{% endif %}, {{ cell.miss_count }} incorrect guesses">
@@ -33,6 +33,12 @@
                                 <span aria-hidden="true">+</span>
                                 <small class="immaculate-miss-count">{{ cell.miss_count }} incorrect</small>
                             </button>
+                            <button type="submit"
+                                    form="immaculate-give-up"
+                                    name="cell"
+                                    value="{{ cell.index }}"
+                                    class="btn btn-sm btn-link immaculate-give-up"
+                                    aria-label="Give up on {{ row.label }} and {{ cell.column }}">Give up</button>
                         {% endif %}
                     </td>
                 {% endfor %}

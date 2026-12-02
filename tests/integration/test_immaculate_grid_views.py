@@ -72,6 +72,30 @@ class ImmaculateGridTests(TestCase):
             self._guess(person, cell, cell)
         return people
 
+    def test_give_up_reveals_the_lowest_scoring_answer_and_freezes_the_square(self):
+        self.client.force_login(self.player)
+        common = Debater.objects.create(first_name="Common", last_name="Answer")
+        key = f"d{common.pk}"
+        self.board.aliases[str(common.pk)] = key
+        self.board.answers[0][key] = 20
+        self.board.save(update_fields=["answers", "aliases"])
+        data = {"day": self.day, "board": self.board.pk, "cell": 0, "attempts": 0, "give_up": "1"}
+        self.assertContains(self.client.get(self.grid_url), 'form="immaculate-give-up"', count=9)
+        self.client.post(self.guess_url, data)
+        self.client.post(self.guess_url, data)
+        self._guess(self.answer, 0, 1)
+        self._guess(self.answer, 1, 1)
+        assert [(item["name"], item["score"]) for item in self._progress()] == [
+            (common.name, 0), (self.answer.name, 60),
+        ]
+        response = self.client.get(self.grid_url)
+        self.assertContains(response, "Given up · 0 pts")
+        self.assertContains(response, 'form="immaculate-give-up"', count=7)
+        assert response.context["given_up"] == response.context["solved"] == response.context["attempts"] == 1
+        assert response.context["moves"] == 2
+        assert response.context["score"] == response.context["best"] == response.context["worst"] == 60
+        assert response.context["penalty"] == 0
+
     def test_grid_search_and_guesses_require_login(self):
         assert self.client.get(self.grid_url).status_code == 302
         assert self.client.get(self.search_url, {"q": "Avery"}).status_code == 302
@@ -666,6 +690,8 @@ class ImmaculateGridTests(TestCase):
         SOTY.objects.create(debater=self.answer, place=5, season="2025", points=20)
         catalog = load_catalog(self.day)
         assert catalog.clues[f"partner:{self.identity}"].frequency(f"d{self.miss.pk}") == 2
+        assert catalog.clues[f"partner_school:{host.pk}"].people == {f"d{self.miss.pk}"}
+        assert catalog.clues[f"partner_school:{host.pk}"].frequency(f"d{self.miss.pk}") == 2
         assert catalog.clues[f"school:{host.pk}"].frequency(self.identity) == 2
         assert catalog.rarity[self.identity] == rarity_score(1, 20, 10, attended_tournaments=2)
 
@@ -689,6 +715,16 @@ class ImmaculateGridTests(TestCase):
 
         catalog = load_catalog(self.day)
         assert catalog.rarity[self.identity] == rarity_score(1, 0, 8, attended_tournaments=4)
+        assert catalog.clues["attendance_semester:3"].people == {self.identity}
+        assert "attendance_semester:5" not in catalog.clues
+
+    def test_name_clues_use_initials_from_the_same_linked_profile(self):
+        Debater.objects.create(first_name="Émile", last_name="Evans", alias_group=self.alias_group)
+        catalog = load_catalog(self.day)
+        assert catalog.clues["first_initial:E"].people == {self.identity}
+        assert catalog.clues["last_initial:E"].people == {self.identity}
+        assert catalog.clues["last_initial:O"].people == {self.identity}
+        assert catalog.clues["matching_initials"].people == {self.identity}
 
     def test_multi_host_clue_counts_varsity_semifinals_at_distinct_hosts_in_one_season(self):
         hosts = [School.objects.create(name=f"Placement Host {i}") for i in range(3)]
@@ -848,3 +884,21 @@ class ImmaculateGridTests(TestCase):
         assert len(leaders) == 10
         assert [entry["score"] for entry in leaders[:3]] == [891, 885, 882]
         assert self.client.get(reverse("core:immaculate_grid_infinite_result", args=[incomplete.share_key])).status_code == 404
+
+    def test_infinite_grid_can_be_completed_entirely_by_giving_up(self):
+        self.client.force_login(self.player)
+        grid_url = reverse("core:immaculate_grid_infinite")
+        guess_url = reverse("core:immaculate_grid_infinite_guess")
+        with (patch("core.views.immaculate_grid_views.load_catalog"),
+              patch("core.views.immaculate_grid_views.build_board", return_value=self.board)):
+            self.client.post(grid_url)
+        board_id = self.client.get(grid_url).context["board_id"]
+        for cell in range(9):
+            self.client.post(guess_url, {"day": self.day, "board": board_id, "cell": cell,
+                                         "attempts": cell, "give_up": "1"})
+        response = self.client.get(grid_url)
+        assert response.context["finished"]
+        assert response.context["given_up"] == 9
+        assert response.context["score"] == response.context["solved"] == response.context["attempts"] == 0
+        assert ImmaculateGridInfinitePlay.objects.count() == 1
+        self.assertContains(response, "Copy results and link")
