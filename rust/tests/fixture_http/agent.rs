@@ -499,13 +499,38 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
             .execute(&pool)
             .await
             .unwrap();
-        sqlx::query("INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
-            VALUES ($1,$2,1,1,FALSE,TRUE)").bind(team).bind(event).execute(&pool).await.unwrap();
+        let award: i64 = sqlx::query_scalar("INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+            VALUES ($1,$2,1,1,FALSE,TRUE) RETURNING CAST(id AS BIGINT)").bind(team).bind(event).fetch_one(&pool).await.unwrap();
+        if person == second {
+            sqlx::query("INSERT INTO core_teamresult_hidden_from_debaters (teamresult_id,debater_id) VALUES ($1,$2)")
+                .bind(award).bind(second).execute(&pool).await.unwrap();
+        }
         sqlx::query("INSERT INTO core_speakerresult (debater_id,tournament_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
-            VALUES ($1,$2,1,1,FALSE,TRUE,FALSE)").bind(person).bind(event).execute(&pool).await.unwrap();
+            VALUES ($1,$2,1,1,FALSE,TRUE,$3)").bind(person).bind(event).bind(person == second).execute(&pool).await.unwrap();
         sqlx::query("INSERT INTO core_qualpoints (season,debater_id,points) VALUES ('2026',$1,8),('2025',$1,$2)")
             .bind(person).bind(historic).execute(&pool).await.unwrap();
     }
+    sqlx::query("INSERT INTO core_immaculategridhiddendebater (debater_id) VALUES ($1)")
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let hidden_award_owners = || async {
+        let mut owners = Vec::new();
+        for statement in [
+            "SELECT CAST(debater_id AS BIGINT) FROM core_immaculategridhiddendebater ORDER BY debater_id",
+            "SELECT CAST(debater_id AS BIGINT) FROM core_teamresult_hidden_from_debaters ORDER BY debater_id",
+            "SELECT CAST(debater_id AS BIGINT) FROM core_speakerresult WHERE hidden_from_profile ORDER BY debater_id",
+        ] {
+            owners.push(
+                sqlx::query_scalar::<_, i64>(statement)
+                    .fetch_all(&pool)
+                    .await
+                    .unwrap(),
+            );
+        }
+        owners
+    };
 
     let ballots = tournament(&pool, "Ballot Merge Test", campus).await;
     let mut sides = [0; 2];
@@ -556,8 +581,16 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
         .unwrap()
     };
     let before_points = points().await;
+    assert_eq!(
+        hidden_award_owners().await,
+        [vec![second], vec![second], vec![second]]
+    );
     let merged = request(&router, "batches/", Some(&change), StatusCode::OK).await;
     request(&router, &source, None, StatusCode::NOT_FOUND).await;
+    assert_eq!(
+        hidden_award_owners().await,
+        [vec![first], vec![first], vec![first]]
+    );
     assert_eq!(
         stats().await,
         [
@@ -586,6 +619,10 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
     request(&router, &undo, Some(&revert), StatusCode::OK).await;
     assert_eq!(stats().await, prior_scores);
     assert_eq!(points().await, before_points);
+    assert_eq!(
+        hidden_award_owners().await,
+        [vec![second], vec![second], vec![second]]
+    );
     assert_eq!(
         request(&router, &source, None, StatusCode::OK).await,
         before_source

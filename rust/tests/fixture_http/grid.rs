@@ -9,7 +9,7 @@ use scraper::{Html, Selector};
 use serde_json::{Value, json};
 use sqlx::AnyPool;
 
-use crate::support::{self, Browser, profile, school};
+use crate::support::{self, Browser, profile, school, tournament};
 
 const GRID: &str = "/immaculate-grid/";
 const SEARCH: &str = "/immaculate-grid/search/?q=Bench+Barr";
@@ -149,6 +149,290 @@ async fn grid_suppresses_a_hidden_linked_clue_and_preserves_saved_attempts() {
     .await
     .unwrap();
     assert_eq!(retained, 1);
+}
+
+#[tokio::test]
+async fn grid_search_ranks_full_name_prefixes_and_counts_linked_profiles_once() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = school(&pool, "Search Fixture Campus").await;
+    let main = profile(&pool, "Ben Koch", campus, None).await;
+    sqlx::query("INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Ben Koch')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut aliases = vec![main];
+    for index in 0..15 {
+        aliases.push(profile(&pool, &format!("Ben Linked {index:02}"), campus, None).await);
+        profile(&pool, &format!("Abel Ben {index:02} Koch"), campus, None).await;
+    }
+    for id in aliases {
+        sqlx::query("UPDATE core_debater SET alias_group_id=1 WHERE id=$1")
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let app = support::router(pool);
+    let (browser, _) = Browser::signin(&app, false, "/").await;
+    let search = async |name: &str| {
+        let query = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("q", name)
+            .finish();
+        let (status, _, body) = browser.get(&app, &format!("{GRID}search/?{query}")).await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_str::<Value>(&body).unwrap()["results"]
+            .as_array()
+            .unwrap()
+            .clone()
+    };
+    for name in ["Ben Koc", "Ben Koch", "  Ben\u{00a0}Koch  "] {
+        let rows = search(name).await;
+        assert_eq!(rows[0]["id"], main, "{name}");
+        assert_eq!(rows[0]["person"], "a1");
+    }
+    let all = search("Ben").await;
+    assert_eq!(all.len(), 12);
+    let identities: std::collections::BTreeSet<_> = all
+        .iter()
+        .map(|row| row["person"].as_str().unwrap())
+        .collect();
+    assert_eq!(identities.len(), 12);
+    assert!(identities.contains("a1"));
+    assert_eq!(search("Ben Linked 00").await[0]["person"], "a1");
+}
+
+#[tokio::test]
+async fn saved_grid_accepts_guesses_after_nine_misses_and_blocks_newly_linked_duplicates() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let user = support::create_staff(&pool).await;
+    let campus = school(&pool, "Unfinished Grid Campus").await;
+    let first = profile(&pool, "Avery Original", campus, None).await;
+    let other = profile(&pool, "Avery Alias", campus, None).await;
+    let miss = profile(&pool, "Casey Missed", campus, None).await;
+    let date = grid_day().to_string();
+    let first_key = format!("d{first}");
+    let other_key = format!("d{other}");
+    let saved_answers = json!(vec![json!({(&first_key):60,(&other_key):60}); 9]).to_string();
+    let saved_aliases =
+        json!({(first.to_string()):first_key,(other.to_string()):other_key}).to_string();
+    let board: i64 = sqlx::query_scalar(
+        "INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
+        VALUES ($1,$2,$3,$4,$5,'{}') RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(&date)
+    .bind(json!(clues("Row")).to_string())
+    .bind(json!(clues("Column")).to_string())
+    .bind(&saved_answers)
+    .bind(&saved_aliases)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let earlier: Vec<_> = (1000..1009)
+        .map(|id| json!({"cell":0,"person":format!("d{id}"),"name":"Previous guess","score":null}))
+        .collect();
+    sqlx::query("INSERT INTO core_immaculategridplay (board_id,user_id,guesses) VALUES ($1,$2,$3)")
+        .bind(board)
+        .bind(user)
+        .bind(json!(earlier).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let board = Board { date, id: board };
+    let app = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&app, false, "/").await;
+    board.guess(&app, &browser, 1, 9, Some(miss)).await;
+    board.guess(&app, &browser, 0, 10, Some(first)).await;
+    let moves = board.moves(&pool, user).await;
+    assert_eq!(moves.len(), 11);
+    assert_eq!(moves[9]["score"], Value::Null);
+    assert_eq!(moves[10]["score"], 60);
+    let page = browser.get(&app, GRID).await;
+    assert_eq!(page.0, StatusCode::OK);
+    let share = Html::parse_document(&page.2)
+        .select(&Selector::parse("#immaculate-share-results").unwrap())
+        .next()
+        .unwrap()
+        .text()
+        .collect::<String>();
+    assert!(share.contains("11 guesses · 50 penalty points"));
+    assert!(share.contains("1/9 solved · 10 points"));
+
+    sqlx::query("INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Merged Avery')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET alias_group_id=1 WHERE id IN ($1,$2)")
+        .bind(first)
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+    board.guess(&app, &browser, 1, 11, Some(other)).await;
+    assert_eq!(board.moves(&pool, user).await, moves);
+    let unchanged: (String, String) =
+        sqlx::query_as("SELECT answers,aliases FROM core_immaculategridboard WHERE id=$1")
+            .bind(board.id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(unchanged, (saved_answers, saved_aliases));
+}
+
+#[tokio::test]
+async fn completed_grid_review_uses_published_clues_and_explains_dated_near_misses() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let player = support::create_staff(&pool).await;
+    support::create_user(&pool, "grid-review-observer").await;
+    let campus = school(&pool, "Near Miss Host").await;
+    let first = profile(&pool, "Avery Original", campus, Some("2024")).await;
+    let linked = profile(&pool, "Avery Linked", campus, Some("2025")).await;
+    let other = profile(&pool, "Casey NoResults", campus, None).await;
+    let group: i64 = sqlx::query_scalar(
+        "INSERT INTO core_debateraliasgroup (label) VALUES ('Avery') RETURNING CAST(id AS BIGINT)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE core_debater SET alias_group_id=$1 WHERE id IN ($2,$3)")
+        .bind(group)
+        .bind(first)
+        .bind(linked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (1,'Near Miss Team','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1)")
+        .bind(linked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (date, season, debater, place, speaks, hidden) in [
+        ("2023-10-01", "2023", linked, 1_i64, 1_i64, true),
+        ("2024-10-01", "2024", first, 8, 8, false),
+        ("2025-10-01", "2025", linked, 5, 9, false),
+        ("2026-09-01", "2026", first, 1, 1, false),
+    ] {
+        let event = tournament(&pool, &format!("Near Miss {season}"), campus).await;
+        sqlx::query("UPDATE core_tournament SET date=$1,season=$2 WHERE id=$3")
+            .bind(date)
+            .bind(season)
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let result: i64 = sqlx::query_scalar(
+            "INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,counts_for_points,ghost_points)
+             VALUES (1,$1,1,$2,TRUE,FALSE) RETURNING CAST(id AS BIGINT)",
+        ).bind(event).bind(place).fetch_one(&pool).await.unwrap();
+        if hidden {
+            sqlx::query("INSERT INTO core_teamresult_hidden_from_debaters (teamresult_id,debater_id) VALUES ($1,$2)")
+                .bind(result).bind(linked).execute(&pool).await.unwrap();
+        }
+        sqlx::query("INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+                     VALUES ($1,$2,1,$3,FALSE,TRUE,$4)")
+            .bind(event).bind(debater).bind(speaks).bind(hidden).execute(&pool).await.unwrap();
+    }
+
+    let date = "2026-02-03";
+    let identity = format!("a{group}");
+    let other_identity = format!("d{other}");
+    let placement = format!("host:{campus}:4");
+    let seasons = "speaks_seasons:4";
+    let mut rows = clues("Row");
+    let mut columns = clues("Column");
+    rows[0] = json!({"key":placement,"label":"Semis or better at Near Miss Host"});
+    columns[0] = json!({"key":seasons,"label":"Varsity speaker awards in 4+ seasons"});
+    let mut answers = vec![json!({}); 9];
+    answers[0] = json!({(&identity):35});
+    let board: i64 = sqlx::query_scalar(
+        "INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
+         VALUES ($1,$2,$3,$4,$5,$6) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(date)
+    .bind(json!(rows).to_string())
+    .bind(json!(columns).to_string())
+    .bind(json!(answers).to_string())
+    .bind(json!({(first.to_string()):identity,(linked.to_string()):identity}).to_string())
+    .bind(json!({(&placement):[],(seasons):[]}).to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut guesses = vec![
+        json!({"cell":0,"person":identity,"name":"Avery Linked","debater_id":linked,"score":null}),
+        json!({"cell":0,"person":other_identity,"name":"Casey NoResults","debater_id":other,"score":null}),
+        json!({"cell":1,"person":other_identity,"name":"Other square","debater_id":other,"score":null}),
+    ];
+    guesses.extend((0..9).map(|cell| json!({"cell":cell,"person":"","name":"","score":0})));
+    sqlx::query("INSERT INTO core_immaculategridplay (board_id,user_id,guesses) VALUES ($1,$2,$3)")
+        .bind(board)
+        .bind(player)
+        .bind(json!(guesses).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&app, false, "/").await;
+    let (observer, _) = Browser::signin_as(&app, "grid-review-observer", false, "/").await;
+    let path = format!("{GRID}answers/?day={date}&board={board}&cell=0");
+    let review = async || {
+        let (status, headers, body) = browser.get(&app, &path).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert!(
+            headers[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("no-store")
+        );
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    let original = review().await;
+    assert_eq!(original["approximate"], false);
+    assert_eq!(
+        original["clues"],
+        json!([
+            "Semis or better at Near Miss Host",
+            "Varsity speaker awards in 4+ seasons"
+        ])
+    );
+    assert_eq!(original["answers"].as_array().unwrap().len(), 1);
+    assert_eq!(original["answers"][0]["score"], 35);
+    assert_eq!(original["answers"][0]["tier"]["key"], "rare");
+    assert_eq!(
+        original["misses"],
+        json!([
+            {"name":"Avery Linked", "matches":[false,false], "details":[null,"Varsity speaker awards in 3 seasons"]},
+            {"name":"Casey NoResults", "matches":[false,false]},
+        ])
+    );
+
+    let update_memberships = async |memberships: Value| {
+        sqlx::query("UPDATE core_immaculategridboard SET clue_memberships=$1 WHERE id=$2")
+            .bind(memberships.to_string())
+            .bind(board)
+            .execute(&pool)
+            .await
+            .unwrap();
+    };
+    update_memberships(json!({(&placement):[identity],(seasons):[]})).await;
+    let published = review().await;
+    assert_eq!(published["misses"][0]["matches"], json!([true, false]));
+    assert_eq!(
+        published["misses"][0]["details"],
+        original["misses"][0]["details"]
+    );
+
+    update_memberships(json!({})).await;
+    let legacy = review().await;
+    assert_eq!(legacy["approximate"], true);
+    assert_eq!(legacy["misses"][0]["matches"], json!([true, null]));
+    assert_eq!(legacy["misses"][1]["matches"], json!([false, null]));
+    assert_eq!(observer.get(&app, &path).await.0, StatusCode::FORBIDDEN);
 }
 
 #[tokio::test]

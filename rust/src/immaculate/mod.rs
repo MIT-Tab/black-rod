@@ -1412,6 +1412,116 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn daily_preview_and_leaderboards_rank_only_the_eligible_games() {
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::any::AnyPoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::migrations::migrate(&pool).await.unwrap();
+        for (id, name) in [
+            (1_i64, "Viewer"),
+            (2, "Leader A"),
+            (3, "Leader B"),
+            (4, "Leader C"),
+            (5, "Leader D"),
+        ] {
+            sqlx::query("INSERT INTO core_user (id,username,password,email,first_name,last_name,date_joined,
+                is_active,is_staff,is_superuser,can_view_private_videos)
+                VALUES ($1,$2,'','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE)")
+                .bind(id).bind(name).execute(&pool).await.unwrap();
+        }
+        let day: NaiveDate = "2026-11-18".parse().unwrap();
+        let daily_board = async |offset: i64, replaced: bool| {
+            let date = day - chrono::Duration::days(offset);
+            let clues: Vec<_> = (0..3)
+                .map(|index| json!({"key":format!("clue-{index}"),"label":"Fixture Clue"}))
+                .collect();
+            sqlx::query_scalar::<_, i64>("INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships,replaced_at)
+                VALUES ($1,$2,$2,$3,'{}','{}',$4) RETURNING CAST(id AS BIGINT)")
+                .bind(date.to_string()).bind(json!(clues).to_string()).bind(json!(vec![json!({});9]).to_string())
+                .bind(replaced.then_some("2026-11-18 12:00:00")).fetch_one(&pool).await.unwrap()
+        };
+        let play = async |board: i64, user: i64, scores: Vec<Option<i64>>| {
+            let guesses: Vec<_> = scores.into_iter().enumerate().map(|(index,score)| json!({
+                "cell":index % 9,"person":format!("d{index}"),"name":"Fixture Answer","score":score
+            })).collect();
+            sqlx::query(
+                "INSERT INTO core_immaculategridplay (board_id,user_id,guesses) VALUES ($1,$2,$3)",
+            )
+            .bind(board)
+            .bind(user)
+            .bind(json!(guesses).to_string())
+            .execute(&pool)
+            .await
+            .unwrap();
+        };
+        let today = daily_board(0, false).await;
+        let monday = daily_board(2, false).await;
+        let tuesday = daily_board(1, false).await;
+        let prior_week = daily_board(3, false).await;
+        let archived_today = daily_board(0, true).await;
+        let tomorrow = daily_board(-1, false).await;
+        for user in 2_i64..=5 {
+            play(today, user, vec![Some(48 + user)]).await;
+        }
+        play(tuesday, 5, vec![None]).await;
+        play(monday, 1, vec![Some(70)]).await;
+        play(prior_week, 1, vec![Some(500)]).await;
+        play(archived_today, 1, vec![Some(500); 9]).await;
+        play(tomorrow, 1, vec![Some(500); 9]).await;
+        let mut viewer_scores = vec![Some(13), Some(7)];
+        viewer_scores.resize(10, None);
+        play(today, 1, viewer_scores).await;
+        for index in 0..11 {
+            let board = daily_board(index + 14, false).await;
+            let mut scores = vec![Some(100 - index); 9];
+            if index == 0 {
+                scores.push(None);
+            }
+            play(board, 1, scores).await;
+        }
+
+        let state = AppState::new(pool.clone(), 2026);
+        let daily = daily_data(&state, day, 1).await.unwrap().unwrap();
+        let scores = |rows: &[Value]| {
+            rows.iter()
+                .map(|row| row["score"].as_i64().unwrap())
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            scores(daily["today_leaders"].as_array().unwrap()),
+            [53, 52, 51]
+        );
+        assert_eq!(daily["week_leaders"][0]["score"], 52);
+        let ranks = rankings(&pool, day, 1, true).await.unwrap();
+        assert_eq!(ranks.days, ["2026-11-16", "2026-11-17", "2026-11-18"]);
+        assert_eq!(scores(&ranks.today), [53, 52, 51, 50, -20]);
+        let viewer = ranks.today.last().unwrap();
+        assert_eq!(viewer["rank"], 5);
+        assert_eq!(viewer["is_viewer"], true);
+        assert_eq!(viewer["attempts"], 10);
+        assert_eq!(viewer["penalty"], 40);
+        assert_eq!(viewer["best"], 13);
+        assert_eq!(viewer["worst"], 7);
+        assert_eq!(scores(&ranks.week[..2]), [52, 51]);
+        let leader = &ranks.week[0]["daily_scores"];
+        assert_eq!(leader[0], json!(["2026-11-16", null]));
+        assert_eq!(leader[1], json!(["2026-11-17", null]));
+        assert_eq!(leader[2][0], "2026-11-18");
+        assert_eq!(leader[2][1]["score"], 52);
+        let player = ranks.week.iter().find(|row| row["id"] == 5).unwrap();
+        assert_eq!(player["score"], 48);
+        assert_eq!(player["daily_scores"][1][1]["score"], -5);
+        let expected: Vec<_> = std::iter::once(895)
+            .chain((1..10).map(|day| 900 - 9 * day))
+            .collect();
+        assert_eq!(scores(&ranks.all_time), expected);
+        assert!(ranks.all_time.iter().all(|row| row["is_viewer"] == true));
+    }
+
+    #[tokio::test]
     async fn career_scores_span_daily_history_and_exclude_incognito_and_replacements() {
         sqlx::any::install_default_drivers();
         let pool = sqlx::any::AnyPoolOptions::new()
