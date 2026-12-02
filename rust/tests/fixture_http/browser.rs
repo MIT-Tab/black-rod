@@ -70,7 +70,9 @@ impl Driver {
             chrome["binary"] = json!(binary);
         }
         if mobile {
-            chrome["mobileEmulation"] = json!({"deviceName": "iPhone 14 Pro Max"});
+            chrome["mobileEmulation"] = json!({
+                "deviceMetrics": {"width": 393, "height": 852, "pixelRatio": 3, "mobile": true}
+            });
         }
         let session = driver.call(Method::POST, "/session", json!({
             "capabilities": {"alwaysMatch": {"browserName": "chrome", "goog:chromeOptions": chrome}}
@@ -206,6 +208,50 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     drop(desktop);
 
     let mobile = Driver::start(true).await;
+    mobile.visit(&format!("{base}/?season=2025")).await;
+    let standings = mobile
+        .evaluate(
+            r#"
+                const table = document.querySelector('#toty .table');
+                const row = table.tBodies[0].rows[0];
+                const viewport = document.documentElement.clientWidth;
+                const tabTops = new Set(Array.from(
+                    document.querySelectorAll('.standings-tabs > li'),
+                    tab => tab.getBoundingClientRect().top
+                ));
+                const [replay, season] = document.querySelector('.replay-home-controls').children;
+                const splitWords = [];
+                for (const link of row.querySelectorAll('a')) {
+                    const text = link.firstChild;
+                    for (const word of text.textContent.matchAll(/\p{L}+/gu)) {
+                        const range = document.createRange();
+                        range.setStart(text, word.index);
+                        range.setEnd(text, word.index + word[0].length);
+                        if (range.getClientRects().length > 1) splitWords.push(word[0]);
+                    }
+                }
+                return {
+                    tabRows: tabTops.size,
+                    controlsInline: Math.abs(replay.getBoundingClientRect().top -
+                        season.getBoundingClientRect().top) <= 2,
+                    splitWords,
+                    textSize: parseFloat(getComputedStyle(row.cells[1]).fontSize),
+                    pointsVisible: row.cells[3].getBoundingClientRect().right <= viewport,
+                    pageOverflow: document.documentElement.scrollWidth > viewport,
+                };
+            "#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(standings["tabRows"], 1, "{standings}");
+    assert_eq!(standings["controlsInline"], true, "{standings}");
+    assert_eq!(standings["splitWords"], json!([]), "{standings}");
+    assert_eq!(standings["pointsVisible"], true, "{standings}");
+    assert_eq!(standings["pageOverflow"], false, "{standings}");
+    assert!(
+        standings["textSize"].as_f64().unwrap() <= 14.0,
+        "{standings}"
+    );
     mobile.audit(&base, &axe, MOBILE).await;
     server.abort();
 }
