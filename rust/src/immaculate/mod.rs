@@ -693,13 +693,22 @@ pub(crate) async fn player_board(
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
 ) -> Response {
-    let Ok(user) = session::user(&state.pool, &headers, state.secret.as_deref()).await else {
+    player_board_on(&state, &player_key, &uri, &headers, game_day()).await
+}
+
+async fn player_board_on(
+    state: &AppState,
+    player_key: &str,
+    uri: &Uri,
+    headers: &HeaderMap,
+    today: NaiveDate,
+) -> Response {
+    let Ok(user) = session::user(&state.pool, headers, state.secret.as_deref()).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let Some(viewer) = user.id else {
-        return uncached(login::redirect_to_login(&uri));
+        return uncached(login::redirect_to_login(uri));
     };
-    let today = game_day();
     let filter = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
         .filter(|(key, _)| key == "day")
         .last();
@@ -710,7 +719,7 @@ pub(crate) async fn player_board(
     if !(week_start(today)..=today).contains(&day) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let board = match current_board(&state, day).await {
+    let board = match current_board(state, day).await {
         Ok(Some(board)) => board,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -766,9 +775,9 @@ pub(crate) async fn player_board(
         data["miss_names"] = Value::Null;
     }
     render(
-        &state,
+        state,
         &user,
-        &uri,
+        uri,
         "immaculate_grid/player_board.html",
         data,
         StatusCode::OK,
@@ -1324,6 +1333,141 @@ mod tests {
             game_day_at(after),
             NaiveDate::from_ymd_opt(2026, 7, 9).unwrap()
         );
+    }
+
+    #[tokio::test]
+    async fn past_player_boards_require_login_and_hide_guess_history_from_other_players() {
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::any::AnyPoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::migrations::migrate(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO core_user (id,username,password,email,first_name,last_name,date_joined,
+            is_active,is_staff,is_superuser,can_view_private_videos) VALUES
+            (1,'owner','fixture','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE),
+            (2,'observer','fixture','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let state = AppState::new(pool.clone(), 2026).with_session_secret("grid-fixture".into());
+        let today = "2026-11-18".parse().unwrap();
+        let dates = ["2026-11-15", "2026-11-16", "2026-11-17", "2026-11-19"];
+        let clues = |axis: &str| {
+            (0..3)
+                .map(|index| Clue {
+                    key: format!("{axis}-{index}"),
+                    label: format!("{axis} clue {index}"),
+                    subject: None,
+                })
+                .collect()
+        };
+        for date in dates {
+            let mut connection = pool.acquire().await.unwrap();
+            let board = save_daily_board(
+                &mut connection,
+                Board {
+                    id: 0,
+                    date: date.parse().unwrap(),
+                    rows: clues("Row"),
+                    columns: clues("Column"),
+                    answers: vec![HashMap::from([("d1".into(), 60)]); CELLS],
+                    aliases: HashMap::new(),
+                    clue_memberships: HashMap::new(),
+                },
+            )
+            .await
+            .unwrap();
+            drop(connection);
+            assert!(
+                write_guess(
+                    &pool,
+                    board.id,
+                    1,
+                    None,
+                    vec![
+                        Guess {
+                            cell: 0,
+                            person: "d1".into(),
+                            debater_id: None,
+                            name: format!("Correct answer for {date}"),
+                            score: Some(60),
+                        },
+                        Guess {
+                            cell: 1,
+                            person: "d2".into(),
+                            debater_id: None,
+                            name: "Missed guess".into(),
+                            score: None,
+                        },
+                    ],
+                )
+                .await
+                .unwrap()
+            );
+        }
+
+        let signed_in = async |id| {
+            let key = session::create(
+                &pool,
+                &HeaderMap::new(),
+                state.secret.as_deref().unwrap(),
+                id,
+                "fixture",
+                false,
+                "django.contrib.auth.backends.ModelBackend",
+            )
+            .await
+            .unwrap();
+            let mut headers = HeaderMap::new();
+            headers.insert(header::COOKIE, format!("sessionid={key}").parse().unwrap());
+            headers
+        };
+        let board_for = async |date: &str, headers: &HeaderMap| {
+            let uri = format!("/immaculate-grid/leaderboard/1/?day={date}")
+                .parse::<Uri>()
+                .unwrap();
+            player_board_on(&state, "1", &uri, headers, today).await
+        };
+        let anonymous = board_for(dates[2], &HeaderMap::new()).await;
+        assert_eq!(anonymous.status(), StatusCode::FOUND);
+        assert_eq!(
+            anonymous.headers()[header::LOCATION],
+            "/auth/login?next=/immaculate-grid/leaderboard/1/%3Fday%3D2026-11-17"
+        );
+        let observer = signed_in(2).await;
+        for date in &dates[1..3] {
+            let response = board_for(date, &observer).await;
+            assert_eq!(response.status(), StatusCode::OK, "{date}");
+            assert_eq!(response.headers()[header::VARY], "Cookie");
+            let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+                .await
+                .unwrap();
+            let body = std::str::from_utf8(&bytes).unwrap();
+            assert!(body.contains(&format!("Correct answer for {date}")));
+            assert!(body.contains("Best square 60 · Worst square 60"));
+            assert!(!body.contains("Missed guess"));
+            assert!(!body.contains("Guess history"));
+        }
+        for date in [dates[0], dates[3], "2026-02-30"] {
+            assert_eq!(
+                board_for(date, &observer).await.status(),
+                StatusCode::NOT_FOUND,
+                "{date}"
+            );
+        }
+        let owner = signed_in(1).await;
+        let own = board_for(dates[2], &owner).await;
+        assert_eq!(own.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(own.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let body = std::str::from_utf8(&bytes).unwrap();
+        assert!(body.contains("Missed guess"));
+        assert!(body.contains("Guess history"));
     }
 
     #[tokio::test]

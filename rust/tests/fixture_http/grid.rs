@@ -576,6 +576,36 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
     assert_eq!(board.moves(&pool, player).await.len(), 2);
     assert_eq!(board.moves(&pool, player).await[1]["score"], 70);
     assert!(board.moves(&pool, observer).await.is_empty());
+    let partial = browser.get(&app, GRID).await;
+    assert_eq!(partial.0, StatusCode::OK);
+    let share_text = Selector::parse("#immaculate-share-results").unwrap();
+    let play_page = Html::parse_document(&partial.2);
+    let play_url = Selector::parse("main[data-play-url]").unwrap();
+    assert_eq!(
+        play_page
+            .select(&play_url)
+            .next()
+            .unwrap()
+            .attr("data-play-url"),
+        Some(GRID)
+    );
+    let share = play_page
+        .select(&share_text)
+        .next()
+        .unwrap()
+        .text()
+        .collect::<String>();
+    assert_eq!(
+        share,
+        format!(
+            concat!(
+                "APDA Immaculate Grid · {}\n",
+                "🟪 70 | ⬜ — | ⬜ —\n⬜ — | ⬜ — | ⬜ —\n⬜ — | ⬜ — | ⬜ —\n",
+                "1/9 solved · 65 points\n2 guesses · 5 penalty points",
+            ),
+            board.date
+        )
+    );
     assert_eq!(
         browser.get(&app, &answers_path).await.0,
         StatusCode::FORBIDDEN
@@ -588,14 +618,28 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
     assert!(moves[2..].iter().all(|guess| guess["score"] == 0));
     let completed = browser.get(&app, GRID).await;
     assert_eq!(completed.0, StatusCode::OK);
-    let share = Html::parse_document(&completed.2)
-        .select(&Selector::parse("#immaculate-share-results").unwrap())
+    let completed_page = Html::parse_document(&completed.2);
+    let share = completed_page
+        .select(&share_text)
         .next()
         .unwrap()
         .text()
         .collect::<String>();
     assert!(share.contains('🟪'));
     assert!(!share.contains("Bench Barrington"));
+    assert!(!share.contains("Wrong Suggestion"));
+    let copy = Selector::parse("button[data-copy-results]").unwrap();
+    assert!(
+        completed_page
+            .select(&copy)
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>()
+            .contains("Copy results")
+    );
+    let guess_form = Selector::parse("#immaculate-guess").unwrap();
+    assert!(completed_page.select(&guess_form).next().is_none());
     let displayed = browser.get(&app, &answers_path).await;
     assert_eq!(displayed.0, StatusCode::OK);
     let review: Value = serde_json::from_str(&displayed.2).unwrap();

@@ -1068,6 +1068,58 @@ async fn public_directories_and_profiles_hide_synthetic_records() {
 }
 
 #[tokio::test]
+async fn public_debater_directory_filters_by_school_and_name() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let academy = school(&pool, "Northern Academy").await;
+    let college = school(&pool, "Southern College").await;
+    let alex = profile(&pool, "Alex Rivera", academy, Some("2026")).await;
+    let sam = profile(&pool, "Sam Shah", academy, Some("2026")).await;
+    let other = profile(&pool, "Alex Smith", college, Some("2026")).await;
+    let app = support::router(pool);
+    let names = Selector::parse("tbody td:nth-child(2) a[href^='/core/debaters/']").unwrap();
+    let results = async |query: &str| {
+        let path = format!("/core/debaters/{query}");
+        let (status, _, body) = support::send(&app, "GET", &path, &[], "").await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        Html::parse_document(&body)
+            .select(&names)
+            .map(|name| {
+                name.attr("href")
+                    .unwrap()
+                    .rsplit('/')
+                    .next()
+                    .unwrap()
+                    .parse::<i64>()
+                    .unwrap()
+            })
+            .collect::<BTreeSet<_>>()
+    };
+
+    assert_eq!(results("").await, BTreeSet::from([alex, sam, other]));
+    assert_eq!(
+        results(&format!("?school={academy}")).await,
+        BTreeSet::from([alex, sam])
+    );
+    assert_eq!(
+        results("?school__name__icontains=college").await,
+        BTreeSet::from([other])
+    );
+    assert_eq!(
+        results("?first_name__icontains=alex").await,
+        BTreeSet::from([alex, other])
+    );
+    assert_eq!(
+        results(&format!("?school={academy}&first_name__icontains=alex")).await,
+        BTreeSet::from([alex])
+    );
+    assert!(
+        results(&format!("?school={college}&last_name__icontains=Rivera"))
+            .await
+            .is_empty()
+    );
+}
+
+#[tokio::test]
 async fn debater_autocomplete_filters_by_school_and_permission() {
     let (_directory, pool) = support::empty_sqlite().await;
     let campus = school(&pool, "Fixture Academy").await;

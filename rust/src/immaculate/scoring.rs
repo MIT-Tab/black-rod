@@ -344,4 +344,59 @@ mod tests {
             }
         }
     }
+
+    #[test]
+    fn share_text_keeps_scores_and_rarity_without_revealing_any_guesses() {
+        let clues = |axis: &str| {
+            (0..WIDTH)
+                .map(|index| Clue {
+                    key: format!("{axis}-{index}"),
+                    label: format!("{axis} clue {index}"),
+                    subject: None,
+                })
+                .collect()
+        };
+        let guess_scores = [60, 100, 89, 49, 1, 35, 52, 77, 56];
+        let guesses: Vec<_> = guess_scores
+            .iter()
+            .enumerate()
+            .map(|(cell, &score)| guess(cell, cell as i64 + 1, Some(score)))
+            .collect();
+        let mut board = Board {
+            id: 1,
+            date: NaiveDate::from_ymd_opt(2026, 11, 18).unwrap(),
+            rows: clues("Row"),
+            columns: clues("Column"),
+            answers: guesses
+                .iter()
+                .zip(guess_scores)
+                .map(|(chosen, score)| HashMap::from([(chosen.person.clone(), score)]))
+                .collect(),
+            aliases: HashMap::new(),
+            clue_memberships: HashMap::new(),
+        };
+        for cell in [3, 4] {
+            board.answers[cell].insert("d50".into(), 60);
+        }
+        let partial = grid(&board, &[guesses[0].clone(), guess(1, 42, None)], false);
+        assert_eq!(partial["finished"], false);
+        assert_eq!(
+            partial["share_results"],
+            concat!(
+                "APDA Immaculate Grid · 2026-11-18\n",
+                "🟪 60 | ⬜ — | ⬜ —\n⬜ — | ⬜ — | ⬜ —\n⬜ — | ⬜ — | ⬜ —\n",
+                "1/9 solved · 55 points\n2 guesses · 5 penalty points",
+            ),
+        );
+        let finished = grid(&board, &guesses, false);
+        assert_eq!(finished["finished"], true);
+        assert_eq!(
+            finished["share_results"],
+            concat!(
+                "APDA Immaculate Grid · 2026-11-18\n",
+                "🟪 60 | 🌌 100 | 🟧 89\n🟦 49 | 🟩 1 | 🟪 35\n🟪 52 | 🟧 77 | 🟪 56\n",
+                "9/9 solved · 519 points\n9 guesses · 0 penalty points",
+            ),
+        );
+    }
 }
