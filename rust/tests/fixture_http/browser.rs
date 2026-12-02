@@ -219,7 +219,21 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                     document.querySelectorAll('.standings-tabs > li'),
                     tab => tab.getBoundingClientRect().top
                 ));
-                const [replay, season] = document.querySelector('.replay-home-controls').children;
+                const seasonControls = ['toty', 'soty', 'coty'].map(tab => {
+                    document.querySelector(`#${tab}_button`).click();
+                    const panel = document.getElementById(tab);
+                    const toolbar = panel.querySelector('.standings-controls').getBoundingClientRect();
+                    const replay = panel.querySelector('.watch-replay-btn');
+                    const season = panel.querySelector('[data-ui-dropdown]').getBoundingClientRect();
+                    const button = replay.getBoundingClientRect();
+                    return {
+                        top: season.top,
+                        aligned: button.top === season.top && button.height === season.height &&
+                            season.right === toolbar.right && season.left - button.right === 8,
+                        replayTab: new URL(replay.href).searchParams.get('default'),
+                    };
+                });
+                document.querySelector('#toty_button').click();
                 const splitWords = [];
                 for (const link of row.querySelectorAll('a')) {
                     const text = link.firstChild;
@@ -232,8 +246,10 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                 }
                 return {
                     tabRows: tabTops.size,
-                    controlsInline: Math.abs(replay.getBoundingClientRect().top -
-                        season.getBoundingClientRect().top) <= 2,
+                    controlsAligned: seasonControls.every(
+                        control => control.aligned && control.top === seasonControls[0].top
+                    ),
+                    replayTabs: seasonControls.map(control => control.replayTab),
                     splitWords,
                     textSize: parseFloat(getComputedStyle(row.cells[1]).fontSize),
                     pointsVisible: row.cells[3].getBoundingClientRect().right <= viewport,
@@ -244,7 +260,8 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         )
         .await;
     assert_eq!(standings["tabRows"], 1, "{standings}");
-    assert_eq!(standings["controlsInline"], true, "{standings}");
+    assert_eq!(standings["controlsAligned"], true, "{standings}");
+    assert_eq!(standings["replayTabs"], json!(["toty", "soty", "coty"]));
     assert_eq!(standings["splitWords"], json!([]), "{standings}");
     assert_eq!(standings["pointsVisible"], true, "{standings}");
     assert_eq!(standings["pageOverflow"], false, "{standings}");
