@@ -55,6 +55,7 @@ mod site_admin;
 mod standings;
 mod stats;
 mod summernote;
+mod tab_cards;
 mod tag_filter;
 mod team_profile;
 mod tournament_import;

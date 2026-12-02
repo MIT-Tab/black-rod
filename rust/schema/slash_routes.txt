@@ -132,3 +132,4 @@
 ^/stats/\z
 ^/summernote/editor/(?P<id>[^/]+)/\z
 ^/summernote/upload_attachment/\z
+^/core/tournaments/(?P<pk>[0-9]+)/tab\-cards/\z

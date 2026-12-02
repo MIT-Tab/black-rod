@@ -31,6 +31,7 @@ pub async fn sqlite_fixture() -> (tempfile::TempDir, AnyPool) {
     install_default_drivers();
     let database = format!("sqlite://{}?mode=rw", database.display());
     let pool = migrations::connect_for_migration(&database).await.unwrap();
+    migrations::migrate(&pool).await.unwrap();
     (directory, pool)
 }
 

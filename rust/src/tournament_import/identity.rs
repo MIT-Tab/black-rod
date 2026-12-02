@@ -164,30 +164,6 @@ pub(super) async fn competitor(
     synthetic(conn, &name, school, season).await
 }
 
-pub(super) async fn judge(
-    conn: &mut AnyConnection,
-    tournament: i64,
-    name: &str,
-    season: i32,
-) -> Result<i64, Error> {
-    let people = exact(conn, name, tournament).await?;
-    if let [person] = people.as_slice() {
-        return Ok(person.person.id);
-    }
-    let aliases = sqlx::query_scalar::<_, i64>(
-        "SELECT DISTINCT CAST(d.id AS BIGINT)
-        FROM core_debateralias a JOIN core_debater d ON d.id=a.debater_id
-        WHERE d.synthetic AND LOWER(a.source_name)=LOWER($1) LIMIT 2",
-    )
-    .bind(name)
-    .fetch_all(&mut *conn)
-    .await?;
-    if let [person] = aliases.as_slice() {
-        return Ok(*person);
-    }
-    Ok(synthetic(conn, name, None, season).await?.id)
-}
-
 pub(crate) async fn alias(conn: &mut AnyConnection, person: i64, name: &str) -> Result<i64, Error> {
     if name.is_empty() {
         return Err(invalid(

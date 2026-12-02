@@ -475,6 +475,7 @@ async fn html(
                 .unwrap_or_default()
         );
     }
+    let archive_available = editing.is_none() && crate::tab_cards::available(&mut tx, id).await?;
     let mut teams = Vec::new();
     if state.tournament_tab_card_search && editing.is_none() {
         for row in sqlx::query(TEAMS_WITH_ROUNDS)
@@ -507,7 +508,7 @@ async fn html(
     let specific = minijinja::context! {
         object => tournament, perms, buttons, recipients, varsity_team_results, novice_team_results,
         varsity_speaker_results, novice_speaker_results, videos => metadata,
-        tab_cards_search_enabled => state.tournament_tab_card_search, tab_cards_available => !teams.is_empty(), teams, messages,
+        archive_available, tab_cards_search_enabled => state.tournament_tab_card_search, tab_cards_available => !teams.is_empty(), teams, messages,
     };
     let (template, bindings) = match editing {
         Some(form) => (
