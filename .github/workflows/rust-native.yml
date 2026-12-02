@@ -17,6 +17,7 @@ jobs:
           POSTGRES_USER: black_rod
           POSTGRES_PASSWORD: fixture
           POSTGRES_DB: black_rod_native_test
+          POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8
         ports:
           - 5432:5432
         options: >-

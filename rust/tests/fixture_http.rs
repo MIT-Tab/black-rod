@@ -350,6 +350,17 @@ async fn postgres_http_responses_match_the_reference_fixture() {
     let pool = black_rod::migrations::connect_for_migration(&url)
         .await
         .unwrap();
+    let (collation, character_type) = sqlx::query_as::<_, (String, String)>(
+        "SELECT datcollate, datctype FROM pg_database WHERE datname = current_database()",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(
+        collation == "C" && character_type == "C",
+        "The recorded PostgreSQL fixture requires a database initialized with --locale=C \
+         (found collation {collation} and character type {character_type})"
+    );
     let tables: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM information_schema.tables WHERE table_schema = 'public'",
     )
