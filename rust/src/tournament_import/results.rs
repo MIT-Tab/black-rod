@@ -74,6 +74,7 @@ struct Render<'a> {
     uri: &'a Uri,
     headers: &'a HeaderMap,
     origin: &'a str,
+    publication_id: Option<String>,
 }
 
 impl Render<'_> {
@@ -94,7 +95,7 @@ impl Render<'_> {
 
 async fn load_event(state: &AppState, id: i64) -> Result<Option<(Value, i64)>, Error> {
     let event = sqlx::query(
-        "SELECT name,CAST(qual_type AS BIGINT) AS kind FROM core_tournament WHERE id=$1",
+        "SELECT name,forum_publication_id,CAST(qual_type AS BIGINT) AS kind FROM core_tournament WHERE id=$1",
     )
     .bind(id)
     .fetch_optional(&state.pool)
@@ -102,7 +103,7 @@ async fn load_event(state: &AppState, id: i64) -> Result<Option<(Value, i64)>, E
     Ok(event
         .map(|row| {
             Ok::<_, sqlx::Error>((
-                json!({"id":id,"name":row.try_get::<&str,_>("name")?}),
+                json!({"id":id,"name":row.try_get::<&str,_>("name")?,"forum_publication_id":row.try_get::<Option<String>,_>("forum_publication_id")?}),
                 row.try_get("kind")?,
             ))
         })
@@ -170,7 +171,16 @@ async fn render_entry(
         }
         if panels.iter().all(Panel::valid) && autoqual_errors.is_empty() {
             let id = event["id"].as_i64().ok_or(ApiError::Serialization)?;
-            return match persist::store(render.state, id, &mut panels, &autoquals, review).await {
+            return match persist::store(
+                render.state,
+                id,
+                &mut panels,
+                &autoquals,
+                review,
+                render.publication_id.as_deref(),
+            )
+            .await
+            {
                 Ok(skipped) => {
                     let mut response = (
                         StatusCode::FOUND,
@@ -237,6 +247,8 @@ async fn render_entry(
     render.page("tournaments/data_entry.html",context!{tournament=>event,panels,people=>people.labels,schools=>schools.labels,autoquals,autoqual_errors,
         active_tab,error_message,has_api_data=>review.is_some(),show_school_tab=>shown("school"),show_debater_tab=>shown("debater"),
         review_token=>review.map_or("",|item|item.token.as_str()),current_api_url=>review.map_or("",|item|item.url.as_str()),
+        forum_publication_enabled=>render.state.forum_publication.is_some(),
+        forum_publication_id=>render.publication_id.as_deref().or_else(|| event["forum_publication_id"].as_str()).unwrap_or_default(),
         selected_api_tabs,import_counts_from_api=>review.is_some()})
 }
 
@@ -284,12 +296,13 @@ async fn handle(state: &AppState, request: Request) -> Result<Response, Error> {
     };
     let values = if submits { &parameters } else { &given };
     let supplied = values.get("api_url").map_or("", String::as_str).trim();
-    let render = Render {
+    let mut render = Render {
         state,
         user: &user,
         uri: &uri,
         headers: &parts.headers,
         origin: &origin,
+        publication_id: None,
     };
     if uri.path().ends_with("/setup") {
         let url = safe_url(supplied);
@@ -358,6 +371,24 @@ async fn handle(state: &AppState, request: Request) -> Result<Response, Error> {
             Err(error) => return Err(error),
         }
     }
+    let manual_id = values
+        .get("forum_publication_id")
+        .map_or("", String::as_str)
+        .trim();
+    render.publication_id = if let Some(review) = &reviewed {
+        review.data["forum_publication_id"]
+            .as_str()
+            .filter(|id| crate::forum_publication::valid_id(id))
+            .map(str::to_owned)
+    } else if !manual_id.is_empty() && !crate::forum_publication::valid_id(manual_id) {
+        return Ok((
+            StatusCode::BAD_REQUEST,
+            "Enter a valid MIT-Tab forum posting ID.",
+        )
+            .into_response());
+    } else {
+        (!manual_id.is_empty()).then(|| manual_id.to_owned())
+    };
     let mut errors = Vec::new();
     let (panels, autoquals) = if submits {
         let mut people = content

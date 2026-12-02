@@ -47,7 +47,14 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
     let pool = sqlite().await;
     migrate(&pool).await.unwrap();
     sqlx::raw_sql(
-        "DROP TABLE black_rod_schema_migrations;
+        "DROP INDEX core_tournament_forum_publication_id;
+         ALTER TABLE core_tournament DROP COLUMN forum_publication_id;
+         ALTER TABLE core_tournament DROP COLUMN forum_tab_cards_synced;
+         DROP INDEX core_importedroundjudge_judge;
+         ALTER TABLE core_importedroundjudge DROP COLUMN judge_id;
+         ALTER TABLE core_tournamentimport DROP COLUMN tab_cards;
+         DROP TABLE core_judge;
+         DROP TABLE black_rod_schema_migrations;
          CREATE TABLE django_migrations (app TEXT, name TEXT);",
     )
     .execute(&pool)
@@ -75,11 +82,11 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
     .unwrap();
     migrate(&pool).await.unwrap();
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT version FROM black_rod_schema_migrations")
+        sqlx::query_scalar::<_, i64>("SELECT MAX(version) FROM black_rod_schema_migrations")
             .fetch_one(&pool)
             .await
             .unwrap(),
-        1
+        3
     );
 }
 

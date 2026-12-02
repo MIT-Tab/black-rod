@@ -104,6 +104,11 @@
     "importedroundmetadata-tournamentimport relationship",
     "importedroundmetadata-tournamentimport relationships"
   ],
+  "core_judge": [
+    "Judge",
+    "judge",
+    "judges"
+  ],
   "core_mergedebaterrequest": [
     "MergeDebaterRequest",
     "merge debater request",

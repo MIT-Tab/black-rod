@@ -128,6 +128,7 @@ pub(super) async fn store(
     panels: &mut [Panel],
     autoquals: &[i64],
     review: Option<&Review>,
+    publication_id: Option<&str>,
 ) -> Result<Vec<String>, Error> {
     let mut tx = state.pool.begin().await?;
     let expected_season = if tx.backend_name() == "PostgreSQL" {
@@ -262,7 +263,9 @@ pub(super) async fn store(
     } else if !affected.is_empty() {
         historical_coty(&mut tx, &season, &affected).await?;
     }
+    crate::forum_publication::associate(&mut tx, event, publication_id).await?;
     tx.commit().await?;
+    state.publish_forum_cards(event).await;
     if rounds.changed() {
         crate::elo::invalidate(state).await;
     }

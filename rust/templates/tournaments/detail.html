@@ -18,6 +18,9 @@
     {% endif %}
 {% endblock extra_buttons %}
 {% block detail_view %}
+    {% if archive_available %}
+        <a class="btn btn-outline-primary mb-3" href="/core/tournaments/{{ object.id }}/tab-cards/">Tab Cards</a>
+    {% endif %}
     {% for message in messages %}
         <div class="alert alert-{{ message.tags|default:'info' }}"
              style="clear: both"
@@ -156,7 +159,7 @@
         {% endfor %}
     {% endif %}
     {% if tab_cards_search_enabled and tab_cards_available and user.is_authenticated %}
-        <div class="card mt-3 mb-3">
+        <div class="card mt-3 mb-3" id="tab-cards">
             <div class="card-body">
                 <h5 class="card-title pb-2">Teams</h5>
                 <div class="form-group">

@@ -36,6 +36,7 @@ Commands:
   redo_rankings                    Recompute qualifications for teams with nine-point debaters
   rerank_current_awards           Refresh the displayed places of current standings
   update_otys                     Refresh points, qualifications and places for the current season
+  sync_forum_tab_cards            Retry sending published tab card links to the forum
   shorten_names                   Populate school-based tournament and team short names
   seed_qual_bars                   Fill missing offline qualification bars
   seed_season_filters              Update debater season filters from results
@@ -89,6 +90,7 @@ impl AppState {
             "reconstruct_historical_point_quals" => {
                 self.reconstruct_historical_qualifications(args).await?
             }
+            "sync_forum_tab_cards" if args.is_empty() => self.retry_forum_cards().await?,
             "shorten_names" if args.is_empty() || args == ["--dry-run"] => {
                 shorten::names(self, !args.is_empty()).await?;
             }
