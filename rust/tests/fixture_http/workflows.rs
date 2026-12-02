@@ -1759,3 +1759,81 @@ async fn current_bp_autoqualification_saves_without_a_coty_bonus_and_can_be_remo
     );
     assert_eq!(qualifications().await.unwrap(), 0);
 }
+
+#[tokio::test]
+async fn bp_autoqualification_awards_a_club_bonus_only_before_the_rule_change() {
+    for (year, expected_points) in [(2025, 6.0), (2026, 0.0), (2027, 0.0)] {
+        let (_directory, pool) = support::empty_sqlite().await;
+        support::create_staff(&pool).await;
+        let season = year.to_string();
+        let app = black_rod::app(
+            black_rod::AppState::new(pool.clone(), year)
+                .with_release_root(&support::root())
+                .with_session_secret(support::SECRET.to_owned()),
+        );
+        let (admin, _) = Browser::signin(&app, false, "/").await;
+        for (kind, name) in [
+            (1_i64, "Brandeis IV"),
+            (2, "Yale IV"),
+            (3, "NorthAms"),
+            (5, "Worlds"),
+            (6, "NAUDC"),
+            (16, "USUDC"),
+        ] {
+            let campus = support::school(&pool, &format!("{name} University")).await;
+            let recipient =
+                support::profile(&pool, "Individual Recipient", campus, Some(&season)).await;
+            let event = support::tournament(&pool, name, campus).await;
+            sqlx::query("UPDATE core_tournament SET qual_type=$1,season=$2,date=$3 WHERE id=$4")
+                .bind(kind)
+                .bind(&season)
+                .bind(format!("{year}-10-01"))
+                .bind(event)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let tournament_id = event.to_string();
+            let recipient_id = recipient.to_string();
+            let form = [
+                ("tournament", tournament_id.as_str()),
+                ("varsity_teams-TOTAL_FORMS", "0"),
+                ("varsity_teams-INITIAL_FORMS", "0"),
+                ("varsity_speakers-TOTAL_FORMS", "0"),
+                ("varsity_speakers-INITIAL_FORMS", "0"),
+                ("novice_teams-TOTAL_FORMS", "0"),
+                ("novice_teams-INITIAL_FORMS", "0"),
+                ("novice_speakers-TOTAL_FORMS", "0"),
+                ("novice_speakers-INITIAL_FORMS", "0"),
+                ("unplaced_teams-TOTAL_FORMS", "0"),
+                ("unplaced_teams-INITIAL_FORMS", "0"),
+                ("autoqual_debaters", recipient_id.as_str()),
+            ];
+            for _ in 0..2 {
+                let (status, _, _) = admin
+                    .submit(&app, "/core/tournaments/data_entry", &form)
+                    .await;
+                assert_eq!(status, StatusCode::FOUND, "{name} {season}");
+            }
+            let qualifications: Vec<(i64, i64)> = sqlx::query_as(
+                "SELECT CAST(qual_type AS BIGINT),CAST(tournament_id AS BIGINT) FROM core_qual
+                 WHERE debater_id=$1 AND season=$2",
+            )
+            .bind(recipient)
+            .bind(&season)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+            assert_eq!(qualifications, [(kind, event)], "{name} {season}");
+            let points: f64 = sqlx::query_scalar(
+                "SELECT CAST(COALESCE(SUM(points),0) AS DOUBLE PRECISION) FROM core_coty
+                 WHERE school_id=$1 AND season=$2",
+            )
+            .bind(campus)
+            .bind(&season)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            assert_eq!(points, expected_points, "{name} {season}");
+        }
+    }
+}

@@ -53,7 +53,7 @@ async fn school_admin_roles_enforce_one_primary_and_allow_safe_self_removal() {
     let campus = school(&pool, "Coverage Role University").await;
     let outside = school(&pool, "Coverage Outside University").await;
     profile(&pool, "Coverage RecentDebater", campus, Some("2026")).await;
-    profile(&pool, "Coverage OldDebater", campus, Some("2018")).await;
+    let old = profile(&pool, "Coverage OldDebater", campus, Some("2018")).await;
 
     let app = support::router(pool.clone());
     let dashboard = "/core/school-admin/";
@@ -81,6 +81,13 @@ async fn school_admin_roles_enforce_one_primary_and_allow_safe_self_removal() {
     assert!(page.2.contains("Coverage Role University"));
     assert!(page.2.contains("RecentDebater"));
     assert!(!page.2.contains("OldDebater"));
+    assert_eq!(
+        primary
+            .get(&app, &format!("/core/school-admin/debater/{old}/edit/"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
     assert_eq!(primary.get(&app, management).await.0, StatusCode::FORBIDDEN);
     let denied = primary
         .submit(
@@ -156,4 +163,60 @@ async fn school_admin_roles_enforce_one_primary_and_allow_safe_self_removal() {
     .await
     .unwrap();
     assert_eq!(remaining, [(helper_id, 1)]);
+}
+
+#[tokio::test]
+async fn school_admin_creation_quota_counts_successful_submissions_per_user() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let first_id = support::create_user(&pool, "school-quota-first").await;
+    let second_id = support::create_user(&pool, "school-quota-second").await;
+    let campus = school(&pool, "Quota University").await;
+    let outside = school(&pool, "Outside University").await;
+    sqlx::query(
+        "INSERT INTO core_schooladmin (created_at,school_id,user_id,\"primary\")
+         VALUES (CURRENT_TIMESTAMP,$1,$2,TRUE),(CURRENT_TIMESTAMP,$1,$3,FALSE)",
+    )
+    .bind(campus)
+    .bind(first_id)
+    .bind(second_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = support::router(pool.clone());
+    let (first, _) = Browser::signin_as(&app, "school-quota-first", false, "/").await;
+    let (second, _) = Browser::signin_as(&app, "school-quota-second", false, "/").await;
+    let path = format!("/core/school-admin/{campus}/debater/create/");
+    let outside_id = outside.to_string();
+    let submit = async |browser: &Browser, name: &str| {
+        browser
+            .submit(
+                &app,
+                &path,
+                &[
+                    ("first_name", name),
+                    ("last_name", "Fixture"),
+                    ("status", "1"),
+                    ("first_season", "2026"),
+                    ("latest_season", "2026"),
+                    ("school", &outside_id),
+                ],
+            )
+            .await
+            .0
+    };
+    assert_eq!(submit(&first, "").await, StatusCode::OK);
+    for name in ["Alex", "Blair", "Casey", "Drew", "Elliot"] {
+        assert_eq!(submit(&first, name).await, StatusCode::FOUND, "{name}");
+    }
+    assert_eq!(submit(&first, "Finley").await, StatusCode::FORBIDDEN);
+    assert_eq!(submit(&second, "Finley").await, StatusCode::FOUND);
+    let saved: Vec<(String, i64)> = sqlx::query_as(
+        "SELECT first_name,CAST(school_id AS BIGINT) FROM core_debater ORDER BY first_name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved.len(), 6);
+    assert!(saved.iter().all(|(_, school_id)| *school_id == campus));
+    assert_eq!(saved.last().unwrap().0, "Finley");
 }
