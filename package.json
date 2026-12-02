@@ -21,7 +21,7 @@
   "bugs": {
     "url": "https://github.com/MIT-Tab/black-rod/issues"
   },
-  "homepage": "https://github.com/MIT-Tab/black-rod#readme",
+  "homepage": "https://github.com/MIT-Tab/black-rod",
   "devDependencies": {
     "@babel/core": "^7.29.7",
     "@babel/preset-env": "^7.29.7",
