@@ -365,7 +365,6 @@ async fn generate_daily(state: &AppState, day: NaiveDate) -> Result<Option<Board
     if let Some(existing) = current_board(state, day).await? {
         return Ok(Some(existing));
     }
-    let sqlite = state.pool.connect_options().database_url.scheme() == "sqlite";
     let mut tx = state.pool.begin().await?;
     let date = day.to_string();
     sqlx::query(
@@ -404,20 +403,27 @@ async fn generate_daily(state: &AppState, day: NaiveDate) -> Result<Option<Board
     let built = tokio::task::spawn_blocking(move || generate::build(day, catalog, &history, None))
         .await
         .map_err(|_| ApiError::Serialization)?;
-    let Some(mut next) = built else {
+    let Some(next) = built else {
         return Ok(None);
     };
     if !visible_on(&mut tx, &next).await? {
         return Ok(None);
     }
+    let next = save_daily_board(&mut tx, next).await?;
+    tx.commit().await?;
+    Ok(Some(next))
+}
+
+async fn save_daily_board(conn: &mut AnyConnection, mut next: Board) -> Result<Board, ApiError> {
+    let date = next.date.to_string();
     sqlx::query(
         "UPDATE core_immaculategridboard SET replaced_at = CURRENT_TIMESTAMP
         WHERE CAST(date AS TEXT) = $1 AND replaced_at IS NULL",
     )
     .bind(&date)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
-    let json_sql = if sqlite {
+    let json_sql = if conn.backend_name() == "SQLite" {
         "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships)
          VALUES ($1,$2,$3,$4,$5,$6) RETURNING CAST(id AS BIGINT)"
     } else {
@@ -442,11 +448,10 @@ async fn generate_daily(state: &AppState, day: NaiveDate) -> Result<Option<Board
         .bind(serde_json::to_string(&next.answers)?)
         .bind(serde_json::to_string(&next.aliases)?)
         .bind(serde_json::to_string(&memberships)?)
-        .fetch_one(&mut *tx)
+        .fetch_one(conn)
         .await?;
     next.id = id as u128;
-    tx.commit().await?;
-    Ok(Some(next))
+    Ok(next)
 }
 
 async fn daily_data(
@@ -1233,7 +1238,113 @@ pub(crate) async fn answers(
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashMap;
+
     use super::*;
+    use scoring::Clue;
+
+    #[tokio::test]
+    async fn replacement_daily_board_preserves_prior_guesses_and_rejects_stale_writes() {
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::any::AnyPoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::migrations::migrate(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO core_user (id,username,password,email,first_name,last_name,date_joined,
+            is_active,is_staff,is_superuser,can_view_private_videos) VALUES
+            (1,'player','fixture','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE),
+            (2,'second-player','fixture','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let day = "2026-10-09".parse().unwrap();
+        let draft = |prefix: &str| Board {
+            id: 0,
+            date: day,
+            rows: (0..3)
+                .map(|index| Clue {
+                    key: format!("row-{index}"),
+                    label: format!("{prefix} row {index}"),
+                    subject: None,
+                })
+                .collect(),
+            columns: (0..3)
+                .map(|index| Clue {
+                    key: format!("column-{index}"),
+                    label: format!("{prefix} column {index}"),
+                    subject: None,
+                })
+                .collect(),
+            answers: vec![HashMap::from([("d42".into(), 60)]); CELLS],
+            aliases: HashMap::from([(42, "d42".into())]),
+            clue_memberships: HashMap::new(),
+        };
+        let mut tx = pool.begin().await.unwrap();
+        let previous = save_daily_board(&mut tx, draft("Original")).await.unwrap();
+        tx.commit().await.unwrap();
+        let guess = |cell| Guess {
+            cell,
+            person: "d42".into(),
+            debater_id: Some(42),
+            name: "Fixture Answer".into(),
+            score: Some(60),
+        };
+        assert!(
+            write_guess(&pool, previous.id, 1, None, vec![guess(0)])
+                .await
+                .unwrap()
+        );
+        let original = sqlx::query_scalar::<_, String>(PLAY)
+            .bind(previous.id as i64)
+            .bind(1_i64)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+
+        let mut tx = pool.begin().await.unwrap();
+        let replacement = save_daily_board(&mut tx, draft("Replacement"))
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_ne!(previous.id, replacement.id);
+        let state = AppState::new(pool.clone(), 2026);
+        let active = current_board(&state, day).await.unwrap().unwrap();
+        assert_eq!(active.id, replacement.id);
+        assert_eq!(active.rows[0].label, "Replacement row 0");
+        assert!(guesses(&pool, replacement.id, 1).await.unwrap().is_empty());
+        assert!(
+            !write_guess(
+                &pool,
+                previous.id,
+                1,
+                Some(original.clone()),
+                vec![guess(0), guess(1)]
+            )
+            .await
+            .unwrap()
+        );
+        assert!(
+            !write_guess(&pool, previous.id, 2, None, vec![guess(0)])
+                .await
+                .unwrap()
+        );
+        assert!(
+            write_guess(&pool, replacement.id, 2, None, vec![guess(0)])
+                .await
+                .unwrap()
+        );
+        let saved = sqlx::query_scalar::<_, String>(PLAY)
+            .bind(previous.id as i64)
+            .bind(1_i64)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+        assert_eq!(saved, original);
+    }
 
     #[tokio::test]
     async fn giving_up_uses_a_frozen_lowest_score_without_adding_a_guess_or_penalty() {

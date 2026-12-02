@@ -802,6 +802,9 @@ async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
     for (input, min, max, step) in [
         ("elo-season_start", "2017", "2026", "1"),
         ("elo-k_max", "5", "100", "5"),
+        ("elo-k_min", "5", "100", "5"),
+        ("elo-initial_rating", "500", "2000", "100"),
+        ("elo-higher_elo_win_share", "0", "100", "5"),
         ("elo-higher_elo_loss_share", "0", "100", "5"),
     ] {
         let select = scraper::Selector::parse(&format!("input[name='{input}']")).unwrap();
@@ -871,7 +874,10 @@ async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
     for (name, value) in &mut invalid {
         match *name {
             "elo-k_max" => *value = "42",
-            "elo-higher_elo_loss_share" => *value = "53",
+            "elo-k_min" => *value = "11",
+            "elo-initial_rating" => *value = "1550",
+            "elo-higher_elo_win_share" => *value = "53",
+            "elo-higher_elo_loss_share" => *value = "52",
             _ => (),
         }
     }
@@ -885,11 +891,41 @@ async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
         .collect();
     assert_eq!(
         invalid_fields,
-        std::collections::BTreeSet::from(["elo-k_max", "elo-higher_elo_loss_share"])
+        std::collections::BTreeSet::from([
+            "elo-k_max",
+            "elo-k_min",
+            "elo-initial_rating",
+            "elo-higher_elo_win_share",
+            "elo-higher_elo_loss_share",
+        ])
     );
     let (status, _, body) = browser.get(&router, path).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(rankings(&body), filtered_rankings);
+
+    let excluded = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(s.debater_id AS BIGINT) FROM core_roundstats s JOIN core_round r ON r.id=s.round_id
+         WHERE r.tournament_id=$1 ORDER BY s.debater_id LIMIT 1",
+    )
+    .bind(event)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE core_debater SET elo_manual_opt='opt_out' WHERE id=$1")
+        .bind(excluded)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        browser
+            .submit(&router, "/core/admin/elo-cache/invalidate/", &[])
+            .await
+            .0,
+        StatusCode::FOUND
+    );
+    let filtered = browser.submit(&router, path, &controls).await;
+    assert_eq!(filtered.0, StatusCode::OK);
+    assert_eq!(rankings(&filtered.2).len(), 1);
 }
 
 async fn preview_school_import(

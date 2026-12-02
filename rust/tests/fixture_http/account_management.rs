@@ -2,6 +2,7 @@ use axum::{
     Router,
     http::{HeaderMap, StatusCode, header},
 };
+use scraper::{Html, Selector};
 
 use crate::support::{self, Browser, cookie};
 
@@ -12,6 +13,73 @@ fn rotate(browser: &Browser, headers: &HeaderMap) -> Browser {
         cookie: format!("csrftoken={csrf}; sessionid={session}"),
         csrf: csrf.to_owned(),
     }
+}
+
+#[tokio::test]
+async fn generated_codes_are_unique_account_bound_and_shown_once() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let id = support::create_user(&pool, "code-reader").await;
+    let app = support::router(pool.clone());
+    let path = "/core/generated-codes/";
+    let anonymous = support::send(&app, "GET", path, &[], "").await;
+    assert_eq!(anonymous.0, StatusCode::FOUND);
+    assert!(
+        anonymous.1[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .contains(path)
+    );
+    let (mut reader, _) = Browser::signin_as(&app, "code-reader", false, "/").await;
+    let home = reader.get(&app, "/").await;
+    assert_eq!(home.0, StatusCode::OK);
+    assert!(!home.2.contains(path));
+    let entered = reader.get(&app, path).await;
+    assert_eq!(entered.0, StatusCode::OK);
+    assert!(!entered.2.contains("Latest code"));
+    let selector = Selector::parse("code").unwrap();
+    let mut codes = Vec::new();
+    for _ in 0..2 {
+        let (status, headers, _) = reader.submit(&app, path, &[]).await;
+        assert_eq!(status, StatusCode::FOUND);
+        assert_eq!(headers[header::LOCATION], path);
+        reader = rotate(&reader, &headers);
+        let (status, headers, page) = reader.get(&app, path).await;
+        assert_eq!(status, StatusCode::OK);
+        let markup = Html::parse_document(&page);
+        let code = markup
+            .select(&selector)
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>();
+        assert_eq!(code.len(), 12);
+        assert!(
+            code.bytes()
+                .all(|byte| byte.is_ascii_uppercase() || byte.is_ascii_digit())
+        );
+        reader = rotate(&reader, &headers);
+        let refreshed = reader.get(&app, path).await;
+        assert_eq!(refreshed.0, StatusCode::OK);
+        assert!(!refreshed.2.contains(&code));
+        codes.push(code);
+    }
+    assert_ne!(codes[0], codes[1]);
+    let stored = sqlx::query_as::<_, (String, i64)>(
+        "SELECT code,CAST(user_id AS BIGINT) FROM core_generatedcode ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, [(codes[0].clone(), id), (codes[1].clone(), id)]);
+    let repeated = sqlx::query(
+        "INSERT INTO core_generatedcode (user_id,code,created_at) VALUES ($1,$2,CURRENT_TIMESTAMP)",
+    )
+    .bind(id)
+    .bind(&codes[0])
+    .execute(&pool)
+    .await
+    .unwrap_err();
+    assert!(repeated.as_database_error().unwrap().is_unique_violation());
 }
 
 async fn read_email_notice(app: &Router, browser: &Browser, headers: &HeaderMap) -> String {

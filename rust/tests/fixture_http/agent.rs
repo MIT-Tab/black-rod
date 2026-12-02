@@ -108,6 +108,7 @@ pub(super) async fn exercise(pool: AnyPool) {
     request(&router, &undo, Some(&payload), StatusCode::OK).await;
     assert_eq!(read().await, original);
     exercise_merge(&pool, &router, school).await;
+    correct_hostless_tournament(&pool, &router, school).await;
     if matches!(
         pool.connect_options().database_url.scheme(),
         "postgres" | "postgresql"
@@ -115,6 +116,48 @@ pub(super) async fn exercise(pool: AnyPool) {
         correction_waits_for_postgres_writer(&pool, &router, school).await;
         correction_rechecks_revoked_credentials(&pool, &router, school).await;
     }
+}
+
+async fn correct_hostless_tournament(pool: &AnyPool, router: &Router, host: i64) {
+    let name = "Hostless Correction Fixture";
+    let id = tournament(pool, name, host).await;
+    sqlx::query("UPDATE core_tournament SET host_id=NULL WHERE id=$1")
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    let path = format!("records/tournaments/{id}/");
+    let original = request(router, &path, None, StatusCode::OK).await;
+    assert!(original["host_id"].is_null());
+    let matching = request(
+        router,
+        "records/tournaments/?name=Hostless+Correction+Fixture&host_id=null&date=2025-10-12",
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    assert_eq!(
+        matching["results"].as_array().unwrap().as_slice(),
+        std::slice::from_ref(&original)
+    );
+    request(
+        router,
+        "records/tournaments/?date=not-a-date",
+        None,
+        StatusCode::BAD_REQUEST,
+    )
+    .await;
+    let change = batch(vec![json!({"op":"update","resource":"tournaments","id":id,
+        "revision":original["revision"],"data":{"date":"2025-10-02"}})]);
+    let applied = request(router, "batches/", Some(&change), StatusCode::OK).await;
+    let after = request(router, &path, None, StatusCode::OK).await;
+    assert_eq!(after["date"], "2025-10-02");
+    assert!(after["host_id"].is_null());
+    assert_ne!(after["revision"], original["revision"]);
+    let undo = format!("batches/{}/undo/", applied["id"]);
+    let payload = json!({"request_id":Uuid::new_v4(),"reason":"Restore the tournament date"});
+    request(router, &undo, Some(&payload), StatusCode::OK).await;
+    assert_eq!(request(router, &path, None, StatusCode::OK).await, original);
 }
 
 async fn wait_for_postgres_correction_lock(

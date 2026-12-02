@@ -7,6 +7,86 @@ use serde_json::{Value, json};
 use crate::support::{self, Browser, profile, school, tournament};
 
 #[tokio::test]
+async fn outreach_directories_respect_role_opt_ins_and_group_linked_profiles() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let home = school(&pool, "Northern University").await;
+    let former = school(&pool, "Former College").await;
+    let judge = profile(&pool, "Casey Judge", home, Some("2024")).await;
+    let alias = profile(&pool, "Casey Judge", former, Some("2022")).await;
+    let varsity = profile(&pool, "Active Speaker", home, Some("2026")).await;
+    let organizer = profile(&pool, "Morgan Organizer", home, Some("2026")).await;
+    let hidden = profile(&pool, "Synthetic Role", home, Some("2025")).await;
+    sqlx::query("INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Judge Alias')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "UPDATE core_debater SET status=2,dino_judge_contact_opt_in=TRUE,alias_group_id=1,
+        region=$1,email='private@example.invalid' WHERE id IN ($2,$3)",
+    )
+    .bind(json!(["north"]).to_string())
+    .bind(judge)
+    .bind(alias)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE core_debater SET dino_judge_contact_opt_in=TRUE WHERE id=$1")
+        .bind(varsity)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET dino_to_contact_opt_in=TRUE,region=$1 WHERE id=$2")
+        .bind(json!(["south"]).to_string())
+        .bind(organizer)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE,status=2,dino_judge_contact_opt_in=TRUE,dino_to_contact_opt_in=TRUE WHERE id=$1")
+        .bind(hidden).execute(&pool).await.unwrap();
+
+    let app = support::router(pool);
+    let entries = Selector::parse("table tbody tr").unwrap();
+    let people = Selector::parse("td:nth-child(2) a").unwrap();
+    let directory = async |path: &str| {
+        let (status, _, body) = support::send(&app, "GET", path, &[], "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(!body.contains("private@example.invalid"));
+        Html::parse_document(&body)
+            .select(&entries)
+            .filter_map(|row| {
+                let first = row.select(&people).next()?;
+                Some((
+                    first.text().collect::<String>(),
+                    row.text().collect::<String>(),
+                ))
+            })
+            .collect::<Vec<_>>()
+    };
+    let judges = directory("/core/dino-judges/?region=north").await;
+    assert_eq!(judges.len(), 1);
+    assert_eq!(judges[0].0.trim(), "Casey");
+    for label in [
+        "Judge",
+        "Northern University",
+        "Former College",
+        "North",
+        "2024-25",
+    ] {
+        assert!(judges[0].1.contains(label), "missing {label}");
+    }
+    assert!(
+        directory("/core/dino-judges/?region=south")
+            .await
+            .is_empty()
+    );
+    let officials = directory("/core/dino-tos/").await;
+    assert_eq!(officials.len(), 1);
+    assert_eq!(officials[0].0.trim(), "Morgan");
+    assert!(officials[0].1.contains("Organizer"));
+    assert!(officials[0].1.contains("South"));
+}
+
+#[tokio::test]
 async fn team_edit_requires_two_distinct_debaters_and_updates_the_public_roster() {
     let (_directory, pool) = support::empty_sqlite().await;
     support::create_staff(&pool).await;
