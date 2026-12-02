@@ -1,9 +1,10 @@
 use std::fs;
 
+use axum::http::StatusCode;
 use serde_json::{Value, json};
 use sqlx::AnyPool;
 
-use crate::support::{self, profile, school, tournament};
+use crate::support::{self, Browser, profile, school, tournament};
 
 #[tokio::test]
 async fn canonical_export_selects_current_results_and_preserves_related_identities() {
@@ -300,6 +301,68 @@ async fn team(pool: &AnyPool, name: &str, speaker: i64) -> i64 {
 
 async fn ids(pool: &AnyPool, sql: &'static str) -> Vec<i64> {
     sqlx::query_scalar(sql).fetch_all(pool).await.unwrap()
+}
+
+#[tokio::test]
+async fn online_qualification_uses_scoring_results_without_creating_club_standings() {
+    let (_files, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = school(&pool, "Online Qualification University").await;
+    let first = profile(&pool, "Online First", campus, Some("2020")).await;
+    let second = profile(&pool, "Online Second", campus, Some("2020")).await;
+    let excluded = profile(&pool, "Excluded Result", campus, Some("2020")).await;
+    let winners = team(&pool, "Online Winners", first).await;
+    let non_scoring = team(&pool, "Online Non-Scoring Entry", excluded).await;
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+        .bind(winners)
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let event = tournament(&pool, "Online Points Open", campus).await;
+    sqlx::query("UPDATE core_tournament SET season='2020',date='2020-10-12',online_qual_points=TRUE WHERE id=$1")
+        .bind(event).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+        VALUES ($1,$3,1,1,FALSE,TRUE),($2,$3,1,2,FALSE,FALSE)")
+        .bind(winners).bind(non_scoring).bind(event).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core_coty (school_id,season,points,place,tied)
+        VALUES ($1,'2020',50,1,FALSE),($1,'2022',10,1,FALSE)",
+    )
+    .bind(campus)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    for _ in 0..2 {
+        let response = admin
+            .submit(
+                &app,
+                "/core/rankings-recompute/",
+                &[("season", "2020"), ("ranking_type", "coty")],
+            )
+            .await;
+        assert_eq!(response.0, StatusCode::OK);
+        assert_eq!(
+            serde_json::from_str::<Value>(&response.2).unwrap()["success"],
+            true,
+            "{}",
+            response.2
+        );
+        let standings = sqlx::query_as::<_, (i64, f64, i64, i64)>("SELECT CAST(debater_id AS BIGINT),points,CAST(place AS BIGINT),
+            CAST(CASE WHEN tied THEN 1 ELSE 0 END AS BIGINT) FROM core_onlinequal WHERE season='2020' ORDER BY debater_id")
+            .fetch_all(&pool).await.unwrap();
+        assert_eq!(standings, [(first, 12.5, 1, 1), (second, 12.5, 1, 1)]);
+        assert_eq!(ids(&pool, "SELECT CAST(debater_id AS BIGINT) FROM core_qual WHERE season='2020' AND qual_type=0 ORDER BY debater_id").await, [first, second]);
+    }
+    let club =
+        sqlx::query_as::<_, (String, f64)>("SELECT season,points FROM core_coty ORDER BY season")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(club, [("2022".to_owned(), 10.0)]);
 }
 
 #[tokio::test]

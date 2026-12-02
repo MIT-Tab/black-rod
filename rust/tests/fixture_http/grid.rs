@@ -4,7 +4,7 @@ use axum::{
     Router,
     http::{StatusCode, header},
 };
-use chrono::{FixedOffset, Utc};
+use chrono::{Days, FixedOffset, NaiveDate, Utc};
 use scraper::{Html, Selector};
 use serde_json::{Value, json};
 use sqlx::AnyPool;
@@ -13,6 +13,20 @@ use crate::support::{self, Browser, profile, school};
 
 const GRID: &str = "/immaculate-grid/";
 const SEARCH: &str = "/immaculate-grid/search/?q=Bench+Barr";
+
+fn grid_day() -> NaiveDate {
+    Utc::now()
+        .with_timezone(&FixedOffset::west_opt(5 * 3600).unwrap())
+        .date_naive()
+}
+
+fn clues(axis: &str) -> Vec<Value> {
+    (0..3)
+        .map(
+            |index| json!({"key":format!("{axis}-{index}"),"label":format!("{axis} clue {index}")}),
+        )
+        .collect()
+}
 
 struct Board {
     date: String,
@@ -60,6 +74,81 @@ impl Board {
             .map(|source| serde_json::from_str(&source).unwrap())
             .unwrap_or_default()
     }
+}
+
+#[tokio::test]
+async fn grid_suppresses_a_hidden_linked_clue_and_preserves_saved_attempts() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let player = support::create_staff(&pool).await;
+    let campus = school(&pool, "Grid Privacy Campus").await;
+    let subject = profile(&pool, "Private Partner", campus, None).await;
+    let alias = profile(&pool, "Linked Partner", campus, None).await;
+    let answer = profile(&pool, "Correct Answer", campus, None).await;
+    sqlx::query("INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Private Partner')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET alias_group_id=1 WHERE id IN ($1,$2)")
+        .bind(subject)
+        .bind(alias)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let day = grid_day();
+    let mut rows = clues("Row");
+    rows[0]["label"] = json!("Partnered with Private Partner");
+    rows[0]["subject"] = json!("a1");
+    let identity = format!("d{answer}");
+    let cells = vec![json!({(identity.clone()):60}); 9];
+    let id = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
+        VALUES ($1,$2,$3,$4,$5,'{}') RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(day.to_string())
+    .bind(json!(rows).to_string())
+    .bind(json!(clues("Column")).to_string())
+    .bind(json!(cells).to_string())
+    .bind(json!({(answer.to_string()):identity}).to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let board = Board {
+        id,
+        date: day.to_string(),
+    };
+    let app = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&app, false, "/").await;
+    let original = browser.get(&app, GRID).await;
+    assert_eq!(original.0, StatusCode::OK);
+    assert!(original.2.contains("Partnered with Private Partner"));
+    let stale = Board {
+        id,
+        date: (day - Days::new(1)).to_string(),
+    };
+    stale.guess(&app, &browser, 0, 0, Some(answer)).await;
+    assert!(board.moves(&pool, player).await.is_empty());
+    board.guess(&app, &browser, 0, 0, Some(answer)).await;
+    let previous = board.moves(&pool, player).await;
+    assert_eq!(previous[0]["score"], 60);
+
+    sqlx::query("INSERT INTO core_immaculategridhiddendebater (debater_id) VALUES ($1)")
+        .bind(alias)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let hidden = browser.get(&app, GRID).await;
+    assert_eq!(hidden.0, StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!hidden.2.contains("Private Partner"));
+    board.guess(&app, &browser, 1, 1, None).await;
+    assert_eq!(board.moves(&pool, player).await, previous);
+    let retained = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_immaculategridboard WHERE id=$1 AND replaced_at IS NULL",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(retained, 1);
 }
 
 #[tokio::test]
@@ -122,13 +211,7 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
         aliases.insert(person, format!("d{person}"));
         answers.push(json!({(format!("d{person}")):25}));
     }
-    let clues = |axis: &str| -> Vec<Value> {
-        (0..3).map(|index| json!({"key":format!("{axis}-{index}"),"label":format!("{axis} clue {index}")})).collect()
-    };
-    let day = Utc::now()
-        .with_timezone(&FixedOffset::west_opt(5 * 3600).unwrap())
-        .date_naive()
-        .to_string();
+    let day = grid_day().to_string();
     let id = sqlx::query_scalar::<_, i64>(
         "INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
          VALUES ($1,$2,$3,$4,$5,$6) RETURNING CAST(id AS BIGINT)",

@@ -1,10 +1,121 @@
 use std::collections::BTreeSet;
 
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use scraper::{Html, Selector};
 use serde_json::{Value, json};
 
 use crate::support::{self, Browser, profile, school, tournament};
+
+#[tokio::test]
+async fn forum_lookup_requires_the_linked_oauth_identity_and_returns_only_public_fields() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let user = support::create_user(&pool, "linked-profile").await;
+    let school_id = school(&pool, "Forum University").await;
+    let first = profile(&pool, "Alex Example", school_id, None).await;
+    let second = profile(&pool, "Alex Example", school_id, None).await;
+    let hidden = profile(&pool, "Synthetic Record", school_id, None).await;
+    let pending = profile(&pool, "Pending Record", school_id, None).await;
+    profile(&pool, "Alex Example", school_id, None).await;
+    sqlx::query("UPDATE core_debater SET user_id=$1,email='private@example.invalid' WHERE id IN ($2,$3,$4,$5)")
+        .bind(user).bind(first).bind(second).bind(hidden).bind(pending).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE WHERE id=$1")
+        .bind(hidden)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET temporary=TRUE WHERE id=$1")
+        .bind(pending)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO socialaccount_socialaccount (provider,uid,last_login,date_joined,user_id,extra_data)
+        VALUES ('apdaonline','42',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,$1,'{}')")
+        .bind(user).execute(&pool).await.unwrap();
+    let app = support::router(pool.clone());
+    let disabled = black_rod::app(
+        support::state(pool.clone()).with_private_tokens(black_rod::PrivateTokens::default()),
+    );
+    let (browser, _) = Browser::signin_as(&app, "linked-profile", false, "/").await;
+    let lookup = async |app: &axum::Router, token: &str, id: Value, status: StatusCode| {
+        let (actual, headers, body) = support::send(
+            app,
+            "POST",
+            "/api/private/forum-profiles/",
+            &[
+                ("content-type", "application/json"),
+                ("accept", "application/json"),
+                ("authorization", token),
+                ("cookie", &browser.cookie),
+            ],
+            &json!({"wordpress_user_id":id}).to_string(),
+        )
+        .await;
+        assert_eq!(actual, status, "{body}");
+        assert!(
+            headers[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("no-store")
+        );
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    let bearer = "Bearer fixture-forum";
+    for token in ["", "Bearer wrong"] {
+        lookup(&app, token, json!(42), StatusCode::UNAUTHORIZED).await;
+    }
+    lookup(&disabled, bearer, json!(42), StatusCode::UNAUTHORIZED).await;
+    for invalid in [
+        json!(true),
+        json!(0),
+        json!(-1),
+        json!("42"),
+        json!(4.2),
+        Value::Null,
+        json!([]),
+    ] {
+        lookup(&app, bearer, invalid, StatusCode::BAD_REQUEST).await;
+    }
+    let empty = json!({"debaters":[]});
+    assert_eq!(lookup(&app, bearer, json!(43), StatusCode::OK).await, empty);
+    assert_eq!(
+        lookup(&app, bearer, json!(42), StatusCode::OK).await,
+        json!({"debaters":[
+            {"id":first,"name":"Alex Example","school":"Forum University"},
+            {"id":second,"name":"Alex Example","school":"Forum University"},
+        ]})
+    );
+
+    for (change, restore) in [
+        (
+            "UPDATE socialaccount_socialaccount SET provider='other'",
+            "UPDATE socialaccount_socialaccount SET provider='apdaonline'",
+        ),
+        (
+            "UPDATE core_user SET is_active=FALSE",
+            "UPDATE core_user SET is_active=TRUE",
+        ),
+    ] {
+        sqlx::query(change).execute(&pool).await.unwrap();
+        assert_eq!(lookup(&app, bearer, json!(42), StatusCode::OK).await, empty);
+        sqlx::query(restore).execute(&pool).await.unwrap();
+    }
+    sqlx::query("UPDATE core_debater SET user_id=NULL")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(lookup(&app, bearer, json!(42), StatusCode::OK).await, empty);
+    sqlx::query("UPDATE core_debater SET user_id=$1 WHERE id=$2")
+        .bind(user)
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("DELETE FROM socialaccount_socialaccount")
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(lookup(&app, bearer, json!(42), StatusCode::OK).await, empty);
+}
 
 #[tokio::test]
 async fn reindex_and_profile_mutations_refresh_search_in_both_workers() {

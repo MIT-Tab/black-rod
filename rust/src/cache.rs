@@ -16,11 +16,7 @@ use tokio::{
     time::timeout,
 };
 
-#[cfg(not(test))]
 const SERVICE_TIMEOUT: Duration = Duration::from_millis(100);
-// Loopback protocol tests allow time for other test threads to run.
-#[cfg(test)]
-const SERVICE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_VALUE: usize = 1024 * 1024;
 
 fn valid_key(key: &str) -> bool {
@@ -28,7 +24,10 @@ fn valid_key(key: &str) -> bool {
 }
 
 #[derive(Clone)]
-pub(crate) struct Memcached(SocketAddr);
+pub(crate) struct Memcached {
+    address: SocketAddr,
+    timeout: Duration,
+}
 
 struct CacheValue {
     flags: u32,
@@ -38,7 +37,10 @@ struct CacheValue {
 
 impl Memcached {
     pub(crate) fn new(address: SocketAddr) -> Self {
-        Self(address)
+        Self {
+            address,
+            timeout: SERVICE_TIMEOUT,
+        }
     }
 
     pub(crate) fn key(namespace: &str, origin: &str, endpoint: impl std::fmt::Debug) -> String {
@@ -152,8 +154,8 @@ impl Memcached {
         if !valid_key(key) {
             return false;
         }
-        let advanced = timeout(SERVICE_TIMEOUT, async {
-            let stream = TcpStream::connect(self.0).await?;
+        let advanced = timeout(self.timeout, async {
+            let stream = TcpStream::connect(self.address).await?;
             let mut reader = BufReader::new(stream);
             reader
                 .get_mut()
@@ -200,8 +202,8 @@ impl Memcached {
             ));
         }
         let mut values = HashMap::with_capacity(keys.len());
-        let mut reader = timeout(SERVICE_TIMEOUT, async {
-            let mut socket = TcpStream::connect(self.0).await?;
+        let mut reader = timeout(self.timeout, async {
+            let mut socket = TcpStream::connect(self.address).await?;
             socket
                 .write_all(format!("get {}\r\n", keys.join(" ")).as_bytes())
                 .await?;
@@ -209,7 +211,7 @@ impl Memcached {
         })
         .await
         .map_err(io::Error::other)??;
-        while let Some((key, item)) = timeout(SERVICE_TIMEOUT, Self::read_value(&mut reader, false))
+        while let Some((key, item)) = timeout(self.timeout, Self::read_value(&mut reader, false))
             .await
             .map_err(io::Error::other)??
         {
@@ -300,8 +302,8 @@ impl Memcached {
                 "Invalid cache key",
             ));
         }
-        timeout(SERVICE_TIMEOUT, async {
-            let stream = TcpStream::connect(self.0).await?;
+        timeout(self.timeout, async {
+            let stream = TcpStream::connect(self.address).await?;
             let mut reader = BufReader::new(stream);
             let command = if versioned { "gets" } else { "get" };
             reader
@@ -324,8 +326,8 @@ impl Memcached {
     }
 
     async fn reply(&self, command: &str, body: Option<&[u8]>) -> io::Result<Vec<u8>> {
-        timeout(SERVICE_TIMEOUT, async {
-            let stream = TcpStream::connect(self.0).await?;
+        timeout(self.timeout, async {
+            let stream = TcpStream::connect(self.address).await?;
             let mut reader = BufReader::new(stream);
             reader.get_mut().write_all(command.as_bytes()).await?;
             if let Some(body) = body {
@@ -579,10 +581,18 @@ mod tests {
     use super::*;
     use tokio::net::TcpListener;
 
+    fn fixture_cache(address: SocketAddr) -> Memcached {
+        // Loopback protocol tests allow time for other test threads to run.
+        Memcached {
+            address,
+            timeout: Duration::from_secs(5),
+        }
+    }
+
     #[tokio::test]
     async fn checked_reads_distinguish_miss_from_protocol_and_transport_failure() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let cache = Memcached::new(listener.local_addr().unwrap());
+        let cache = fixture_cache(listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
             for reply in [
                 b"END\r\n".as_slice(),
@@ -608,7 +618,7 @@ mod tests {
     #[tokio::test]
     async fn checked_writes_distinguish_rejection_from_lost_acknowledgement() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let cache = Memcached::new(listener.local_addr().unwrap());
+        let cache = fixture_cache(listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
             for reply in [
                 b"STORED\r\n".as_slice(),
@@ -677,7 +687,7 @@ mod tests {
             stream.get_mut().write_all(&body).await.unwrap();
             stream.get_mut().write_all(b"END\r\n").await.unwrap();
         });
-        let cache = Memcached::new(address);
+        let cache = fixture_cache(address);
         cache
             .set(&key, &Bytes::from_static(b"{}"), Duration::from_secs(300))
             .await;

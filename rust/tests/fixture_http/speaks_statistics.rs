@@ -4,6 +4,7 @@ use axum::{Router, http::StatusCode};
 use rust_decimal::Decimal;
 use scraper::{Html, Selector};
 use serde::Deserialize;
+use serde_json::json;
 use sqlx::AnyPool;
 
 use crate::support::{self, Browser, profile, school, tournament};
@@ -70,6 +71,97 @@ fn correspondence(markup: &str) -> Vec<Percentile> {
         .text()
         .collect::<String>();
     serde_json::from_str(&json).unwrap()
+}
+
+#[tokio::test]
+async fn speaks_statistics_reconcile_imported_rosters_winners_and_linked_speakers() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let host = school(&pool, "Canonical Ballot University").await;
+    let event = tournament(&pool, "Canonical Ballot Open", host).await;
+    sqlx::query("UPDATE core_tournament SET num_rounds=2 WHERE id=$1")
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let a = profile(&pool, "First Speaker", host, Some("2024")).await;
+    let linked = profile(&pool, "Linked Speaker", host, Some("2025")).await;
+    let b = profile(&pool, "First Partner", host, Some("2025")).await;
+    let c = profile(&pool, "Second Speaker", host, Some("2025")).await;
+    let d = profile(&pool, "Second Partner", host, Some("2025")).await;
+    sqlx::raw_sql("INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Linked name');
+         INSERT INTO core_team (id,name,short_name,synthetic)
+         VALUES (1,'First Team','',FALSE),(2,'Second Team','',FALSE),(3,'Imported Placeholder','',FALSE);")
+        .execute(&pool).await.unwrap();
+    sqlx::query("UPDATE core_debater SET alias_group_id=1 WHERE id IN ($1,$2)")
+        .bind(a)
+        .bind(linked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(1,$2),(2,$3),(2,$4)",
+    )
+    .bind(a)
+    .bind(b)
+    .bind(c)
+    .bind(d)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+        VALUES (1,$1,1,1,FALSE,TRUE),(2,$1,1,2,FALSE,TRUE)").bind(event).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+        VALUES ($1,$2,1,1,FALSE,TRUE,FALSE)").bind(event).bind(a).execute(&pool).await.unwrap();
+
+    for (number, first_profile) in [(1, a), (2, linked)] {
+        let round = ballot(&pool, event, number, 3, 3, 2).await;
+        let metadata = json!({"team_a_ids":[first_profile,b],"team_b_ids":[c,d],"winner":"a","stage":"prelim"});
+        sqlx::query("UPDATE core_round SET metadata=$1 WHERE id=$2")
+            .bind(metadata.to_string())
+            .bind(round)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (person, speaks, rank) in [
+            (first_profile, 31., 1),
+            (b, 29., 3),
+            (c, 30., 2),
+            (d, 28., 4),
+        ] {
+            score(&pool, round, person, speaks, rank, 1).await;
+        }
+    }
+    let elimination = ballot(&pool, event, 1, 1, 2, 1).await;
+    sqlx::query(r#"UPDATE core_round SET metadata='{"stage":"outround"}' WHERE id=$1"#)
+        .bind(elimination)
+        .execute(&pool)
+        .await
+        .unwrap();
+    score(&pool, elimination, a, 99., 1, 1).await;
+
+    let app = support::router(pool);
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let report = read_statistics(&admin, &app).await;
+    let totals = metrics(&report);
+    assert!(report.contains("8 individual speak samples"));
+    assert_eq!(
+        totals["Top breaking seed combined speaks"],
+        ["1", "120.00", "120.00", "120.00"]
+    );
+    assert_eq!(
+        totals["Bottom breaking seed combined speaks"],
+        ["1", "116.00", "116.00", "116.00"]
+    );
+    assert_eq!(
+        totals["1st varsity speaker speaks"],
+        ["1", "62.00", "62.00", "62.00"]
+    );
+    assert!(
+        !correspondence(&report)
+            .iter()
+            .any(|row| row.score == Decimal::from(99))
+    );
 }
 
 #[tokio::test]
