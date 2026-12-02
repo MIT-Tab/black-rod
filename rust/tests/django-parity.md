@@ -1,0 +1,396 @@
+# Django test parity
+
+The [last Django test suite](https://github.com/MIT-Tab/black-rod/tree/58199652/tests) contains 915 test functions before parameterization. The tables link archived tests to native assertions reviewed so far. Some archived tests call Django-specific machinery. The tables identify the closest native entry point and any difference in behavior under test.
+
+## Cases reviewed in detail
+
+Each row lists the archived test functions and the Rust assertions checked in the current revision. The archive names omit the common `test_` prefix.
+
+### [test_bp_autoquals.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_bp_autoquals.py)
+
+11 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Six BP tournament types across 2025, 2026, and 2027, repeated saves and rebuilds, public contribution, and tournaments with only individual qualifications | `individual_bp_qualification_and_season_bonus` | [Season bonus and public standings][assertion-1] |
+| Team placements in five BP events qualify without a current-season club bonus | `placement_bp_autoquals_use_same_bonus_rule` | [Placement qualification][assertion-2] |
+| Both entry orders award one bonus; lowering a regular placement removes the bonus and retains BP qualification | `bp_qual_then_points_qual_awards_bonus_once` | [Points qualification and rebuild][assertion-3] |
+| A profile merge retains both individual sources and the single non-BP bonus | `later_non_bp_autoqual_earns_bonus_and_survives_merge` | [Profile merge and rebuild][assertion-4] |
+| Result entry stores and removes a recipient, prefills the form, shows recipients on the public detail, and rejects invalid recipients and tournament types | `normal_data_entry_saves_and_removes_individual_recipients`, `invalid_individual_entry_is_rejected`, `entry_form_and_detail_show_individual_recipients` | [Result entry and detail][assertion-5] |
+| Removing one individual source keeps the next source and the one bonus until the last source is removed | `removing_one_manual_source_keeps_other_source_of_same_type` | [Duplicate qualification sources][assertion-6] |
+| Replay shows the zero-point individual marker and awards the bonus at the later regular event | `replay_defers_bonus_until_non_bp_qualification` | [Replay markers][assertion-7] |
+| Live scoring highlights the added point contribution while the existing qualification remains unhighlighted | `live_bp_qualified_debater_can_later_earn_bonus` | [Public live club standings][assertion-8] |
+| Django migration 0074 runs before the supported cutover at 0080. Native adoption preserves both seasons and a current-season rebuild corrects a stale bonus while preserving 2025. | `migration_recalculates_only_new_seasons` | [Selected-season rebuild][assertion-9], [Preserves the migrated data][assertion-10] |
+
+### [test_urls_and_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_urls_and_views.py)
+
+5 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The native router compiles and registers the archived URL inventory | `urls_module_import`, `url_patterns_exist` | [Native router and inventory][assertion-11] |
+| A client can request an unregistered route and receive a 404 | `client_can_make_requests` | [Unknown routes][assertion-12] |
+| User login and view data reflect stored school, debater, and tournament relationships | `user_authentication_works`, `view_context_with_models` | [Login][assertion-13], [View relationships][assertion-14] |
+
+### [test_school_views_visibility.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_school_views_visibility.py)
+
+2 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Synthetic schools are absent from the public directory and return 404 on detail | `school_list_view_excludes_synthetic_schools`, `school_detail_view_404s_for_synthetic_school` | [Directory visibility and 404s][assertion-15] |
+
+### [test_rankings_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_rankings_utils.py)
+
+35 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Historical school qualification display covers points and existing qualifications, including empty schools and qualification-only records | `get_qualled_debaters`, `get_qualled_debaters_no_quals`, `get_qualled_debaters_historical_season_is_read_only` | [Historical school response][assertion-16] |
+| Historical backfill skips existing qualifiers, excluded schools and selected current or online seasons, and supports dry runs | `reconstruct_historical_point_quals_command_creates_missing_rows`, `reconstruct_historical_point_quals_skips_already_qualified_debaters`, `reconstruct_historical_point_quals_skips_excluded_schools`, `reconstruct_historical_point_quals_command_dry_run`, `reconstruct_historical_point_quals_command_all_excludes_current` | [Historical backfill and current awards][assertion-17], [All-season backfill][assertion-18] |
+| Placement labels at each round boundary | `place_as_round` | [Placement labels][assertion-19] |
+| Team award selection, non-scoring and absent results, hybrids and empty rosters, and reaffirmation | `update_toty_with_results`, `update_toty_ignores_results_excluded_from_points`, `update_toty_no_results`, `update_toty_hybrid_team`, `update_toty_with_reaff`, `update_toty_no_debaters`, `redo_rankings_toty`, `redo_rankings_handles_ties_and_zero_entries` | [Team, speaker, and novice awards][assertion-20], [Historical backfill and current awards][assertion-17] |
+| School eligibility, qualifying speaker awards, non-scoring and absent results, and novice points | `update_soty_skips_debaters_without_school`, `update_soty_with_results`, `update_soty_ignores_results_excluded_from_points`, `update_soty_no_results`, `update_noty_with_results` | [Team, speaker, and novice awards][assertion-20] |
+| Latest-only season seeding targets active profiles and derives their latest season from all participation | `seed_season_filters_can_limit_to_latest_for_active_season` | [Season seeding][assertion-21] |
+| Offline club rebuilds preserve round-only teams, leave historical rows intact, remove stale points, and exclude Nationals and no-points results | `update_qual_points`, `update_qual_points_ignores_results_excluded_from_points`, `rebuild_coty_related_rankings_preserves_offline_coty_and_quals`, `rebuild_coty_related_rankings_preserves_round_only_teams`, `rebuild_coty_related_rankings_only_processes_relevant_teams`, `update_qual_points_does_not_autoqual_nationals` | [Selected-season club rebuild][assertion-22], [Historical backfill and current awards][assertion-17] |
+| Online results award qualifications without club standings, skip non-scoring results, and retain the selected season | `update_qual_points_does_not_create_coty_for_online_season`, `update_qual_points_uses_historical_season_for_latest_season`, `update_online_quals`, `update_online_quals_ignores_results_excluded_from_points`, `update_online_quals_removes_existing_coty_for_online_season`, `recompute_coty_skips_online_season` | [Online qualification][assertion-23], [Merge removes the online club award][assertion-24] |
+
+### [test_points_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_points_utils.py)
+
+5 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Online points breakpoints | `online_points_piecewise_breakpoints` | [Online points][assertion-25] |
+| Team size bands, ghost points and extreme places | `team_points_respects_size_bands`, `extreme_places_drop_to_zero` | [Team points][assertion-26], [Speaker points][assertion-27] |
+| Speaker and novice decay and caps | `speaker_points_decay_by_two_point_five`, `novice_points_cap_and_decay` | [Speaker points][assertion-27], [Novice points][assertion-28] |
+
+### [test_standings_replay.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_standings_replay.py)
+
+8 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Timeline and club qualification markers, scoring exclusions, date validation, cutoff, filters, and persisted standings | `replay_api_returns_all_markers_and_timeline`, `replay_and_snapshot_exclude_results_that_do_not_count_for_points`, `standings_snapshot_through_date_limits_markers`, `standings_snapshot_requires_valid_date`, `replay_api_board_limit_filters`, `coty_replay_is_read_only_for_persisted_rankings`, `team_detail_limit_parameter` | [Replay, snapshots, and limits][assertion-29] |
+| Club of the Year is the active replay tab when requested | `replay_page_accepts_coty_default` | [Replay browser test][assertion-30] |
+
+### [test_doty.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_doty.py)
+
+16 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Combined and separate marker selection, qualification-only partners, and the best six events | `example_combines_one_marker_and_includes_qual_only_partner`, `alternatives_award_two_markers_for_top_speaking_and_winning`, `best_six_are_selected_after_combining_components` | [Combined marker selection][assertion-31] |
+| Nine- and twelve-marker caps, independent standings, and qualification events outside the best six | `alternatives_cap_the_shared_pool_at_nine_or_twelve`, `alternatives_include_tournaments_outside_original_best_six`, `each_version_ranks_independently_and_allows_one_marker_type` | [Preview authorization and transfers][assertion-32], [Separate marker selection][assertion-33] |
+| Competition ranks and ties depend on the marker budget | `alternative_ties_are_computed_for_each_budget`, `competition_ranks_skip_places_after_a_tie` | [Ranking ties][assertion-34] |
+| Event and award eligibility, ties, ghost points and season-specific reaffirmation | `component_flags_ties_ghost_points_and_excluded_results`, `school_eligibility_zero_markers_and_speaker_only_results`, `reaffirmation_moves_both_components_to_new_profile_for_that_season` | [Award eligibility][assertion-35], [Preview authorization and transfers][assertion-32] |
+| Full season display, authorization, empty and invalid seasons, no writes and fixed query count | `admin_page_lists_full_season_and_never_writes`, `anonymous_regular_and_staff_users_cannot_compute_preview`, `dynamic_seasons_defaults_invalid_selection_and_empty_season`, `no_tournaments`, `query_count_does_not_grow_per_debater` | [Preview authorization and transfers][assertion-32], [Read-only preview and query count][assertion-36] |
+
+### [test_immaculate_grid.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_immaculate_grid.py)
+
+21 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Fixed standard-time midnight and inclusive category and pairing cooldowns | `day_changes_at_midnight_standard_time_even_in_summer`, `cooldowns_include_last_21_and_100_days_and_ignore_axis_order` | [Daily reset][assertion-37], [Cooldown boundaries][assertion-38] |
+| Stable board selection, intersection and recency bounds, viable scores, and point floors | `board_selection_is_stable_and_scores_use_the_shared_range`, `board_selection_does_not_publish_undersized_or_unscorable_cells`, `every_intersection_needs_ten_recent_debaters`, `rejects_overly_broad_clues_and_intersections`, `generation_rejects_intersections_without_two_viable_answers`, `board_lifts_low_scoring_square_to_minimums_without_lifting_easy_answers` | [Generation boundaries][assertion-39] |
+| Partnership layout, minimum clue types, and smaller partner intersections | `board_allows_one_partnership_per_axis_and_repeated_placement_kind`, `board_still_requires_at_least_four_types`, `partner_squares_allow_five_answers_including_three_recent` | [Partnership layout][assertion-40], [Partner boundaries][assertion-41] |
+| Attendance windows and rarity by era, career length, attendance, and achievements | `attendance_thresholds_keep_semesters_years_and_careers_separate`, `rarity_rises_with_older_results_fewer_points_and_less_prestige`, `age_is_a_small_factor_for_recent_careers_and_a_large_one_for_older_eras`, `longer_careers_receive_fewer_points_with_other_factors_equal`, `recent_champions_stay_less_rare_than_current_debaters_with_fewer_achievements`, `frequent_attendance_lowers_rarity_without_standings_points` | [Attendance windows][assertion-42], [Rarity factors][assertion-43] |
+| Frequency discount, score curve and rarity color boundaries | `more_frequent_qualifying_results_receive_fewer_points`, `score_curve_spreads_middle_scores_without_granting_extra_hundreds`, `four_seasons_away_offsets_attendance_and_standings_for_a_familiar_career`, `rarity_band_boundaries_match_share_emojis` | [Score curve][assertion-44], [Rarity boundaries][assertion-45] |
+
+### [test_immaculate_grid_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_immaculate_grid_views.py)
+
+39 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Giving up reveals a valid low-value answer, locks the cell, and charges zero points | `give_up_reveals_the_lowest_scoring_answer_and_freezes_the_square` | [Daily HTTP play][assertion-46], [Lowest answer][assertion-47] |
+| Login, stale forms, per-account state, scoring, and duplicate guesses across cells and linked profiles | `grid_search_and_guesses_require_login`, `incorrect_guesses_cost_attempts_and_correct_guesses_lock_the_name_and_cell`, `daily_progress_is_per_account_and_old_board_forms_expire`, `saved_games_charge_for_each_miss_and_allow_correct_guesses_after_nine`, `profiles_linked_after_publication_cannot_solve_two_squares`, `same_answer_cannot_fill_two_squares_or_add_a_penalty` | [Daily HTTP play][assertion-46], [Completed board and review][assertion-48], [Saved play][assertion-49], [Stale daily form][assertion-50] |
+| Share text, completed controls, and rarity colors including a square with a low maximum | `share_results_gives_square_scores_and_hides_guessed_names`, `finished_grid_remains_shareable`, `copied_results_include_each_answers_rarity_color`, `square_best_below_fifty_shares_rare_label_in_grid_and_answer_review` | [Daily HTTP play][assertion-46], [Completed board and review][assertion-48], [Exact copy text][assertion-51] |
+| Full-name prefixes, linked-profile result caps, and hidden profiles as answers | `search_matches_ben_koch_when_extending_a_partial_name`, `hidden_debaters_remain_searchable_and_scorable`, `linked_search_profiles_share_one_person_and_do_not_use_up_result_slots` | [Grid search][assertion-52], [Daily HTTP play][assertion-46] |
+| Saved board loading reuses published data and defers decoding | `saved_board_refresh_skips_generation_and_loading_answer_maps` | [Saved SQLite preview][assertion-53], [PostgreSQL preview][assertion-54] |
+| Personal completion gates, published scores and clues, linked deduplication, and dated near misses | `answer_review_requires_the_current_account_to_finish`, `completed_answer_review_uses_frozen_scores_and_deduplicates_linked_profiles`, `completed_review_uses_both_published_clues_for_own_misses`, `answer_review_explains_shortfalls_using_profile_hidden_results` | [Daily HTTP play][assertion-46], [Published review fixtures][assertion-55] |
+| Daily, weekly, all-time and career rankings, viewer access, and incognito display | `leaderboard_previews_top_three_and_sums_only_this_weeks_active_boards`, `viewing_other_players_board_requires_solving_todays_grid`, `incognito_preserves_scores_and_answers_without_exposing_the_player`, `past_player_boards_require_login_and_stay_within_current_week`, `all_time_leaderboard_caps_completed_daily_scores_and_excludes_replacements`, `career_rankings_use_daily_attempts_and_exclude_incognito_replacements_and_future` | [Daily and weekly ranks][assertion-56], [Daily HTTP play][assertion-46], [Past board access][assertion-57], [Career ranks][assertion-58] |
+| Clue privacy, real replacement generation, retained guesses, stale writes, and merge inheritance | `hidden_partner_replaces_todays_board_and_keeps_old_progress_separate`, `hidden_clue_remains_private_when_no_replacement_is_possible`, `hidden_debater_flag_survives_profile_merge` | [Replacement generation][assertion-59], [Retired board writes][assertion-60], [Private clue without replacement][assertion-50], [Merge privacy and undo][assertion-24] |
+| Career scoring, dated clues and eligibility, partner and attendance counts, and linked initials | `scoring_combines_linked_career_spans_and_season_points`, `catalog_uses_dated_results_and_linked_profiles_without_naming_hidden_people`, `host_clues_require_recent_results_and_accept_historical_answers`, `novice_and_varsity_clue_requires_winning_speaker_in_both_divisions`, `partner_frequency_counts_distinct_tournaments_across_profiles_and_divisions`, `attendance_counts_nonplacing_and_public_round_only_entries`, `name_clues_use_initials_from_the_same_linked_profile`, `multi_host_clue_counts_varsity_semifinals_at_distinct_hosts_in_one_season` | [Linked clue eligibility][assertion-61], [Rarity scoring][assertion-62], [Dated clues and privacy][assertion-63] |
+| Practice start, solved and given-up cells, daily isolation, restart, public shares, and rankings | `infinite_grid_keeps_daily_progress_and_rankings_separate`, `infinite_leaderboard_only_contains_completed_games_and_ranks_penalties`, `infinite_grid_can_be_completed_entirely_by_giving_up` | [Solved practice board][assertion-64], [Practice restart][assertion-65], [Public results][assertion-66], [Practice ranks][assertion-67], [Give-up completion][assertion-68] |
+
+### [test_api_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_api_views.py)
+
+23 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Active schools, activity order, limit, required fields and cached responses | `active_schools_only`, `schools_ordered_by_activity`, `limit_to_25_schools`, `APIActiveSchoolListViewTest.schools_have_required_fields`, `empty_when_no_active_schools`, `APIActiveSchoolListViewTest.response_is_cached` | [Active and cached school lists][assertion-69] |
+| All schools by competition recency, with bounded queries and cached responses | `all_schools_returned`, `schools_ordered_by_recent_competition`, `schools_recent_competition_sort_is_not_n_plus_one`, `APIAllSchoolListViewTest.schools_have_required_fields`, `APIAllSchoolListViewTest.response_is_cached` | [Cached list][assertion-69], [Recency and eligibility][assertion-70], [Query count][assertion-71] |
+| School rosters, five-season cutoff, status labels and ordering, and absence cases | `school_debaters_returns_active_debaters`, `school_debaters_includes_school_info`, `debater_fields_present`, `debaters_ordered_by_recent_competition`, `debaters_recent_competition_sort_is_not_n_plus_one`, `nonexistent_school_returns_404`, `school_with_no_debaters`, `status_display`, `debaters_from_different_school_excluded` | [Roster fixtures][assertion-70], [Query count][assertion-71], [Serialization fixture][assertion-72] |
+| Schedule JSON and HTML, selected seasons and historical BIPOC qualification notes | `schedule_structure_matches_html`, `old_season_bipoc_no_autoqual_note`, `custom_season` | [Schedule fixtures][assertion-73] |
+
+### [test_api_serializers.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_api_serializers.py)
+
+5 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| School payload, both divisions, nullable school, and outreach opt-in and opt-out | `serialize_school`, `serialize_debater_with_school`, `serialize_debater_without_school`, `serialize_novice_debater`, `region_fields_included_only_when_visible` | [Serialization fixture][assertion-72] |
+
+### [test_school_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_school_views.py)
+
+16 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Directory search, ordering and paging, legacy query behavior, and autocomplete | `school_list_view`, `school_search_view`, `school_filter_by_region`, `school_ordering`, `school_pagination`, `school_autocomplete_view`, `school_autocomplete_no_query` | [School directory][assertion-74] |
+| Season redirect, roster, qualification and hosted tournament history | `school_detail_redirect_without_season`, `school_detail_view`, `school_with_tournaments`, `school_with_multiple_debaters`, `school_with_multiple_tournaments`, `school_statistics_display` | [School profile][assertion-14] |
+| Synthetic and missing schools | `synthetic_school_hidden_from_list`, `synthetic_school_detail_returns_404`, `nonexistent_school_404` | [Directory visibility and 404s][assertion-15] |
+
+### [test_team_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_team_views.py)
+
+13 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Public team list and legacy search and school query arguments | `team_list_view`, `team_search_view`, `team_filter_by_school` | [Directory visibility and 404s][assertion-15] |
+| Hybrid teams, participation, awards, nullable scores and filtered rosters | `team_detail_view`, `team_with_results`, `team_with_multiple_results`, `hybrid_team_display`, `team_statistics_view`, `team_detail_api_preserves_null_round_stats`, `team_detail_hides_synthetic_debaters` | [Team profile][assertion-75], [Directory visibility and 404s][assertion-15] |
+| Synthetic and missing teams | `synthetic_team_hidden_from_list`, `synthetic_team_detail_returns_404`, `nonexistent_team_404` | [Directory visibility and 404s][assertion-15] |
+
+### [test_debater_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_debater_views.py)
+
+26 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Directory filters and synthetic and missing debaters | `debater_list_view`, `debater_search_view`, `synthetic_debater_hidden_from_list`, `debater_filter_by_school`, `nonexistent_debater_404`, `synthetic_debater_detail_returns_404` | [Debater filters][assertion-76], [Directory visibility and 404s][assertion-15] |
+| Public profiles with and without awards, including several awards from one event | `debater_detail_view`, `debater_with_results`, `debater_statistics_view`, `debater_with_no_results` | [Speaker award rows][assertion-77], [Serialization fixture][assertion-72] |
+| Linked names and owner-only ELO settings | `also_debated_under_section`, `debater_profile_edit_can_update_elo_override` | [Profile ownership][assertion-78] |
+| Optional partner chart and synthetic partnerships | `debater_detail_shows_partner_breakdown_pie_chart`, `debater_detail_hides_partner_breakdown_pie_chart_by_default`, `debater_detail_excludes_synthetic_partners_and_teams`, `partner_breakdown_excludes_synthetic_partner_on_non_synthetic_team` | [Partner chart][assertion-79] |
+| Tab card control, disabled by default and available with the feature flag | `debater_detail_hides_view_tab_card_by_default`, `debater_detail_shows_view_tab_card_when_feature_enabled` | [Tab card and CSV controls][assertion-80] |
+| Judge and tournament organizer contact opt-ins | `dino_judge_list_view`, `dino_to_list_view` | [Outreach directories][assertion-81] |
+| CSV download links, access and headers for accounts with and without permission | `debater_detail_shows_csv_button_for_user_with_debug_permission`, `debater_detail_hides_csv_button_for_unlinked_user_without_permission`, `debater_tab_cards_csv_download_works_for_user_with_debug_permission` | [Tab card and CSV controls][assertion-80] |
+| Linked and imported ballots, elimination role handling, forfeits, and byes in CSV | `debater_tab_cards_csv_includes_rows_from_linked_debaters`, `debater_tab_cards_csv_keeps_outround_roles_blank_even_with_imported_aliases`, `debater_tab_cards_csv_includes_wf_lf_and_bye_rounds_without_stats` | [Career CSV rows][assertion-82] |
+
+## Archive inventory
+
+<details>
+<summary>Archived files and corresponding Rust tests</summary>
+
+The links identify the Rust tests used for review of each archived file. The counts are the number of Python test functions before parameterization.
+
+| Archived source | Functions | Rust references |
+| --- | ---: | --- |
+| [tests/browser/test_dark_theme.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/browser/test_dark_theme.py) | 2 | [browser.rs][rust-test-1] |
+| [tests/integration/test_admin_alias_suggestions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_alias_suggestions.py) | 4 | [people.rs][rust-test-2] |
+| [tests/integration/test_admin_tools.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_tools.py) | 22 | [synthetic.rs][rust-test-3], [site_admin.rs][rust-test-4], [tournament_audit.rs][rust-test-5] |
+| [tests/integration/test_admin_tournament_pipeline_audit.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_tournament_pipeline_audit.py) | 12 | [tournament_audit.rs][rust-test-5] |
+| [tests/integration/test_agent_corrections.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_agent_corrections.py) | 20 | [agent.rs][rust-test-6] |
+| [tests/integration/test_api_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_api_views.py) | 23 | [people.rs][rust-test-2], [editorial.rs][rust-test-7], [fixture_http.rs][rust-test-8], [query_budgets.rs][rust-test-9], [http.rs][rust-test-10] |
+| [tests/integration/test_bp_autoquals.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_bp_autoquals.py) | 11 | [qualification.rs][rust-test-11], [agent.rs][rust-test-6], [live.rs][rust-test-12], [migrations.rs][rust-test-13] |
+| [tests/integration/test_claim_debater_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_claim_debater_views.py) | 3 | [workflows.rs][rust-test-14] |
+| [tests/integration/test_debater_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_debater_views.py) | 26 | [people.rs][rust-test-2], [statistics.rs][rust-test-15], [partnership.rs][rust-test-16] |
+| [tests/integration/test_doty.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_doty.py) | 16 | [statistics.rs][rust-test-15], [doty/tests.rs][rust-test-17], [query_budgets.rs][rust-test-9] |
+| [tests/integration/test_forum_profiles_api.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_forum_profiles_api.py) | 6 | [people.rs][rust-test-2] |
+| [tests/integration/test_immaculate_grid_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_immaculate_grid_views.py) | 39 | [grid.rs][rust-test-18], [agent.rs][rust-test-6], [immaculate/tests.rs][rust-test-19], [immaculate/catalog/tests.rs][rust-test-20], [immaculate/practice/tests.rs][rust-test-21] |
+| [tests/integration/test_import_management.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_import_management.py) | 7 | [tournament_audit.rs][rust-test-5] |
+| [tests/integration/test_integration.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_integration.py) | 21 | [editorial.rs][rust-test-7], [people.rs][rust-test-2], [videos.rs][rust-test-22], [fixture_http.rs][rust-test-8] |
+| [tests/integration/test_llm_proxy_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_llm_proxy_view.py) | 25 | [http.rs][rust-test-10], [fixture_http.rs][rust-test-8] |
+| [tests/integration/test_login_sessions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_login_sessions.py) | 7 | [workflows.rs][rust-test-14], [account_management.rs][rust-test-23] |
+| [tests/integration/test_merge_debater_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_merge_debater_views.py) | 6 | [people.rs][rust-test-2] |
+| [tests/integration/test_mittab_bundle_upload_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_mittab_bundle_upload_view.py) | 4 | [workflows.rs][rust-test-14] |
+| [tests/integration/test_private_debater_emails_api.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_private_debater_emails_api.py) | 3 | [http.rs][rust-test-10], [fixture_http.rs][rust-test-8] |
+| [tests/integration/test_result_visibility.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_result_visibility.py) | 14 | [site_admin.rs][rust-test-4], [workflows.rs][rust-test-14], [agent.rs][rust-test-6] |
+| [tests/integration/test_results_import_setup_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_results_import_setup_view.py) | 3 | [results_review.rs][rust-test-24] |
+| [tests/integration/test_results_import_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_results_import_views.py) | 11 | [results_review.rs][rust-test-24], [workflows.rs][rust-test-14] |
+| [tests/integration/test_scheduling_dashboard.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_scheduling_dashboard.py) | 8 | [workflows.rs][rust-test-14], [scheduling/tests.rs][rust-test-25] |
+| [tests/integration/test_school_admin_security.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_school_admin_security.py) | 32 | [workflows.rs][rust-test-14], [school_roles.rs][rust-test-26] |
+| [tests/integration/test_school_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_school_views.py) | 16 | [people.rs][rust-test-2], [fixture_http.rs][rust-test-8], [query_budgets.rs][rust-test-9] |
+| [tests/integration/test_speaks_statistics.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_speaks_statistics.py) | 40 | [speaks_statistics.rs][rust-test-27] |
+| [tests/integration/test_standings_replay.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_standings_replay.py) | 8 | [statistics.rs][rust-test-15], [browser.rs][rust-test-1], [fixture_http.rs][rust-test-8] |
+| [tests/integration/test_team_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_team_views.py) | 13 | [people.rs][rust-test-2], [statistics.rs][rust-test-15], [fixture_http.rs][rust-test-8] |
+| [tests/integration/test_tournament_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_tournament_views.py) | 9 | [editorial.rs][rust-test-7], [statistics.rs][rust-test-15], [fixture_http.rs][rust-test-8] |
+| [tests/integration/test_tournament_views_legacy.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_tournament_views_legacy.py) | 7 | [editorial.rs][rust-test-7], [results_review.rs][rust-test-24], [fixture_http.rs][rust-test-8] |
+| [tests/integration/test_urls_and_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_urls_and_views.py) | 5 | [fixture_http.rs][rust-test-8], [http.rs][rust-test-10] |
+| [tests/integration/test_video_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_video_views.py) | 19 | [videos.rs][rust-test-22], [browser.rs][rust-test-1] |
+| [tests/integration/test_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_views.py) | 18 | [people.rs][rust-test-2], [workflows.rs][rust-test-14], [fixture_http.rs][rust-test-8] |
+| [tests/unit/test_access.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_access.py) | 4 | [statistics.rs][rust-test-15] |
+| [tests/unit/test_additional_models.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_additional_models.py) | 20 | [editorial.rs][rust-test-7], [videos.rs][rust-test-22], [maintenance.rs][rust-test-28], [migrations.rs][rust-test-13] |
+| [tests/unit/test_additional_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_additional_utils.py) | 0 | Zero archived test functions. |
+| [tests/unit/test_admin.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_admin.py) | 12 | [site_admin.rs][rust-test-4], [tournament_audit.rs][rust-test-5] |
+| [tests/unit/test_advanced_models.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_advanced_models.py) | 0 | Zero archived test functions. |
+| [tests/unit/test_apdaonline.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_apdaonline.py) | 5 | [workflows.rs][rust-test-14], [people.rs][rust-test-2] |
+| [tests/unit/test_api_data_handler.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_api_data_handler.py) | 19 | [results_review.rs][rust-test-24], [workflows.rs][rust-test-14], [live.rs][rust-test-12] |
+| [tests/unit/test_api_serializers.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_api_serializers.py) | 5 | [fixture_http.rs][rust-test-8], [http.rs][rust-test-10] |
+| [tests/unit/test_apps_and_tags.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_apps_and_tags.py) | 2 | [web/tests.rs][rust-test-29], [statistics.rs][rust-test-15] |
+| [tests/unit/test_create_dev_fixtures_command.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_create_dev_fixtures_command.py) | 1 | [fixture_http.rs][rust-test-8] |
+| [tests/unit/test_database.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_database.py) | 9 | [migrations.rs][rust-test-13], [site_admin.rs][rust-test-4], [tournament_audit.rs][rust-test-5], [people.rs][rust-test-2] |
+| [tests/unit/test_elo_cache.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_cache.py) | 3 | [elo/tests.rs][rust-test-30], [elo/ingestion/tests.rs][rust-test-31], [workflows.rs][rust-test-14] |
+| [tests/unit/test_elo_forms.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_forms.py) | 7 | [workflows.rs][rust-test-14] |
+| [tests/unit/test_elo_profiles.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_profiles.py) | 7 | [workflows.rs][rust-test-14] |
+| [tests/unit/test_elo_runtime_ingestion.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_runtime_ingestion.py) | 11 | [elo/ingestion/tests.rs][rust-test-31], [workflows.rs][rust-test-14] |
+| [tests/unit/test_elo_runtime_pipeline_cache.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_runtime_pipeline_cache.py) | 4 | [elo/tests.rs][rust-test-30], [elo/ingestion/tests.rs][rust-test-31], [workflows.rs][rust-test-14] |
+| [tests/unit/test_export_canonical_import_data_command.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_export_canonical_import_data_command.py) | 1 | [maintenance.rs][rust-test-28] |
+| [tests/unit/test_focused_coverage.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_focused_coverage.py) | 11 | [editorial.rs][rust-test-7], [people.rs][rust-test-2], [videos.rs][rust-test-22], [migrations.rs][rust-test-13] |
+| [tests/unit/test_forms.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_forms.py) | 7 | [people.rs][rust-test-2], [editorial.rs][rust-test-7], [tournament_audit.rs][rust-test-5], [results_review.rs][rust-test-24] |
+| [tests/unit/test_forum_deploy_config.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_forum_deploy_config.py) | 3 | [deployment.rs][rust-test-32], [runtime_configuration.rs][rust-test-33] |
+| [tests/unit/test_generated_codes.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_generated_codes.py) | 7 | [account_management.rs][rust-test-23], [fixture_http.rs][rust-test-8], [runtime_configuration.rs][rust-test-33] |
+| [tests/unit/test_immaculate_grid.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_immaculate_grid.py) | 21 | [immaculate/generate/tests.rs][rust-test-34], [immaculate/scoring/tests.rs][rust-test-35], [immaculate/catalog/tests.rs][rust-test-20], [immaculate/tests.rs][rust-test-19] |
+| [tests/unit/test_import_sources.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_import_sources.py) | 10 | [tournament_import/source/tests.rs][rust-test-36], [results_review.rs][rust-test-24], [query_budgets.rs][rust-test-9] |
+| [tests/unit/test_live_results.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_live_results.py) | 27 | [live.rs][rust-test-12], [live/tests.rs][rust-test-37], [live/shared/tests.rs][rust-test-38], [live/snapshots/tests.rs][rust-test-39], [query_budgets.rs][rust-test-9] |
+| [tests/unit/test_merge_debaters.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_merge_debaters.py) | 14 | [agent.rs][rust-test-6], [people.rs][rust-test-2], [workflows.rs][rust-test-14] |
+| [tests/unit/test_mittab_bundle_import.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_mittab_bundle_import.py) | 10 | [workflows.rs][rust-test-14], [results_review.rs][rust-test-24], [tournament_import/bundle/tests.rs][rust-test-40] |
+| [tests/unit/test_model_coverage.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_model_coverage.py) | 17 | [editorial.rs][rust-test-7], [people.rs][rust-test-2], [videos.rs][rust-test-22], [migrations.rs][rust-test-13] |
+| [tests/unit/test_models.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_models.py) | 26 | [migrations.rs][rust-test-13], [tournament_audit.rs][rust-test-5], [editorial.rs][rust-test-7], [people.rs][rust-test-2] |
+| [tests/unit/test_module_imports.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_module_imports.py) | 10 | [web/tests.rs][rust-test-29], [runtime_configuration.rs][rust-test-33] |
+| [tests/unit/test_partnership_network.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_partnership_network.py) | 5 | [partnership.rs][rust-test-16] |
+| [tests/unit/test_partnership_paths.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_partnership_paths.py) | 6 | [partnership.rs][rust-test-16] |
+| [tests/unit/test_partnership_stats.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_partnership_stats.py) | 5 | [partnership.rs][rust-test-16] |
+| [tests/unit/test_pipeline_tournament_filters.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_pipeline_tournament_filters.py) | 5 | [tournament_audit.rs][rust-test-5], [editorial.rs][rust-test-7] |
+| [tests/unit/test_points_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_points_utils.py) | 5 | [points/tests.rs][rust-test-41], [maintenance.rs][rust-test-28], [live.rs][rust-test-12] |
+| [tests/unit/test_rankings_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_rankings_utils.py) | 35 | [maintenance.rs][rust-test-28], [standings/tests.rs][rust-test-42], [agent.rs][rust-test-6], [live.rs][rust-test-12], [statistics.rs][rust-test-15], [query_budgets.rs][rust-test-9] |
+| [tests/unit/test_rebuild_synthetic_team_names_command.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_rebuild_synthetic_team_names_command.py) | 3 | [maintenance.rs][rust-test-28] |
+| [tests/unit/test_results_import_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_results_import_view.py) | 16 | [results_review.rs][rust-test-24], [workflows.rs][rust-test-14], [query_budgets.rs][rust-test-9] |
+| [tests/unit/test_round_amendments.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_round_amendments.py) | 6 | [tournament_audit.rs][rust-test-5], [workflows.rs][rust-test-14], [agent.rs][rust-test-6] |
+| [tests/unit/test_round_import_models.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_round_import_models.py) | 14 | [tournament_audit.rs][rust-test-5], [speaker_positions.rs][rust-test-43], [migrations.rs][rust-test-13] |
+| [tests/unit/test_round_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_round_utils.py) | 4 | [statistics.rs][rust-test-15] |
+| [tests/unit/test_scheduler_service.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_scheduler_service.py) | 2 | [scheduling/inputs/tests.rs][rust-test-44], [scheduling/tests.rs][rust-test-25], [workflows.rs][rust-test-14] |
+| [tests/unit/test_school_admin.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_school_admin.py) | 25 | [workflows.rs][rust-test-14], [school_roles.rs][rust-test-26], [people.rs][rust-test-2] |
+| [tests/unit/test_school_views_visibility.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_school_views_visibility.py) | 2 | [people.rs][rust-test-2] |
+| [tests/unit/test_speaker_position_amendments.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_speaker_position_amendments.py) | 2 | [speaker_positions.rs][rust-test-43] |
+| [tests/unit/test_speaks_distributions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_speaks_distributions.py) | 2 | [speaks_statistics.rs][rust-test-27] |
+| [tests/unit/test_stats_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_stats_view.py) | 2 | [statistics.rs][rust-test-15] |
+| [tests/unit/test_team_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_team_utils.py) | 7 | [people.rs][rust-test-2], [maintenance.rs][rust-test-28], [statistics.rs][rust-test-15] |
+| [tests/unit/test_templatetags.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_templatetags.py) | 0 | Zero archived test functions. |
+| [tests/unit/test_templatetags_execution.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_templatetags_execution.py) | 15 | [web/tests.rs][rust-test-29], [statistics.rs][rust-test-15], [live.rs][rust-test-12] |
+| [tests/unit/test_utility_coverage.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_utility_coverage.py) | 6 | [editorial.rs][rust-test-7], [maintenance.rs][rust-test-28], [points/tests.rs][rust-test-41] |
+| [tests/unit/test_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_utils.py) | 0 | Zero archived test functions. |
+| [tests/unit/test_utils_execution.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_utils_execution.py) | 5 | [maintenance.rs][rust-test-28], [statistics.rs][rust-test-15], [tournament_audit.rs][rust-test-5] |
+| [tests/unit/test_utils_generics.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_utils_generics.py) | 10 | [site_admin.rs][rust-test-4], [workflows.rs][rust-test-14], [editorial.rs][rust-test-7], [fixture_http.rs][rust-test-8] |
+
+</details>
+
+[rust-test-1]: fixture_http/browser.rs
+[rust-test-2]: fixture_http/people.rs
+[rust-test-3]: fixture_http/synthetic.rs
+[rust-test-4]: fixture_http/site_admin.rs
+[rust-test-5]: fixture_http/tournament_audit.rs
+[rust-test-6]: fixture_http/agent.rs
+[rust-test-7]: fixture_http/editorial.rs
+[rust-test-8]: fixture_http.rs
+[rust-test-9]: query_budgets.rs
+[rust-test-10]: http.rs
+[rust-test-11]: fixture_http/qualification.rs
+[rust-test-12]: fixture_http/live.rs
+[rust-test-13]: migrations.rs
+[rust-test-14]: fixture_http/workflows.rs
+[rust-test-15]: fixture_http/statistics.rs
+[rust-test-16]: fixture_http/partnership.rs
+[rust-test-17]: ../src/doty/tests.rs
+[rust-test-18]: fixture_http/grid.rs
+[rust-test-19]: ../src/immaculate/tests.rs
+[rust-test-20]: ../src/immaculate/catalog/tests.rs
+[rust-test-21]: ../src/immaculate/practice/tests.rs
+[rust-test-22]: fixture_http/videos.rs
+[rust-test-23]: fixture_http/account_management.rs
+[rust-test-24]: fixture_http/results_review.rs
+[rust-test-25]: ../src/scheduling/tests.rs
+[rust-test-26]: fixture_http/school_roles.rs
+[rust-test-27]: fixture_http/speaks_statistics.rs
+[rust-test-28]: fixture_http/maintenance.rs
+[rust-test-29]: ../src/web/tests.rs
+[rust-test-30]: ../src/elo/tests.rs
+[rust-test-31]: ../src/elo/ingestion/tests.rs
+[rust-test-32]: deployment.rs
+[rust-test-33]: runtime_configuration.rs
+[rust-test-34]: ../src/immaculate/generate/tests.rs
+[rust-test-35]: ../src/immaculate/scoring/tests.rs
+[rust-test-36]: ../src/tournament_import/source/tests.rs
+[rust-test-37]: ../src/live/tests.rs
+[rust-test-38]: ../src/live/shared/tests.rs
+[rust-test-39]: ../src/live/snapshots/tests.rs
+[rust-test-40]: ../src/tournament_import/bundle/tests.rs
+[rust-test-41]: ../src/points/tests.rs
+[rust-test-42]: ../src/standings/tests.rs
+[rust-test-43]: fixture_http/speaker_positions.rs
+[rust-test-44]: ../src/scheduling/inputs/tests.rs
+
+[assertion-1]: fixture_http/qualification.rs#L183
+[assertion-2]: fixture_http/qualification.rs#L243
+[assertion-3]: fixture_http/qualification.rs#L263
+[assertion-4]: fixture_http/agent.rs#L478
+[assertion-5]: fixture_http/qualification.rs#L352
+[assertion-6]: fixture_http/qualification.rs#L305
+[assertion-7]: fixture_http/qualification.rs#L418
+[assertion-8]: fixture_http/live.rs#L242
+[assertion-9]: fixture_http/qualification.rs#L463
+[assertion-10]: migrations.rs#L46
+[assertion-11]: fixture_http.rs#L436
+[assertion-12]: http.rs#L222
+[assertion-13]: fixture_http/workflows.rs#L11
+[assertion-14]: fixture_http/people.rs#L397
+[assertion-15]: fixture_http/people.rs#L1154
+[assertion-16]: fixture_http/maintenance.rs#L377
+[assertion-17]: fixture_http/maintenance.rs#L655
+[assertion-18]: fixture_http/maintenance.rs#L624
+[assertion-19]: ../src/standings/tests.rs#L4
+[assertion-20]: fixture_http/maintenance.rs#L809
+[assertion-21]: fixture_http/maintenance.rs#L945
+[assertion-22]: fixture_http/maintenance.rs#L446
+[assertion-23]: fixture_http/maintenance.rs#L307
+[assertion-24]: fixture_http/agent.rs#L520
+[assertion-25]: ../src/points/tests.rs#L92
+[assertion-26]: ../src/points/tests.rs#L4
+[assertion-27]: ../src/points/tests.rs#L50
+[assertion-28]: ../src/points/tests.rs#L73
+[assertion-29]: fixture_http/statistics.rs#L220
+[assertion-30]: fixture_http/browser.rs#L260
+[assertion-31]: ../src/doty/tests.rs#L95
+[assertion-32]: fixture_http/statistics.rs#L8
+[assertion-33]: ../src/doty/tests.rs#L148
+[assertion-34]: fixture_http/statistics.rs#L145
+[assertion-35]: ../src/doty/tests.rs#L217
+[assertion-36]: query_budgets.rs#L290
+[assertion-37]: ../src/immaculate/tests.rs#L9
+[assertion-38]: ../src/immaculate/generate/tests.rs#L4
+[assertion-39]: ../src/immaculate/generate/tests.rs#L63
+[assertion-40]: ../src/immaculate/generate/tests.rs#L146
+[assertion-41]: ../src/immaculate/generate/tests.rs#L186
+[assertion-42]: ../src/immaculate/catalog/tests.rs#L162
+[assertion-43]: ../src/immaculate/catalog/tests.rs#L185
+[assertion-44]: ../src/immaculate/generate/tests.rs#L211
+[assertion-45]: ../src/immaculate/scoring/tests.rs#L66
+[assertion-46]: fixture_http/grid.rs#L570
+[assertion-47]: ../src/immaculate/tests.rs#L428
+[assertion-48]: fixture_http/grid.rs#L480
+[assertion-49]: fixture_http/grid.rs#L247
+[assertion-50]: fixture_http/grid.rs#L121
+[assertion-51]: ../src/immaculate/scoring/tests.rs#L82
+[assertion-52]: fixture_http/grid.rs#L196
+[assertion-53]: ../src/immaculate/tests.rs#L476
+[assertion-54]: fixture_http/grid.rs#L79
+[assertion-55]: fixture_http/grid.rs#L324
+[assertion-56]: ../src/immaculate/tests.rs#L564
+[assertion-57]: ../src/immaculate/tests.rs#L23
+[assertion-58]: ../src/immaculate/tests.rs#L680
+[assertion-59]: ../src/immaculate/tests.rs#L179
+[assertion-60]: ../src/immaculate/tests.rs#L325
+[assertion-61]: ../src/immaculate/catalog/tests.rs#L60
+[assertion-62]: ../src/immaculate/catalog/tests.rs#L99
+[assertion-63]: ../src/immaculate/catalog/tests.rs#L128
+[assertion-64]: ../src/immaculate/practice/tests.rs#L145
+[assertion-65]: ../src/immaculate/practice/tests.rs#L56
+[assertion-66]: ../src/immaculate/practice/tests.rs#L383
+[assertion-67]: ../src/immaculate/practice/tests.rs#L315
+[assertion-68]: ../src/immaculate/practice/tests.rs#L140
+[assertion-69]: fixture_http/people.rs#L178
+[assertion-70]: fixture_http/people.rs#L243
+[assertion-71]: query_budgets.rs#L421
+[assertion-72]: fixture_http/people.rs#L26
+[assertion-73]: fixture_http/editorial.rs#L24
+[assertion-74]: fixture_http/people.rs#L330
+[assertion-75]: fixture_http/people.rs#L606
+[assertion-76]: fixture_http/people.rs#L1252
+[assertion-77]: fixture_http/people.rs#L118
+[assertion-78]: fixture_http/people.rs#L1053
+[assertion-79]: fixture_http/people.rs#L981
+[assertion-80]: fixture_http/statistics.rs#L602
+[assertion-81]: fixture_http/people.rs#L526
+[assertion-82]: fixture_http/statistics.rs#L464

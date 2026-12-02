@@ -18,6 +18,8 @@ mod maintenance;
 mod partnership;
 #[path = "fixture_http/people.rs"]
 mod people;
+#[path = "fixture_http/qualification.rs"]
+mod qualification;
 #[path = "fixture_http/results_review.rs"]
 mod results_review;
 #[path = "fixture_http/school_roles.rs"]

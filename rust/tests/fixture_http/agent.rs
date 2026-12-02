@@ -10,7 +10,10 @@ use serde_json::{Value, json};
 use sqlx::AnyPool;
 use uuid::Uuid;
 
-use crate::support::{self, Browser, profile, school, tournament};
+use crate::{
+    qualification::{club_points, event, manual_sources, qualifications, rebuild, save},
+    support::{self, Browser, profile, school, tournament},
+};
 
 const TOKEN: &str = "br_agent_disposable_fixture";
 
@@ -469,6 +472,48 @@ async fn browser_issued_agent_credentials_are_shown_once_read_only_and_revocable
         .unwrap(),
         1
     );
+}
+
+#[tokio::test]
+async fn canonical_merge_keeps_each_individual_qualification_and_one_club_bonus() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    create_write_credential(&pool).await;
+    let campus = school(&pool, "Autoqual Merge University").await;
+    let first = profile(&pool, "Retained Recipient", campus, Some("2026")).await;
+    let second = profile(&pool, "Merged Recipient", campus, Some("2026")).await;
+    let bp = event(&pool, campus, "USUDC", 16, 2026, 9).await;
+    let later = event(&pool, campus, "Gender Minority Invitational", 10, 2026, 10).await;
+    let router = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&router, false, "/").await;
+    save(&router, &browser, bp, &[first], None).await;
+    save(&router, &browser, later, &[second], None).await;
+    assert_eq!(qualifications(&pool, first, "2026").await, [(16, Some(bp))]);
+    assert_eq!(
+        qualifications(&pool, second, "2026").await,
+        [(10, Some(later))]
+    );
+    assert_eq!(club_points(&pool, campus, "2026").await, 6.0);
+
+    let source = format!("records/debaters/{second}/");
+    let target = format!("records/debaters/{first}/");
+    let before_source = request(&router, &source, None, StatusCode::OK).await;
+    let before_target = request(&router, &target, None, StatusCode::OK).await;
+    let change = batch(vec![json!({
+        "op":"merge_debaters", "source_id":second, "target_id":first,
+        "source_revision":before_source["revision"],"target_revision":before_target["revision"]
+    })]);
+    request(&router, "batches/", Some(&change), StatusCode::OK).await;
+    for award in ["coty", "soty"] {
+        rebuild(&router, &browser, "2026", award).await;
+    }
+    request(&router, &target, None, StatusCode::OK).await;
+    request(&router, &source, None, StatusCode::NOT_FOUND).await;
+    assert_eq!(manual_sources(&pool, first).await, [bp, later]);
+    assert_eq!(
+        qualifications(&pool, first, "2026").await,
+        [(10, Some(later)), (16, Some(bp))]
+    );
+    assert_eq!(club_points(&pool, campus, "2026").await, 6.0);
 }
 
 #[tokio::test]

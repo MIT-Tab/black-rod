@@ -80,6 +80,21 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO core_school (id,name,short_name,included_in_oty,temporary,synthetic)
+         VALUES (1,'Legacy University','',TRUE,FALSE,FALSE);
+         INSERT INTO core_debater (id,first_name,last_name,status,school_id,
+             dino_judge_contact_opt_in,dino_to_contact_opt_in,region,temporary,elo_manual_opt,synthetic)
+         VALUES (1,'Legacy','Qualifier',1,1,FALSE,FALSE,'[]',FALSE,'',FALSE);
+         INSERT INTO core_qualpoints (debater_id,season,points) VALUES (1,'2025',10),(1,'2026',10);
+         INSERT INTO core_qual (debater_id,season,qual_type,points,place,tied)
+         VALUES (1,'2025',2,-1,-1,FALSE),(1,'2026',2,-1,-1,FALSE);
+         INSERT INTO core_coty (school_id,season,points,place,tied)
+         VALUES (1,'2025',16,1,FALSE),(1,'2026',10,1,FALSE);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     migrate(&pool).await.unwrap();
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT MAX(version) FROM black_rod_schema_migrations")
@@ -87,6 +102,23 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
             .await
             .unwrap(),
         3
+    );
+    let qualification_totals = sqlx::query_as::<_, (String, i64, f64, f64)>(
+        "SELECT q.season,CAST(q.qual_type AS BIGINT),CAST(p.points AS DOUBLE PRECISION),
+                CAST(c.points AS DOUBLE PRECISION)
+         FROM core_qual q JOIN core_qualpoints p ON p.debater_id=q.debater_id AND p.season=q.season
+         JOIN core_debater d ON d.id=q.debater_id
+         JOIN core_coty c ON c.school_id=d.school_id AND c.season=q.season ORDER BY q.season",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        qualification_totals,
+        [
+            ("2025".into(), 2, 10.0, 16.0),
+            ("2026".into(), 2, 10.0, 10.0)
+        ]
     );
 }
 

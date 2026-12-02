@@ -239,6 +239,61 @@ async fn live_standings_exclude_unsanctioned_and_hybrid_team_results() {
 }
 
 #[tokio::test]
+async fn a_live_result_can_add_a_club_bonus_to_an_already_bp_qualified_debater() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let event = LiveEvent::new(&pool).await;
+    let [returning, _] = event.debaters;
+    sqlx::query(
+        "INSERT INTO core_qual(season,debater_id,qual_type,points,place,tied)
+         VALUES ('2026',$1,2,-1,-1,FALSE)",
+    )
+    .bind(returning)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_qualpoints(season,debater_id,points) VALUES ('2026',$1,10)")
+        .bind(returning)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let base = live_page(&support::router(pool.clone())).await;
+    assert!(live_markers(&base, "coty").is_empty());
+
+    let mut payload = event.payload(true);
+    payload["tournament"]["num_teams"] = json!(72);
+    payload["team_results"][0]["place"] = json!(8);
+    payload["team_results"][0]["team"]["debaters"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    let source = Source::serve(payload).await;
+    let markup = live_page(&source.app(&pool)).await;
+    let page = Html::parse_document(&markup);
+    let team_total = Selector::parse("#coty tbody tr:first-child td:nth-child(3) > mark").unwrap();
+    assert!(
+        page.select(&team_total)
+            .any(|total| total.text().collect::<String>() == "19.5")
+    );
+    let person = Selector::parse("#coty .short-row > b").unwrap();
+    let name = page.select(&person).next().unwrap();
+    assert!(name.text().collect::<String>().contains("Fixture Albright"));
+    let points = Selector::parse("#coty .short-row > mark").unwrap();
+    let highlights: Vec<_> = page
+        .select(&points)
+        .map(|mark| mark.text().collect::<String>())
+        .collect();
+    assert_eq!(highlights, ["13.5", "19.5"]);
+    assert_eq!(
+        sqlx::query_as::<_, (f64, i64, i64)>(
+            "SELECT (SELECT CAST(points AS DOUBLE PRECISION) FROM core_qualpoints WHERE debater_id=$1),
+                    (SELECT COUNT(*) FROM core_qual), (SELECT COUNT(*) FROM core_coty)"
+        ).bind(returning).fetch_one(&pool).await.unwrap(),
+        (10.0, 1, 0)
+    );
+}
+
+#[tokio::test]
 async fn live_club_points_cap_existing_totals_and_follow_canonical_school_eligibility() {
     let (_directory, pool) = support::empty_sqlite().await;
     let event = LiveEvent::new(&pool).await;
