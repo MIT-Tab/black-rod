@@ -602,6 +602,9 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
     let export = format!("/core/debaters/{first}/tab-cards-csv");
     let table = Selector::parse("#tab-cards #team_list button[data-ui-dialog]").unwrap();
     let dialogs = Selector::parse(&format!("dialog#tournament_{played}")).unwrap();
+    let tab_card_button =
+        Selector::parse(&format!(r#"button[data-ui-dialog="tournament_{played}"]"#)).unwrap();
+    let download = Selector::parse(&format!(r#"a[href="{export}"]"#)).unwrap();
     let compare =
         |markup: &str, selector: &Selector| Html::parse_document(markup).select(selector).count();
 
@@ -611,6 +614,7 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
     assert_eq!(anonymous_profile.0, StatusCode::OK);
     assert_eq!(compare(&anonymous_tournament.2, &table), 0);
     assert_eq!(compare(&anonymous_profile.2, &dialogs), 0);
+    assert_eq!(compare(&anonymous_profile.2, &download), 0);
     assert_eq!(
         support::send(&features, "GET", &export, &[], "").await.0,
         StatusCode::FOUND
@@ -620,13 +624,21 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
     let disabled = reader.get(&app, &tournament_path).await;
     assert_eq!(disabled.0, StatusCode::OK);
     assert_eq!(compare(&disabled.2, &table), 0);
+    let disabled_profile = reader.get(&app, &profile_path).await;
+    assert_eq!(disabled_profile.0, StatusCode::OK);
+    assert_eq!(compare(&disabled_profile.2, &tab_card_button), 0);
+    assert_eq!(compare(&disabled_profile.2, &dialogs), 0);
     let enabled = reader.get(&features, &tournament_path).await;
     assert_eq!(enabled.0, StatusCode::OK);
     assert_eq!(compare(&enabled.2, &table), 2);
     let profile_page = reader.get(&features, &profile_path).await;
     assert_eq!(profile_page.0, StatusCode::OK);
     assert_eq!(compare(&profile_page.2, &dialogs), 1);
+    let document = Html::parse_document(&profile_page.2);
+    let button = document.select(&tab_card_button).next().unwrap();
+    assert_eq!(button.text().collect::<String>().trim(), "View Tab Card");
     assert!(profile_page.2.contains("Total partnered rounds: 4"));
+    assert_eq!(compare(&profile_page.2, &download), 0);
     assert_eq!(
         reader.get(&features, &export).await.0,
         StatusCode::NOT_FOUND
@@ -650,6 +662,9 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
         .await
         .unwrap();
     assert_eq!(reader.get(&features, &export).await.0, StatusCode::OK);
+    let linked_profile = reader.get(&features, &profile_path).await;
+    assert_eq!(linked_profile.0, StatusCode::OK);
+    assert_eq!(compare(&linked_profile.2, &download), 1);
     sqlx::query("UPDATE core_debater SET user_id=NULL WHERE id=$1")
         .bind(linked)
         .execute(&pool)
@@ -659,6 +674,9 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
         reader.get(&features, &export).await.0,
         StatusCode::NOT_FOUND
     );
+    let unlinked_profile = reader.get(&features, &profile_path).await;
+    assert_eq!(unlinked_profile.0, StatusCode::OK);
+    assert_eq!(compare(&unlinked_profile.2, &download), 0);
     sqlx::query(
         "INSERT INTO core_user_user_permissions (user_id,permission_id)
         SELECT $1,id FROM auth_permission WHERE codename='can_view_debug_tab_cards'",
@@ -667,7 +685,21 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
     .execute(&pool)
     .await
     .unwrap();
-    assert_eq!(reader.get(&features, &export).await.0, StatusCode::OK);
+    let debug_profile = reader.get(&features, &profile_path).await;
+    assert_eq!(debug_profile.0, StatusCode::OK);
+    let document = Html::parse_document(&debug_profile.2);
+    let link = document.select(&download).next().unwrap();
+    assert_eq!(
+        link.text().collect::<String>().trim(),
+        "Download Career Tab Cards CSV"
+    );
+    let debug_export = reader.get(&features, &export).await;
+    assert_eq!(debug_export.0, StatusCode::OK);
+    assert_eq!(debug_export.1[header::CONTENT_TYPE], "text/csv");
+    assert_eq!(
+        debug_export.1[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"ballot-prime-career-tab-cards.csv\""
+    );
 
     let (admin, _) = Browser::signin(&features, false, "/").await;
     let (status, headers, csv) = admin.get(&features, &export).await;

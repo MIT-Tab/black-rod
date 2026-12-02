@@ -6,6 +6,7 @@ use axum::{
 };
 use scraper::{Html, Selector};
 use serde_json::{Value, json};
+use sqlx::AnyPool;
 
 use crate::support::{self, Browser, profile, school, tournament};
 
@@ -14,6 +15,163 @@ async fn directory_json(app: &Router, path: &str) -> Value {
         support::send(app, "GET", path, &[("accept", "application/json")], "").await;
     assert_eq!(status, StatusCode::OK, "{path}");
     serde_json::from_str(&body).unwrap()
+}
+
+#[tokio::test]
+async fn public_profile_api_serializes_optional_school_and_outreach_fields() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    exercise_profile_serialization(&pool).await;
+}
+
+pub(super) async fn exercise_profile_serialization(pool: &AnyPool) {
+    let campus_name = "Serialization Fixture School";
+    let campus = school(pool, campus_name).await;
+    let varsity = profile(pool, "Avery Rivera", campus, Some("2026")).await;
+    let novice = profile(pool, "Casey Singh", campus, Some("2026")).await;
+    let unaffiliated = profile(pool, "Morgan Li", campus, Some("2026")).await;
+    sqlx::query("UPDATE core_school SET included_in_oty=FALSE WHERE id=$1")
+        .bind(campus)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET status=0 WHERE id IN ($1,$2)")
+        .bind(novice)
+        .bind(unaffiliated)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET school_id=NULL WHERE id=$1")
+        .bind(unaffiliated)
+        .execute(pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        r#"UPDATE core_debater SET dino_to_contact_opt_in=TRUE,region='["west"]' WHERE id=$1"#,
+    )
+    .bind(varsity)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let app = support::router(pool.clone());
+    let api_profile = async |id| directory_json(&app, &format!("/api/debaters/{id}/detail/")).await;
+    let expected_school = json!({
+        "id": campus, "name": campus_name, "included_in_oty": false,
+        "url": format!("http://127.0.0.1/core/schools/{campus}"),
+        "api_url": format!("http://127.0.0.1/api/schools/{campus}/detail/"),
+    });
+    let school_page = directory_json(&app, &format!("/api/schools/{campus}/detail/")).await;
+    assert_eq!(school_page["school"], expected_school);
+    let opted_in = api_profile(varsity).await;
+    assert_eq!(
+        opted_in["debater"],
+        json!({
+            "id": varsity, "name": "Avery Rivera", "first_name": "Avery", "last_name": "Rivera",
+            "status": "Varsity", "status_code": 1,
+            "school_id": campus, "school_name": campus_name, "school": expected_school,
+            "regions": ["west"], "region_display": "West",
+            "url": format!("http://127.0.0.1/core/debaters/{varsity}"),
+            "api_url": format!("http://127.0.0.1/api/debaters/{varsity}/detail/"),
+        })
+    );
+
+    let affiliated_novice = api_profile(novice).await;
+    assert_eq!(affiliated_novice["debater"]["status"], "Novice");
+    assert_eq!(affiliated_novice["debater"]["status_code"], 0);
+    assert_eq!(affiliated_novice["debater"]["school"], expected_school);
+
+    let without_school = api_profile(unaffiliated).await;
+    assert_eq!(
+        without_school["debater"],
+        json!({
+            "id": unaffiliated, "name": "Morgan Li", "first_name": "Morgan", "last_name": "Li",
+            "status": "Novice", "status_code": 0, "school_id": null, "school_name": null, "school": null,
+            "url": format!("http://127.0.0.1/core/debaters/{unaffiliated}"),
+            "api_url": format!("http://127.0.0.1/api/debaters/{unaffiliated}/detail/"),
+        })
+    );
+    assert_eq!(without_school["season_summaries"], json!([]));
+    let path = format!("/core/debaters/{unaffiliated}");
+    let (status, _, html) = support::send(&app, "GET", &path, &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let page = Html::parse_document(&html);
+    let headings = Selector::parse("h5.card-title").unwrap();
+    assert!(
+        page.select(&headings)
+            .any(|heading| heading.text().collect::<String>().trim() == "Morgan Li"),
+        "{path}"
+    );
+
+    sqlx::query("UPDATE core_debater SET dino_to_contact_opt_in=FALSE WHERE id=$1")
+        .bind(varsity)
+        .execute(pool)
+        .await
+        .unwrap();
+    let opted_out = api_profile(varsity).await;
+    let mut expected = opted_in["debater"].as_object().unwrap().clone();
+    expected.remove("regions");
+    expected.remove("region_display");
+    assert_eq!(opted_out["debater"], Value::Object(expected));
+}
+
+#[tokio::test]
+async fn public_debater_profile_displays_each_speaker_award_at_the_same_tournament() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Awards Fixture School").await;
+    let scholar = profile(&pool, "Jordan Example", campus, Some("2025")).await;
+    let event = tournament(&pool, "Awards Fixture Open", campus).await;
+    sqlx::query(
+        "INSERT INTO core_speakerresult (debater_id,tournament_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+         VALUES ($1,$2,1,3,FALSE,TRUE,FALSE),($1,$2,1,1,FALSE,TRUE,FALSE),($1,$2,1,2,FALSE,TRUE,FALSE)",
+    )
+    .bind(scholar)
+    .bind(event)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = support::router(pool);
+    let api = directory_json(&app, &format!("/api/debaters/{scholar}/detail/")).await;
+    assert_eq!(api["debater"]["name"], "Jordan Example");
+    let tourney = &api["season_summaries"][0]["tournaments"][0];
+    assert_eq!(tourney["tournament"]["id"], event);
+    assert_eq!(tourney["team_results"], json!([]));
+    let places: BTreeSet<_> = tourney["speaker_results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|award| award["place"].as_i64().unwrap())
+        .collect();
+    assert_eq!(places, BTreeSet::from([1, 2, 3]));
+
+    let path = format!("/core/debaters/{scholar}?all=1");
+    let (status, _, body) = support::send(&app, "GET", &path, &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let document = Html::parse_document(&body);
+    let tournament_link = Selector::parse(&format!("a[href='/core/tournaments/{event}']")).unwrap();
+    assert!(
+        document
+            .select(&tournament_link)
+            .any(|link| { link.text().collect::<String>().trim() == "Awards Fixture Open" })
+    );
+    let rows = Selector::parse("tbody tr").unwrap();
+    let cells = Selector::parse("td.short-row").unwrap();
+    let places: Vec<_> = document
+        .select(&rows)
+        .filter_map(|row| {
+            let mut awards = row.select(&cells);
+            let label = awards.next()?.text().collect::<String>();
+            (label.trim() == "Varsity Speaker Award")
+                .then(|| awards.next().unwrap().text().collect::<String>())
+        })
+        .collect();
+    assert_eq!(places.len(), 3);
+    assert_eq!(
+        places
+            .iter()
+            .map(|place| place.trim())
+            .collect::<BTreeSet<_>>(),
+        BTreeSet::from(["1", "2", "3"])
+    );
 }
 
 #[tokio::test]
@@ -1054,8 +1212,31 @@ async fn public_directories_and_profiles_hide_synthetic_records() {
         assert!(hrefs.contains(visible.as_str()), "missing {visible}");
         assert!(!hrefs.contains(hidden.as_str()), "exposed {hidden}");
         assert_eq!(get(&hidden).await.0, StatusCode::NOT_FOUND, "{hidden}");
+        let missing = if directory == "schools" {
+            "/core/schools/99999?season=2024".to_owned()
+        } else {
+            format!("/core/{directory}/99999")
+        };
+        assert_eq!(get(&missing).await.0, StatusCode::NOT_FOUND, "{missing}");
     }
 
+    for query in [
+        "search=Visible",
+        &format!("school={campus}"),
+        "name__icontains=visible",
+    ] {
+        let (status, _, body) = get(&format!("/core/teams/?{query}")).await;
+        assert_eq!(status, StatusCode::OK, "{query}");
+        let team_link = format!("/core/teams/{team}");
+        let document = Html::parse_document(&body);
+        assert!(
+            document.select(&links).any(|link| {
+                link.attr("href") == Some(team_link.as_str())
+                    && link.text().collect::<String>().trim() == "Visible Team"
+            }),
+            "{query}"
+        );
+    }
     let (status, _, body) = get(&format!("/core/teams/{team}")).await;
     assert_eq!(status, StatusCode::OK);
     assert!(body.contains("Visible Partner"));
@@ -1096,6 +1277,7 @@ async fn public_debater_directory_filters_by_school_and_name() {
     };
 
     assert_eq!(results("").await, BTreeSet::from([alex, sam, other]));
+    assert!(results("?search=Alex").await.contains(&alex));
     assert_eq!(
         results(&format!("?school={academy}")).await,
         BTreeSet::from([alex, sam])

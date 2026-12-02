@@ -425,8 +425,9 @@ async fn postgres_http_responses_match_the_reference_fixture() {
     workflows::exercise_results_and_rankings(pool.clone(), memcached).await;
     workflows::exercise_admin_import(pool.clone()).await;
     if let Some(cache) = memcached {
-        workflows::exercise_write_quotas(pool, cache).await;
+        workflows::exercise_write_quotas(pool.clone(), cache).await;
     }
+    people::exercise_profile_serialization(&pool).await;
 }
 
 #[test]
