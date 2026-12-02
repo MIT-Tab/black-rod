@@ -7,6 +7,108 @@ use serde_json::{Value, json};
 use crate::support::{self, Browser, profile, school, tournament};
 
 #[tokio::test]
+async fn reindex_and_profile_mutations_refresh_search_in_both_workers() {
+    let (directory, pool) = support::empty_sqlite().await;
+    let home = school(&pool, "Search Fixture University").await;
+    support::create_staff(&pool).await;
+    let read_only_url = format!(
+        "sqlite://{}?mode=ro",
+        directory.path().join("test.sqlite").display()
+    );
+    let peer = black_rod::migrations::connect_for_migration(&read_only_url)
+        .await
+        .unwrap();
+    let writer = support::state(pool.clone()).with_release_root(directory.path());
+    let reader = support::state(peer).with_release_root(directory.path());
+    let workers = [black_rod::app(writer.clone()), black_rod::app(reader)];
+    let matches = Selector::parse("tbody td > a:first-child").unwrap();
+    let search = async |app: &axum::Router| {
+        let (status, _, body) = support::send(app, "GET", "/search/?q=Indexrefresh", &[], "").await;
+        assert_eq!(status, StatusCode::OK);
+        Html::parse_document(&body)
+            .select(&matches)
+            .map(|link| {
+                (
+                    link.attr("href").unwrap().to_owned(),
+                    link.text().collect::<String>(),
+                )
+            })
+            .collect::<BTreeSet<_>>()
+    };
+    for worker in &workers {
+        assert!(search(worker).await.is_empty());
+    }
+    let saved = profile(&pool, "Indexrefresh Person", home, None).await;
+    let saved_link = format!("/core/debaters/{saved}");
+    for worker in &workers {
+        assert!(search(worker).await.is_empty());
+    }
+    writer
+        .run_command(
+            "reindex_haystack",
+            &["--using=default".into(), "--remove-old".into()],
+        )
+        .await
+        .unwrap();
+    for worker in &workers {
+        assert_eq!(
+            search(worker).await,
+            BTreeSet::from([(saved_link.clone(), "Indexrefresh Person".into())])
+        );
+    }
+
+    let (admin, _) = Browser::signin(&workers[0], false, "/").await;
+    let edited = admin
+        .submit(
+            &workers[0],
+            &format!("/admin/core/debater/{saved}/change/"),
+            &[
+                ("first_name", "Indexrefresh"),
+                ("last_name", "Renamed"),
+                ("status", "1"),
+                ("school", &home.to_string()),
+            ],
+        )
+        .await;
+    assert_eq!(edited.0, StatusCode::FOUND);
+    let renamed = (saved_link, "Indexrefresh Renamed".to_owned());
+    for worker in &workers {
+        assert_eq!(search(worker).await, BTreeSet::from([renamed.clone()]));
+    }
+
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (1,'Indexed Team','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1)")
+        .bind(saved)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let duplicate = profile(&pool, "Indexrefresh Renamed", home, None).await;
+    let duplicate = (format!("/core/debaters/{duplicate}"), renamed.1.clone());
+    writer.run_command("reindex_haystack", &[]).await.unwrap();
+    for worker in &workers {
+        assert_eq!(
+            search(worker).await,
+            BTreeSet::from([renamed.clone(), duplicate.clone()])
+        );
+    }
+    writer
+        .run_command(
+            "clean_duplicate_debaters",
+            &["--min-id".into(), saved.to_string(), "--confirm".into()],
+        )
+        .await
+        .unwrap();
+    for worker in &workers {
+        assert_eq!(search(worker).await, BTreeSet::from([renamed.clone()]));
+    }
+}
+
+#[tokio::test]
 async fn public_directories_and_profiles_hide_synthetic_records() {
     let (_directory, pool) = support::empty_sqlite().await;
     let campus = school(&pool, "Visible School").await;

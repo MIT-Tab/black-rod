@@ -94,6 +94,95 @@ async fn round_id(pool: &AnyPool, tournament: i64, number: i64) -> i64 {
 }
 
 #[tokio::test]
+async fn round_storage_rejects_invalid_stages_duplicate_metadata_and_extra_chairs() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let host = school(&pool, "Round Constraints University").await;
+    let event = tournament(&pool, "Round Constraints Open", host).await;
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic)
+        VALUES (1,'Government','',FALSE),(2,'Opposition','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let round: i64 = sqlx::query_scalar("INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,import_key,import_origin,metadata,round_label,stage)
+        VALUES (1,1,1,2,$1,'','manual','{}','P1','prelim') RETURNING CAST(id AS BIGINT)")
+        .bind(event).fetch_one(&pool).await.unwrap();
+    for (stage, size) in [("prelim", 8_i64), ("outround", 1)] {
+        let result = sqlx::query("UPDATE core_round SET stage=$1,elim_size=$2 WHERE id=$3")
+            .bind(stage)
+            .bind(size)
+            .bind(round)
+            .execute(&pool)
+            .await
+            .unwrap_err();
+        assert!(
+            result.as_database_error().unwrap().is_check_violation(),
+            "{result}"
+        );
+    }
+    let actual: (String, Option<i64>, Option<String>) = sqlx::query_as(
+        "SELECT stage,CAST(elim_size AS BIGINT),division FROM core_round WHERE id=$1",
+    )
+    .bind(round)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(actual, ("prelim".into(), None, None));
+
+    let metadata =
+        "INSERT INTO core_importedroundmetadata (round_id,raw_result_code,raw_outcome_text)
+       VALUES ($1,'','') RETURNING CAST(id AS BIGINT)";
+    let imported = sqlx::query_scalar::<_, i64>(metadata)
+        .bind(round)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let duplicate = sqlx::query_scalar::<_, i64>(metadata)
+        .bind(round)
+        .fetch_one(&pool)
+        .await
+        .unwrap_err();
+    assert!(duplicate.as_database_error().unwrap().is_unique_violation());
+
+    let judge = "INSERT INTO core_importedroundjudge (round_metadata_id,original_name,is_chair) VALUES ($1,$2,$3)";
+    for (name, chair) in [("Fixture Chair", true), ("Fixture Panelist", false)] {
+        sqlx::query(judge)
+            .bind(imported)
+            .bind(name)
+            .bind(chair)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let error = sqlx::query(judge)
+        .bind(imported)
+        .bind("Extra Chair")
+        .bind(true)
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert!(error.as_database_error().unwrap().is_unique_violation());
+    let absent_alias = sqlx::query("INSERT INTO core_debateralias (source_name,normalized_name,created_at,updated_at,debater_id)
+        VALUES ('Missing Debater','missing debater',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,$1)")
+        .bind(9_999_i64).execute(&pool).await.unwrap_err();
+    assert!(
+        absent_alias
+            .as_database_error()
+            .unwrap()
+            .is_foreign_key_violation()
+    );
+    let persisted: Vec<String> = sqlx::query_scalar(
+        "SELECT original_name FROM core_importedroundjudge WHERE round_metadata_id=$1 ORDER BY id",
+    )
+    .bind(imported)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(persisted, ["Fixture Chair", "Fixture Panelist"]);
+}
+
+#[tokio::test]
 async fn audit_round_forms_validate_and_preserve_ballot_source_names() {
     let (_directory, pool) = support::empty_sqlite().await;
     let admin = support::create_staff(&pool).await;

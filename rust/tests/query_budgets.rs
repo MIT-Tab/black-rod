@@ -12,6 +12,7 @@ use axum::{
 };
 use black_rod::{AppState, Live, app, migrations};
 use http_body_util::BodyExt;
+use serde_json::Value;
 use sqlx::{AnyPool, Connection};
 use tower::ServiceExt;
 use tracing::{
@@ -45,7 +46,7 @@ impl Subscriber for StatementCounter {
     fn exit(&self, _: &Id) {}
 }
 
-async fn seed_standings(pool: &AnyPool, index: usize) {
+async fn seed_standings(pool: &AnyPool, index: usize) -> i64 {
     let name = format!("Query Fixture School {index}");
     let campus = fixtures::school(pool, &name).await;
     let event =
@@ -84,33 +85,40 @@ async fn seed_standings(pool: &AnyPool, index: usize) {
     .execute(pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
+         VALUES ($1,$2,1,1,TRUE,FALSE)",
+    )
+    .bind(event)
+    .bind(team)
+    .execute(pool)
+    .await
+    .unwrap();
+    campus
 }
 
-async fn measure(pool: &AnyPool, statements: &AtomicUsize, expected_school: &str) -> usize {
+async fn measure(pool: &AnyPool, statements: &AtomicUsize, path: &str) -> (usize, String) {
     // Drain the single SQLite connection's worker before reading its completed query events.
     pool.acquire().await.unwrap().ping().await.unwrap();
     let first = statements.load(Ordering::Relaxed);
     let state = AppState::new(pool.clone(), 2026)
         .with_release_root(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .with_live(Live::new(None, Vec::new()).unwrap());
-    let request = Request::get("/live")
+    let request = Request::get(path)
         .header("host", "127.0.0.1")
         .body(Body::empty())
         .unwrap();
     let result = app(state).oneshot(request).await.unwrap();
-    assert_eq!(result.status(), StatusCode::OK);
+    assert_eq!(result.status(), StatusCode::OK, "{path}");
     let bytes = result.into_body().collect().await.unwrap().to_bytes();
-    assert!(
-        std::str::from_utf8(&bytes)
-            .unwrap()
-            .contains(expected_school)
-    );
     pool.acquire().await.unwrap().ping().await.unwrap();
-    statements.load(Ordering::Relaxed) - first
+    let count = statements.load(Ordering::Relaxed) - first;
+    let body = std::str::from_utf8(&bytes).unwrap().to_owned();
+    (count, body)
 }
 
 #[tokio::test]
-async fn live_standings_use_the_same_number_of_queries_as_the_board_grows() {
+async fn standings_and_public_directories_keep_queries_batched_as_results_grow() {
     // This integration test has its own process so unrelated SQLx events cannot affect the count.
     let statements = Arc::new(AtomicUsize::new(0));
     tracing::subscriber::set_global_default(StatementCounter(Arc::clone(&statements))).unwrap();
@@ -122,12 +130,39 @@ async fn live_standings_use_the_same_number_of_queries_as_the_board_grows() {
     );
     let pool = migrations::connect_for_migration(&url).await.unwrap();
     migrations::migrate(&pool).await.unwrap();
-    seed_standings(&pool, 0).await;
-    let small = measure(&pool, &statements, "Query Fixture School 0").await;
+    let campus = seed_standings(&pool, 0).await;
+    let roster = format!("/api/debaters/{campus}/");
+    let (small, board) = measure(&pool, &statements, "/live").await;
     assert!(small > 0, "expect SQLx to report the standings queries");
-    for index in 1..8 {
-        seed_standings(&pool, index).await;
+    assert!(board.contains("Query Fixture School 0"));
+    for (path, queries, count) in [("/api/schools/all/", 1, 1), (&roster, 2, 2)] {
+        let (actual, body) = measure(&pool, &statements, path).await;
+        assert_eq!(actual, queries, "{path}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["count"],
+            count
+        );
     }
-    let large = measure(&pool, &statements, "Query Fixture School 7").await;
-    assert_eq!(large, small, "standing reads should stay batched");
+    for index in 1..8 {
+        let rival = seed_standings(&pool, index).await;
+        fixtures::profile(
+            &pool,
+            &format!("Additional Member{index}"),
+            campus,
+            Some("2026"),
+        )
+        .await;
+        assert_ne!(campus, rival);
+    }
+    let (large, board) = measure(&pool, &statements, "/live").await;
+    assert!(board.contains("Query Fixture School 7"));
+    assert_eq!(large, small, "standings reads should stay batched");
+    for (path, queries, count) in [("/api/schools/all/", 1, 8), (&roster, 2, 9)] {
+        let (actual, body) = measure(&pool, &statements, path).await;
+        assert_eq!(actual, queries, "{path}");
+        assert_eq!(
+            serde_json::from_str::<Value>(&body).unwrap()["count"],
+            count
+        );
+    }
 }

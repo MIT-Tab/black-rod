@@ -16,7 +16,11 @@ use tokio::{
     time::timeout,
 };
 
+#[cfg(not(test))]
 const SERVICE_TIMEOUT: Duration = Duration::from_millis(100);
+// Loopback protocol tests allow time for other test threads to run.
+#[cfg(test)]
+const SERVICE_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_VALUE: usize = 1024 * 1024;
 
 fn valid_key(key: &str) -> bool {
