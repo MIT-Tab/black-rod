@@ -77,11 +77,39 @@ use moka::future::Cache;
 use serde_json::json;
 use sqlx::AnyPool;
 
-const OTY_GUIDE: &str = include_str!("../../api/content/oty_guide.md");
+const OTY_GUIDE: &str = include_str!("../assets/oty_guide.txt");
 const API_HEADERS: [(header::HeaderName, &str); 2] = [
     (header::VARY, "Accept, Cookie"),
     (header::ALLOW, "GET, HEAD, OPTIONS"),
 ];
+
+pub fn verify_release(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = std::fs::read(root.join("webpack-stats.json"))?;
+    let stats: serde_json::Value = serde_json::from_slice(&manifest)?;
+    let bundles = stats["chunks"]["main"]
+        .as_array()
+        .filter(|bundles| !bundles.is_empty())
+        .ok_or("The release contains no main webpack bundles.")?;
+    if stats["status"] != "done"
+        || bundles.iter().any(|entry| {
+            entry.as_str().is_none_or(|name| {
+                !matches!(
+                    Path::new(name).components().collect::<Vec<_>>().as_slice(),
+                    [std::path::Component::Normal(_)]
+                ) || !root
+                    .join("apda/assets/webpack_bundles")
+                    .join(name)
+                    .is_file()
+            })
+        })
+    {
+        return Err("The release webpack manifest names missing or invalid bundles.".into());
+    }
+    if web::bundles(&root.join("webpack-stats.json"), true)?.is_empty() {
+        return Err("The release contains no main JavaScript bundles.".into());
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Endpoint {
@@ -223,7 +251,7 @@ impl AppState {
 
     pub fn with_release_root(mut self, root: &Path) -> Self {
         self.guide_modified = root
-            .join("api/content/oty_guide.md")
+            .join("rust/assets/oty_guide.txt")
             .metadata()
             .and_then(|metadata| metadata.modified())
             .ok()

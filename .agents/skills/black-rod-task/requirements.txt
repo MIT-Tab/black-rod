@@ -1,2 +1,0 @@
-# Optional agent screenshot tooling; separate from production requirements.
-selenium==4.49.0

@@ -34,7 +34,7 @@ pub(crate) fn new_credential() -> Result<(String, String), ApiError> {
 }
 
 const PREFIX: &str = "/api/agent/v1/";
-const GUIDE: &str = include_str!("../../../docs/agent-corrections.md");
+const GUIDE: &str = include_str!("../../assets/agent-corrections.txt");
 
 #[derive(Clone, Copy)]
 enum Endpoint<'a> {

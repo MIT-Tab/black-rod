@@ -2,155 +2,28 @@ name: PR Checks
 
 on:
   pull_request:
-    branches: [ master, main ]
+    branches: [master, main]
 
 jobs:
-  agent_workflow:
-    name: Agent Workflow Helpers
+  frontend:
+    name: Frontend
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-node@v4
         with:
-          python-version: '3.10.16'
-      - name: Test workflow helpers
-        run: python -m unittest discover -s .agents/skills/black-rod-task/tests -v
-      - name: Check Bash syntax
-        shell: bash
-        run: |
-          for script in .agents/skills/black-rod-task/scripts/*; do
-            if [ -f "$script" ] && head -n 1 "$script" | grep -q bash; then
-              bash -n "$script"
-            fi
+          node-version-file: '.nvmrc'
+          cache: npm
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run build
+
+  deployment_scripts:
+    name: Shell syntax
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          for script in bin/dev-server deploy/*.sh; do
+            bash -n "$script"
           done
-
-  pylint:
-    name: Python Linting
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10.16'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m venv venv
-          source venv/bin/activate
-          pip install --upgrade pip setuptools wheel -c constraints.txt
-          pip install -r requirements.txt -c constraints.txt
-          pip install pylint
-
-      - name: Run Pylint
-        run: |
-          source venv/bin/activate
-          pylint apda apdaonline core api
-
-  lint_html:
-    name: HTML Linting
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10.16'
-          cache: 'pip'
-
-      - name: Install dependencies
-        run: |
-          python -m venv venv
-          source venv/bin/activate
-          pip install --upgrade pip setuptools wheel -c constraints.txt
-          pip install -r requirements.txt -c constraints.txt
-          pip install djlint
-
-      - name: Run djlint
-        run: |
-          source venv/bin/activate
-          djlint core/templates
-
-  lint_js:
-    name: JavaScript Linting
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: '.nvmrc'
-          cache: 'npm'
-
-      - name: Install dependencies
-        run: npm ci
-
-      - name: Run ESLint
-        run: npm run lint
-
-  test:
-    name: Tests with Coverage
-    runs-on: ubuntu-24.04
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: '3.10.16'
-          cache: 'pip'
-
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version-file: '.nvmrc'
-          cache: 'npm'
-
-      - name: Install Python dependencies
-        run: |
-          python -m venv venv
-          source venv/bin/activate
-          pip install --upgrade pip setuptools wheel -c constraints.txt
-          pip install -r requirements.txt -c constraints.txt
-          pip install pytest pytest-django pytest-cov
-
-      - name: Build frontend assets
-        run: |
-          npm ci
-          npm run build
-
-      - name: Run tests with coverage
-        env:
-          ENV: testing
-          DEBUG: 1
-        run: |
-          source venv/bin/activate
-          pytest
-
-      - name: Check dark mode and text contrast in Chrome
-        env:
-          LIVE_MITTAB_DIRECTORY_URL: http://127.0.0.1:1
-        run: |
-          scripts=.agents/skills/black-rod-task/scripts
-          venv/bin/python -m venv venv/screenshots
-          venv/screenshots/bin/python -m pip install -r .agents/skills/black-rod-task/requirements.txt
-          trap '"$scripts/dev-down"' EXIT
-          "$scripts/dev-up"
-          source "$scripts/_env.sh"
-          BR_BROWSER_URL="http://127.0.0.1:$(cat "$BR_STATE/port")" \
-            venv/screenshots/bin/python tests/browser/test_dark_theme.py -v
-
-      - name: Upload coverage reports
-        uses: codecov/codecov-action@v4
-        if: always()
-        with:
-          fail_ci_if_error: false
-          token: ${{ secrets.CODECOV_TOKEN }}

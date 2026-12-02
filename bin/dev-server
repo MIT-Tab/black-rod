@@ -4,8 +4,23 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 export ENV="${ENV:-development}"
-database="${BR_STATE:+$BR_STATE/dev.sqlite3}"
-export BLACK_ROD_DATABASE_URL="${BLACK_ROD_DATABASE_URL:-sqlite://${database:-apda/db.sqlite3}?mode=rw}"
+if [[ -z ${BLACK_ROD_DATABASE_URL:-} ]]; then
+  database="${BR_STATE:-$PWD/tmp}/dev.sqlite3"
+  mkdir -p "$(dirname "$database")"
+  export BLACK_ROD_DATABASE_URL="sqlite://$database?mode=rwc"
+  if [[ ! -e $database ]]; then
+    (
+      flock 9
+      if [[ ! -e $database ]]; then
+        incoming=$(mktemp "$database.XXXXXXXX")
+        trap 'rm -f -- "$incoming"' EXIT
+        gzip -dc rust/tests/fixtures/standings.sqlite3.gz > "$incoming"
+        mv -- "$incoming" "$database"
+      fi
+    ) 9>"$database.lock"
+  fi
+fi
+cargo +1.94.0 run --locked --manifest-path rust/Cargo.toml -- migrate
 export BLACK_ROD_BIND="${BLACK_ROD_BIND:-0.0.0.0:8000}"
 
 export BLACK_ROD_WATCH_WEBPACK=1

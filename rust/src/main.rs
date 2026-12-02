@@ -65,6 +65,13 @@ async fn run(root: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
         print!("{COMMAND_HELP}");
         return Ok(());
     }
+    if command == "verify-release" {
+        if !args.is_empty() {
+            return Err("Usage: black-rod verify-release".into());
+        }
+        let root = root.ok_or("Could not locate the Black Rod release.")?;
+        return black_rod::verify_release(&root);
+    }
     install_default_drivers();
     let production = env::var("ENV").is_ok_and(|mode| mode == "production");
     if command == "migrate" {

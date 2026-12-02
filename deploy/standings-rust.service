@@ -15,6 +15,7 @@ Environment=WEBPACK_STATS_FILE=/var/lib/standings-rust/current/webpack-stats.jso
 Environment=BLACK_ROD_MEDIA_ROOT=/home/rodda/black-rod
 Environment=BLACK_ROD_SEARCH_GENERATION_FILE=/var/lib/standings-rust/state/search-generation
 EnvironmentFile=/etc/default/standings-rust
+EnvironmentFile=-/etc/default/standings-rust-forum
 ExecStart=/bin/sh -c 'exec /var/lib/standings-rust/current/black-rod serve'
 Restart=on-failure
 RestartSec=5
