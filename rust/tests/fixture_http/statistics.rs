@@ -139,6 +139,81 @@ async fn doty_preview_caps_each_proposal_and_transfers_only_the_selected_season(
 }
 
 #[tokio::test]
+async fn doty_ranks_each_marker_budget_independently_and_skips_places_after_ties() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = school(&pool, "Marker Budget University").await;
+    let alex = profile(&pool, "Alex Speaker", campus, Some("2025")).await;
+    let blair = profile(&pool, "Blair Speaker", campus, Some("2025")).await;
+    let casey = profile(&pool, "Casey Speaker", campus, Some("2025")).await;
+    for (debater, events, place) in [(alex, 9, 1_i64), (blair, 10, 1), (casey, 1, 2)] {
+        for index in 0..events {
+            let event =
+                tournament(&pool, &format!("Speaking Open {debater}-{index}"), campus).await;
+            sqlx::query("UPDATE core_tournament SET num_teams=80,qual=TRUE WHERE id=$1")
+                .bind(event)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+                 VALUES ($1,$2,1,$3,FALSE,TRUE,FALSE)",
+            )
+            .bind(event)
+            .bind(debater)
+            .bind(place)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    let app = support::router(pool);
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let (status, _, body) = admin.get(&app, "/DOTY?season=2025").await;
+    assert_eq!(status, StatusCode::OK);
+    let page = Html::parse_document(&body);
+    let cells = Selector::parse("td:first-child, th[scope=row], td:nth-child(4)").unwrap();
+    for (id, expected) in [
+        (
+            "combined",
+            [
+                ["T-1", "Alex Speaker", "120"],
+                ["T-1", "Blair Speaker", "120"],
+                ["3", "Casey Speaker", "17.50"],
+            ],
+        ),
+        (
+            "separate_9",
+            [
+                ["T-1", "Alex Speaker", "180"],
+                ["T-1", "Blair Speaker", "180"],
+                ["3", "Casey Speaker", "17.50"],
+            ],
+        ),
+        (
+            "separate_12",
+            [
+                ["1", "Blair Speaker", "200"],
+                ["2", "Alex Speaker", "180"],
+                ["3", "Casey Speaker", "17.50"],
+            ],
+        ),
+    ] {
+        let selector = Selector::parse(&format!("#{id} tbody tr")).unwrap();
+        let rows: Vec<_> = page
+            .select(&selector)
+            .map(|row| {
+                row.select(&cells)
+                    .map(|cell| cell.text().collect::<String>().trim().to_owned())
+                    .collect::<Vec<_>>()
+            })
+            .collect();
+        assert_eq!(rows, expected, "{id}");
+    }
+}
+
+#[tokio::test]
 async fn standings_replay_uses_only_scoring_results_through_the_requested_date() {
     let (_directory, pool) = support::empty_sqlite().await;
     let campus = school(&pool, "Replay University").await;

@@ -223,6 +223,81 @@ async fn hidden_team_results_do_not_reveal_the_other_member_or_remove_public_sta
     );
 }
 
+#[tokio::test]
+async fn hidden_speaker_awards_keep_standings_totals_and_other_divisions_public() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let school = support::school(&pool, "Visibility University").await;
+    let debater = support::profile(&pool, "Casey Speaker", school, Some("2025")).await;
+    let tournament = support::tournament(&pool, "Visibility Open", school).await;
+    let varsity: i64 = sqlx::query_scalar(
+        "INSERT INTO core_speakerresult (debater_id,tournament_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+         VALUES ($1,$2,1,1,FALSE,TRUE,TRUE) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(debater)
+    .bind(tournament)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_soty (debater_id,season,points,place,tied,marker_one,marker_two,marker_three,
+         marker_four,marker_five,marker_six,tournament_one_id)
+         VALUES ($1,'2025',10,1,FALSE,10,0,0,0,0,0,$2)",
+    )
+    .bind(debater)
+    .bind(tournament)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let app = support::router(pool.clone());
+    let path = format!("/api/debaters/{debater}/detail/");
+    let get = async || {
+        let (status, _, body) =
+            support::send(&app, "GET", &path, &[("accept", "application/json")], "").await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    let hidden = get().await;
+    assert_eq!(hidden["season_summaries"], serde_json::json!([]));
+    let soty = &hidden["standings"]["soty"][0];
+    assert_eq!(soty["points"].as_f64(), Some(10.0));
+    assert_eq!(soty["markers"], serde_json::json!([]));
+
+    let novice: i64 = sqlx::query_scalar(
+        "INSERT INTO core_speakerresult (debater_id,tournament_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+         VALUES ($1,$2,0,2,FALSE,TRUE,FALSE) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(debater)
+    .bind(tournament)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let award_ids = |profile: &Value| {
+        let event = &profile["season_summaries"][0]["tournaments"][0];
+        assert_eq!(event["tournament"]["id"], tournament);
+        event["speaker_results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|award| award["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(award_ids(&get().await), [novice]);
+
+    sqlx::query("UPDATE core_speakerresult SET hidden_from_profile=FALSE WHERE id=$1")
+        .bind(varsity)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let public = get().await;
+    let mut awards = award_ids(&public);
+    awards.sort_unstable();
+    assert_eq!(awards, [varsity, novice]);
+    let soty = &public["standings"]["soty"][0];
+    assert_eq!(soty["points"].as_f64(), Some(10.0));
+    assert_eq!(soty["markers"][0]["tournament"]["id"], tournament);
+}
+
 pub(super) async fn exercise_results_and_rankings(
     pool: AnyPool,
     memcached: Option<std::net::SocketAddr>,
