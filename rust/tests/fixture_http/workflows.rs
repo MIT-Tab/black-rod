@@ -816,6 +816,111 @@ async fn mittab_bundle_upload_reuses_solo_rosters_and_preserves_valid_rounds_on_
     assert_eq!(rows().await.unwrap(), original[..2]);
 }
 
+fn elo_controls(season: &str) -> [(&'static str, &str); 12] {
+    [
+        ("elo-season_start", season),
+        ("elo-season_end", season),
+        ("elo-active_season_start", season),
+        ("elo-active_season_end", season),
+        ("elo-min_rounds", "1"),
+        ("elo-min_outrounds", "0"),
+        ("elo-k_max", "40"),
+        ("elo-k_min", "10"),
+        ("elo-k_decay_scale", "75"),
+        ("elo-initial_rating", "1500"),
+        ("elo-higher_elo_win_share", "50"),
+        ("elo-higher_elo_loss_share", "50"),
+    ]
+}
+
+#[tokio::test]
+async fn elo_paginates_rankings_for_users_with_exclusive_access() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let user = support::create_user(&pool, "elo-preview").await;
+    let campus = support::school(&pool, "ELO University").await;
+    let event = support::tournament(&pool, "ELO Open", campus).await;
+    for round in 1_i64..=13 {
+        let mut teams = Vec::new();
+        for side in ["Government", "Opposition"] {
+            let name = format!("{side} Team {round}");
+            let team: i64 = sqlx::query_scalar(
+                "INSERT INTO core_team (name,short_name,synthetic) VALUES ($1,'',FALSE)
+                 RETURNING CAST(id AS BIGINT)",
+            )
+            .bind(name)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            for position in ["First", "Second"] {
+                let name = format!("{side} {position} {round}");
+                let debater = support::profile(&pool, &name, campus, Some("2025")).await;
+                sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+                    .bind(team)
+                    .bind(debater)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+            teams.push(team);
+        }
+        sqlx::query(
+            "INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,
+             import_key,import_origin,metadata,round_label,stage)
+             VALUES ($1,1,$2,$3,$4,'','','{}','R1','prelim')",
+        )
+        .bind(round)
+        .bind(teams[0])
+        .bind(teams[1])
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let app = support::router(pool.clone());
+    let path = "/core/elo/";
+    let (preview, _) = Browser::signin_as(&app, "elo-preview", false, "/").await;
+    assert_eq!(preview.get(&app, path).await.0, StatusCode::FORBIDDEN);
+    let granted = sqlx::query(
+        "INSERT INTO core_user_user_permissions (user_id,permission_id)
+         SELECT $1,id FROM auth_permission WHERE codename='exclusive_pre_access'",
+    )
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(granted.rows_affected(), 1);
+    assert_eq!(preview.get(&app, path).await.0, StatusCode::OK);
+    assert_eq!(
+        preview.submit(&app, path, &elo_controls("2025")).await.0,
+        StatusCode::OK
+    );
+
+    for (page, expected_ranks, expected_link) in [
+        ("?page=1", 1_i64..=50, "?page=2"),
+        ("?page=2", 51..=52, "?page=1"),
+    ] {
+        let (status, _, markup) = preview.get(&app, &format!("{path}{page}")).await;
+        assert_eq!(status, StatusCode::OK);
+        let markup = scraper::Html::parse_document(&markup);
+        let rows = scraper::Selector::parse("#elo-rankings-table tbody tr td:first-child").unwrap();
+        let ranks: Vec<i64> = markup
+            .select(&rows)
+            .map(|cell| cell.attr("data-sort-value").unwrap().parse().unwrap())
+            .collect();
+        assert_eq!(ranks, expected_ranks.collect::<Vec<_>>());
+        let links =
+            scraper::Selector::parse("nav[aria-label='ELO rankings pagination'] a").unwrap();
+        assert_eq!(
+            markup
+                .select(&links)
+                .filter_map(|link| link.attr("href"))
+                .collect::<Vec<_>>(),
+            [expected_link]
+        );
+    }
+}
+
 #[tokio::test]
 async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
     let (_directory, pool) = support::sqlite_fixture().await;
@@ -857,20 +962,7 @@ async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
         support::send(&router, "GET", path, &[], "").await.0,
         StatusCode::FOUND
     );
-    let controls = [
-        ("elo-season_start", "2026"),
-        ("elo-season_end", "2026"),
-        ("elo-active_season_start", "2026"),
-        ("elo-active_season_end", "2026"),
-        ("elo-min_rounds", "1"),
-        ("elo-min_outrounds", "0"),
-        ("elo-k_max", "40"),
-        ("elo-k_min", "10"),
-        ("elo-k_decay_scale", "75"),
-        ("elo-initial_rating", "1500"),
-        ("elo-higher_elo_win_share", "50"),
-        ("elo-higher_elo_loss_share", "50"),
-    ];
+    let controls = elo_controls("2026");
     let (status, _, markup) = browser.get(&router, path).await;
     assert_eq!(status, StatusCode::OK);
     let form = scraper::Html::parse_document(&markup);
