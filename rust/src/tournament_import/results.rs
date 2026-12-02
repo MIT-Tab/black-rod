@@ -74,7 +74,7 @@ struct Render<'a> {
     uri: &'a Uri,
     headers: &'a HeaderMap,
     origin: &'a str,
-    publication_id: Option<&'a str>,
+    publication_id: Option<String>,
 }
 
 impl Render<'_> {
@@ -177,7 +177,7 @@ async fn render_entry(
                 &mut panels,
                 &autoquals,
                 review,
-                render.publication_id,
+                render.publication_id.as_deref(),
             )
             .await
             {
@@ -248,7 +248,7 @@ async fn render_entry(
         active_tab,error_message,has_api_data=>review.is_some(),show_school_tab=>shown("school"),show_debater_tab=>shown("debater"),
         review_token=>review.map_or("",|item|item.token.as_str()),current_api_url=>review.map_or("",|item|item.url.as_str()),
         forum_publication_enabled=>render.state.forum_publication.is_some(),
-        forum_publication_id=>render.publication_id.or_else(|| event["forum_publication_id"].as_str()).unwrap_or_default(),
+        forum_publication_id=>render.publication_id.as_deref().or_else(|| event["forum_publication_id"].as_str()).unwrap_or_default(),
         selected_api_tabs,import_counts_from_api=>review.is_some()})
 }
 
@@ -379,6 +379,7 @@ async fn handle(state: &AppState, request: Request) -> Result<Response, Error> {
         review.data["forum_publication_id"]
             .as_str()
             .filter(|id| crate::forum_publication::valid_id(id))
+            .map(str::to_owned)
     } else if !manual_id.is_empty() && !crate::forum_publication::valid_id(manual_id) {
         return Ok((
             StatusCode::BAD_REQUEST,
@@ -386,7 +387,7 @@ async fn handle(state: &AppState, request: Request) -> Result<Response, Error> {
         )
             .into_response());
     } else {
-        (!manual_id.is_empty()).then_some(manual_id)
+        (!manual_id.is_empty()).then(|| manual_id.to_owned())
     };
     let mut errors = Vec::new();
     let (panels, autoquals) = if submits {
