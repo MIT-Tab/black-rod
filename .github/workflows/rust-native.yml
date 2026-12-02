@@ -9,13 +9,14 @@ on:
 
 jobs:
   lint:
-    name: Rust formatting and lint
+    name: Rust formatting, lint, and release build
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: rustup toolchain install 1.94.0 --profile minimal --component rustfmt,clippy
       - run: cargo +1.94.0 fmt --manifest-path rust/Cargo.toml --check
       - run: cargo +1.94.0 clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings
+      - run: cargo +1.94.0 build --manifest-path rust/Cargo.toml --locked --release
 
   native:
     name: Rust tests and coverage
