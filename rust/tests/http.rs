@@ -340,6 +340,52 @@ async fn llm_browsing_preserves_a_successful_large_api_response() {
 }
 
 #[tokio::test]
+async fn llm_browsing_preserves_json_as_readable_html_text() {
+    let pool = fixture().await;
+    let school_name = r#"North & <Friends> "Campus""#;
+    sqlx::query("UPDATE core_school SET name=$1 WHERE id=7")
+        .bind(school_name)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let router = app(AppState::new(pool, 2026));
+    let response = router
+        .oneshot(
+            Request::get("/llm/?endpoint=%2Fapi%2Fschools%2F%3Fformat%3Dapi")
+                .header(header::HOST, "localhost")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let doc = scraper::Html::parse_document(std::str::from_utf8(&body).unwrap());
+    let pre = scraper::Selector::parse("pre").unwrap();
+    let formatted = doc.select(&pre).next().unwrap().text().collect::<String>();
+    assert!(formatted.contains("\n  "));
+    let data: Value = serde_json::from_str(&formatted).unwrap();
+    assert_eq!(data["schools"][0]["name"], school_name);
+    let literal_tag = scraper::Selector::parse("friends").unwrap();
+    assert!(doc.select(&literal_tag).next().is_none());
+    let title = scraper::Selector::parse("title").unwrap();
+    assert!(
+        doc.select(&title)
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>()
+            .contains("/api/schools/")
+    );
+}
+
+#[tokio::test]
 async fn head_negotiates_the_same_public_api_representation_without_a_body() {
     let router = app(AppState::new(fixture().await, 2026));
     for accept in ["text/html", "application/json; indent=4"] {

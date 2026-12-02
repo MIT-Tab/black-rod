@@ -43,6 +43,15 @@ impl Memcached {
         }
     }
 
+    #[cfg(test)]
+    pub(crate) fn for_loopback_test(address: SocketAddr) -> Self {
+        // Loopback protocol tests allow time for other test threads to run.
+        Self {
+            address,
+            timeout: Duration::from_secs(5),
+        }
+    }
+
     pub(crate) fn key(namespace: &str, origin: &str, endpoint: impl std::fmt::Debug) -> String {
         let identity = format!("{namespace}\0{origin}\0{endpoint:?}");
         let hash = digest::digest(&digest::SHA256, identity.as_bytes());
@@ -581,18 +590,10 @@ mod tests {
     use super::*;
     use tokio::net::TcpListener;
 
-    fn fixture_cache(address: SocketAddr) -> Memcached {
-        // Loopback protocol tests allow time for other test threads to run.
-        Memcached {
-            address,
-            timeout: Duration::from_secs(5),
-        }
-    }
-
     #[tokio::test]
     async fn checked_reads_distinguish_miss_from_protocol_and_transport_failure() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let cache = fixture_cache(listener.local_addr().unwrap());
+        let cache = Memcached::for_loopback_test(listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
             for reply in [
                 b"END\r\n".as_slice(),
@@ -618,7 +619,7 @@ mod tests {
     #[tokio::test]
     async fn checked_writes_distinguish_rejection_from_lost_acknowledgement() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let cache = fixture_cache(listener.local_addr().unwrap());
+        let cache = Memcached::for_loopback_test(listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
             for reply in [
                 b"STORED\r\n".as_slice(),
@@ -687,7 +688,7 @@ mod tests {
             stream.get_mut().write_all(&body).await.unwrap();
             stream.get_mut().write_all(b"END\r\n").await.unwrap();
         });
-        let cache = fixture_cache(address);
+        let cache = Memcached::for_loopback_test(address);
         cache
             .set(&key, &Bytes::from_static(b"{}"), Duration::from_secs(300))
             .await;

@@ -166,7 +166,7 @@ mod tests {
             .unwrap();
         let compressed = encoder.finish().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let cache = Memcached::new(listener.local_addr().unwrap());
+        let cache = Memcached::for_loopback_test(listener.local_addr().unwrap());
         let fixture = tokio::spawn(async move {
             let indexed = chunks
                 .iter()
@@ -204,7 +204,7 @@ mod tests {
         encoder.write_all(br#"{"tournament":{"name":"Fixture Tournament"},"bundle":{},"new_debater_data":[]}"#).unwrap();
         let compressed = encoder.finish().unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let cache = Memcached::new(listener.local_addr().unwrap());
+        let cache = Memcached::for_loopback_test(listener.local_addr().unwrap());
         let fixture = tokio::spawn(async move {
             serve_get(&listener, &[(INDEX.to_owned(), 1, index.as_slice())]).await;
             serve_get(

@@ -186,7 +186,7 @@ mod tests {
     #[tokio::test]
     async fn live_refresh_releases_the_lock_after_both_publications() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let cache = Memcached::new(listener.local_addr().unwrap());
+        let cache = Memcached::for_loopback_test(listener.local_addr().unwrap());
         let server = tokio::spawn(async move {
             for key in ["test-live", "test-live:stale"] {
                 let (stream, _) = listener.accept().await.unwrap();

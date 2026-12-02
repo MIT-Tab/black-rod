@@ -730,6 +730,7 @@ pub(crate) async fn invalidate_view(State(state): State<AppState>, request: Requ
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cache::Memcached;
     use tokio::{
         io::{AsyncBufReadExt, AsyncWriteExt, BufReader},
         net::TcpListener,
@@ -743,11 +744,14 @@ mod tests {
             .await
             .unwrap();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let state =
-            AppState::new(pool.clone(), 2026).with_memcached(listener.local_addr().unwrap());
-        let other_worker = AppState::new(pool, 2026).with_memcached(listener.local_addr().unwrap());
+        let address = listener.local_addr().unwrap();
+        let mut state = AppState::new(pool.clone(), 2026).with_memcached(address);
         // The cache listener deliberately does not respond until after the failed invalidation.
         assert_eq!(invalidate(&state).await, None);
+        let cache = Memcached::for_loopback_test(address);
+        state.memcached = Some(cache.clone());
+        let mut other_worker = AppState::new(pool, 2026);
+        other_worker.memcached = Some(cache);
         let service = tokio::spawn(async move {
             let mut generation = 7;
             while let Ok((socket, _)) = listener.accept().await {
