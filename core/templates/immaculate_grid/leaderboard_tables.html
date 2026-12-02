@@ -8,6 +8,7 @@
                     <th scope="col">Rank</th>
                     <th scope="col" class="immaculate-ranking-player">Player</th>
                     <th scope="col" class="text-right">Score</th>
+                    <th scope="col">Board</th>
                     <th scope="col" class="text-right">Guesses</th>
                     <th scope="col" class="text-right">Penalty</th>
                     <th scope="col" class="text-right">Best square</th>
@@ -20,13 +21,16 @@
                         <td>{{ entry.rank }}</td>
                         <th scope="row" class="immaculate-ranking-player">
                             {% if can_view_boards %}
-                                <a href="{% url 'core:immaculate_grid_player_board' entry.id %}">{{ entry.name }}</a>
+                                <a href="{% url 'core:immaculate_grid_player_board' entry.board_key %}">{{ entry.name }}</a>
                             {% else %}
                                 {{ entry.name }}
                             {% endif %}
                             {% if entry.is_viewer %}<span class="font-weight-normal">(you)</span>{% endif %}
                         </th>
                         <td class="text-right font-weight-bold">{{ entry.score }}</td>
+                        <td>
+                            {% if entry.finished %}Complete{% else %}Incomplete{% endif %}
+                        </td>
                         <td class="text-right">{{ entry.attempts }}</td>
                         <td class="text-right">{{ entry.penalty }}</td>
                         <td class="text-right">{{ entry.best|default_if_none:"—" }}</td>
@@ -34,7 +38,7 @@
                     </tr>
                 {% empty %}
                     <tr>
-                        <td colspan="7">No scores today yet.</td>
+                        <td colspan="8">No scores today yet.</td>
                     </tr>
                 {% endfor %}
             </tbody>
@@ -67,15 +71,20 @@
                             {% if entry.is_viewer %}<span class="font-weight-normal">(you)</span>{% endif %}
                         </th>
                         <td class="text-right font-weight-bold">{{ entry.score }}</td>
-                        {% for score_day, score in entry.daily_scores %}
+                        {% for score_day, daily in entry.daily_scores %}
                             <td class="text-right">
-                                {% if score is None %}
+                                {% if not daily %}
                                     <span aria-hidden="true">—</span><span class="sr-only">No score</span>
                                 {% elif score_day != day or can_view_boards %}
-                                    <a href="{% url 'core:immaculate_grid_player_board' entry.id %}?day={{ score_day|date:'Y-m-d' }}"
-                                       aria-label="{{ score }} points. View {{ entry.name }}’s grid for {{ score_day|date:'F j' }}">{{ score }}</a>
+                                    <a href="{% url 'core:immaculate_grid_player_board' entry.board_key %}?day={{ score_day|date:'Y-m-d' }}"
+                                       aria-label="{{ daily.score }} points. View {{ entry.name }}’s grid for {{ score_day|date:'F j' }}">{{ daily.score }}</a>
                                 {% else %}
-                                    {{ score }}
+                                    {{ daily.score }}
+                                {% endif %}
+                                {% if daily %}
+                                    <small class="d-block text-muted">
+                                        {% if daily.finished %}Complete{% else %}Incomplete{% endif %}
+                                    </small>
                                 {% endif %}
                             </td>
                         {% endfor %}

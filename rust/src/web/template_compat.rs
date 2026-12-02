@@ -749,6 +749,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                     "core:openapi_schema" => "/.well-known/openapi.json",
                     "core:standings_replay" => "/standings/replay/",
                     "core:immaculate_grid" => "/immaculate-grid/",
+                    "core:immaculate_grid_incognito" => "/immaculate-grid/incognito/",
                     "core:immaculate_grid_guess" => "/immaculate-grid/guess/",
                     "core:immaculate_grid_answers" => "/immaculate-grid/answers/",
                     "core:immaculate_grid_search" => "/immaculate-grid/search/",
@@ -756,7 +757,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                     "core:immaculate_grid_infinite_guess" => "/immaculate-grid/infinite/guess/",
                     "core:immaculate_grid_leaderboard" => "/immaculate-grid/leaderboard/",
                     "core:immaculate_grid_player_board" => {
-                        "/immaculate-grid/leaderboard/{{ entry.id }}/"
+                        "/immaculate-grid/leaderboard/{{ entry.board_key }}/"
                     }
                     "core:import_sources" => "/core/tournaments/import/",
                     "core:live_standings" => "/live",

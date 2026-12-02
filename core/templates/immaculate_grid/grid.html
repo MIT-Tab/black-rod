@@ -48,6 +48,24 @@
                 <a href="{% url 'core:immaculate_grid' %}">Back to daily grid</a>
             {% else %}
                 <a class="btn btn-outline-primary" href="{% url 'core:immaculate_grid_infinite' %}">Infinite mode</a>
+                <form method="post"
+                      action="{% url 'core:immaculate_grid_incognito' %}"
+                      class="ml-3"
+                      aria-describedby="grid-incognito-help">
+                    {% csrf_token %}
+                    {% if incognito_enabled %}
+                        <button type="submit" name="incognito" value="off" class="btn btn-primary">Turn incognito off</button>
+                    {% else %}
+                        <button type="submit" name="incognito" value="on" class="btn btn-outline-primary">Turn incognito on</button>
+                    {% endif %}
+                </form>
+                <p id="grid-incognito-help" class="small text-muted w-100 mb-0 mt-2">
+                    {% if incognito_enabled %}
+                        Your name is hidden on the leaderboard. Your scores and answers stay visible.
+                    {% else %}
+                        Hide your name on the leaderboard while keeping your scores and answers visible.
+                    {% endif %}
+                </p>
             {% endif %}
         </div>
         {% if not rows %}
@@ -76,7 +94,7 @@
                 </div>
             </div>
             <p class="small text-muted mb-2">
-                Each guess after nine costs 5 points.
+                Each incorrect guess costs 5 points.
                 {% if penalty %}{{ rarity }} rarity points − {{ penalty }} penalty points.{% endif %}
             </p>
             <div class="immaculate-feedback" aria-live="polite">

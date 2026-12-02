@@ -1351,6 +1351,25 @@ def assert_grid(driver, django, rust, fixture):
     reference = directory_state(driver, django, "/immaculate-grid/leaderboard/")
     candidate = directory_state(driver, rust, "/immaculate-grid/leaderboard/")
     assert reference == candidate, f"Grid leaderboard differed: {reference!r} vs {candidate!r}"
+
+    settings = "/immaculate-grid/incognito/"
+    leaderboard = "/immaculate-grid/leaderboard/"
+    public_board = f"{leaderboard}{fixture['users']['ordinary']}/"
+    assert fetch(rust, settings, {"incognito": "on"})[0] == 302
+    for server in (django, rust):
+        driver.get(f"http://{HOST}:{server.port}{leaderboard}")
+        player = driver.find_element("css selector", "[aria-labelledby=leaders-today] th[scope=row] a")
+        assert player.text == "Incognito"
+        anonymous_board = urlsplit(player.get_attribute("href")).path
+        assert anonymous_board != public_board
+        row = driver.find_element("css selector", "[aria-labelledby=leaders-today] tbody tr")
+        assert "Complete" in row.text and "391" in row.text
+        assert fetch(server, public_board)[0] == 404
+        status, body, _ = fetch(server, anonymous_board)
+        assert status == 200 and "Incognito’s grid" in body and "9/9 solved" in body
+    assert fetch(django, settings, {"incognito": "off"})[0] == 302
+    assert fetch(rust, anonymous_board)[0] == 404
+    assert fetch(rust, public_board)[0] == 200
     driver.delete_all_cookies()
 
 

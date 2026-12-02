@@ -49,10 +49,6 @@ const TEAMS: &str = "
     FROM core_team_debaters m JOIN core_team t ON t.id = m.team_id JOIN core_debater d ON d.id = m.debater_id
     WHERE NOT t.synthetic AND NOT d.synthetic AND NOT d.temporary
 ";
-const REDACTED: &str = "
-    SELECT DISTINCT CAST(r.team_id AS BIGINT) AS team, CAST(r.tournament_id AS BIGINT) AS tournament
-    FROM core_teamresult r JOIN core_teamresult_hidden_from_debaters h ON h.teamresult_id = r.id
-";
 const TOURNAMENT: &str = "
     CAST(t.id AS BIGINT) AS tournament, t.season, CAST(t.date AS TEXT) AS event_day,
     CAST(t.host_id AS BIGINT) AS host, CAST(t.qual_type AS BIGINT) AS kind
@@ -63,14 +59,13 @@ const TEAM_RESULTS: &str = "
     FROM core_teamresult r JOIN core_tournament t ON t.id = r.tournament_id
     JOIN core_team g ON g.id = r.team_id
     WHERE NOT g.synthetic AND CAST(t.date AS TEXT) <= $1
-        AND NOT EXISTS (SELECT 1 FROM core_teamresult_hidden_from_debaters h WHERE h.teamresult_id = r.id)
 ";
 const SPEAKER_RESULTS: &str = "
     SELECT CAST(r.debater_id AS BIGINT) AS debater, CAST(r.place AS BIGINT) AS place,
         CAST(r.type_of_place AS BIGINT) AS division, CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT) AS tie,
         {tournament}
     FROM core_speakerresult r JOIN core_tournament t ON t.id = r.tournament_id
-    WHERE r.place > 0 AND NOT r.hidden_from_profile AND CAST(t.date AS TEXT) <= $1
+    WHERE r.place > 0 AND CAST(t.date AS TEXT) <= $1
 ";
 const ATTENDANCE: &str = "
     SELECT CAST(t.id AS BIGINT) AS tournament, CAST(r.gov_id AS BIGINT) AS team
@@ -238,8 +233,6 @@ struct History {
     careers: HashMap<String, Career>,
     affiliations: HashMap<i64, i64>,
     teams: HashMap<i64, Vec<i64>>,
-    redacted_pairs: HashSet<(i64, i64)>,
-    redacted_teams: HashSet<i64>,
     partners: HashMap<String, HashMap<String, HashSet<i64>>>,
 }
 
@@ -360,16 +353,6 @@ async fn profiles(
             .or_default()
             .push(row.try_get("debater")?);
     }
-    drop(rows);
-    let mut rows = sqlx::query(REDACTED).fetch(conn);
-    while let Some(row) = rows.next().await {
-        let row = row?;
-        let team = row.try_get("team")?;
-        history.redacted_teams.insert(team);
-        history
-            .redacted_pairs
-            .insert((team, row.try_get("tournament")?));
-    }
     Ok(())
 }
 
@@ -454,35 +437,30 @@ async fn team_results(
             continue;
         };
         let placing = event.place > 0;
-        let redacted = history.redacted_teams.contains(&team);
-        if !redacted {
-            for (index, left) in members.iter().enumerate() {
-                for right in &members[index + 1..] {
-                    let first = &catalog.aliases[left];
-                    let second = &catalog.aliases[right];
-                    if first == second {
-                        continue;
-                    }
-                    for (person, partner, profile) in
-                        [(first, second, right), (second, first, left)]
-                    {
-                        history
-                            .partners
-                            .entry(person.clone())
-                            .or_default()
-                            .entry(partner.clone())
-                            .or_default()
-                            .insert(event.id);
-                        if placing {
-                            let career = history
-                                .careers
-                                .get_mut(person)
-                                .expect("profile has a career");
-                            career.placed_partners.insert(partner.clone());
-                            career
-                                .partner_schools
-                                .extend(history.affiliations.get(profile).copied());
-                        }
+        for (index, left) in members.iter().enumerate() {
+            for right in &members[index + 1..] {
+                let first = &catalog.aliases[left];
+                let second = &catalog.aliases[right];
+                if first == second {
+                    continue;
+                }
+                for (person, partner, profile) in [(first, second, right), (second, first, left)] {
+                    history
+                        .partners
+                        .entry(person.clone())
+                        .or_default()
+                        .entry(partner.clone())
+                        .or_default()
+                        .insert(event.id);
+                    if placing {
+                        let career = history
+                            .careers
+                            .get_mut(person)
+                            .expect("profile has a career");
+                        career.placed_partners.insert(partner.clone());
+                        career
+                            .partner_schools
+                            .extend(history.affiliations.get(profile).copied());
                     }
                 }
             }
@@ -504,7 +482,7 @@ async fn team_results(
                 continue;
             }
             placements(catalog, &history.schools, &person, &event);
-            if hybrid && !redacted {
+            if hybrid {
                 catalog.plain(
                     "hybrid".into(),
                     "Placed on a hybrid team".into(),
@@ -642,8 +620,6 @@ async fn standings(
             let id: i64 = row.try_get("id")?;
             let members = if kind != "TOTY" {
                 std::slice::from_ref(&id)
-            } else if history.redacted_teams.contains(&id) {
-                &[]
             } else {
                 history.teams.get(&id).map_or(&[][..], Vec::as_slice)
             };
@@ -841,11 +817,9 @@ pub(super) async fn load(
         let row = row?;
         let tournament: i64 = row.try_get("tournament")?;
         let team: i64 = row.try_get("team")?;
-        if !history.redacted_pairs.contains(&(team, tournament)) {
-            for id in history.teams.get(&team).into_iter().flatten() {
-                if let Some(career) = history.careers.get_mut(&catalog.aliases[id]) {
-                    career.attended.insert(tournament);
-                }
+        for id in history.teams.get(&team).into_iter().flatten() {
+            if let Some(career) = history.careers.get_mut(&catalog.aliases[id]) {
+                career.attended.insert(tournament);
             }
         }
     }

@@ -22,6 +22,7 @@ use serde_json::{Value, json};
 use sqlx::{Any, AnyConnection, AnyPool, AssertSqlSafe, Executor, Row};
 use tokio_stream::StreamExt;
 use unicode_casefold::UnicodeCaseFold;
+use uuid::Uuid;
 
 use crate::{ApiError, AppState, flash, login, session, web};
 
@@ -36,15 +37,15 @@ const PLAY: &str = "
 ";
 const RANKINGS: &str = "
     SELECT CAST(b.date AS TEXT) AS day, CAST(p.user_id AS BIGINT) AS id,
-           CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name
+           CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
     FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
     JOIN core_user u ON u.id = p.user_id
     WHERE CAST(b.date AS TEXT) BETWEEN $1 AND $2 AND b.replaced_at IS NULL
 ";
 const PLAYER: &str = "
-    SELECT CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name
+    SELECT CAST(p.user_id AS BIGINT) AS id, CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
     FROM core_immaculategridplay p JOIN core_user u ON p.user_id = u.id
-    WHERE p.board_id = $1 AND p.user_id = $2
+    WHERE p.board_id = $1 AND COALESCE(u.grid_incognito_key, CAST(u.id AS TEXT)) = $2
 ";
 const PERSON: &str = "
     SELECT CAST(d.id AS BIGINT) AS id, CAST(d.alias_group_id AS BIGINT) AS alias_group,
@@ -171,6 +172,12 @@ async fn guesses(pool: &AnyPool, board: u128, user: i64) -> Result<Vec<Guess>, A
 }
 
 fn player_name(row: &sqlx::any::AnyRow, id: i64) -> Result<String, sqlx::Error> {
+    if row
+        .try_get::<Option<&str>, _>("grid_incognito_key")?
+        .is_some()
+    {
+        return Ok("Incognito".to_owned());
+    }
     let first: &str = row.try_get("first_name")?;
     let last: &str = row.try_get("last_name")?;
     let name = format!("{first} {last}");
@@ -185,11 +192,12 @@ fn player_name(row: &sqlx::any::AnyRow, id: i64) -> Result<String, sqlx::Error> 
     })
 }
 
-fn score_row(id: i64, name: &str, day: &str, guesses: &[Guess]) -> Value {
-    let mut row = serde_json::to_value(breakdown(guesses)).expect("finite grid score");
+fn score_row(id: i64, name: &str, board_key: &str, day: &str, score: scoring::Score) -> Value {
+    let mut row = serde_json::to_value(score).expect("finite grid score");
     row["id"] = json!(id);
     row["name"] = json!(name);
     row["day"] = json!(day);
+    row["board_key"] = json!(board_key);
     row
 }
 
@@ -226,6 +234,13 @@ struct Rankings {
     all_time: Vec<Value>,
 }
 
+#[derive(Default)]
+struct WeeklyPlayer {
+    name: String,
+    board_key: String,
+    scores: BTreeMap<String, scoring::Score>,
+}
+
 async fn rankings(
     pool: &AnyPool,
     day: NaiveDate,
@@ -246,7 +261,7 @@ async fn rankings(
         days: dates,
         all_time: Vec::new(),
     };
-    let mut weekly = BTreeMap::<i64, (String, BTreeMap<String, i64>)>::new();
+    let mut weekly = BTreeMap::<i64, WeeklyPlayer>::new();
     while let Some(row) = rows.next().await {
         let row = row?;
         let play: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
@@ -256,33 +271,49 @@ async fn rankings(
         let id = row.try_get::<i64, _>("id")?;
         let name = player_name(&row, id)?;
         let date: &str = row.try_get("day")?;
-        let item = score_row(id, &name, date, &play);
+        let board_key = row
+            .try_get::<Option<String>, _>("grid_incognito_key")?
+            .unwrap_or_else(|| id.to_string());
+        let score = breakdown(&play);
+        let item = score_row(id, &name, &board_key, date, score);
         if date == end {
             result.today.push(item.clone());
         }
         if date >= monday.as_str() {
             weekly
                 .entry(id)
-                .or_insert_with(|| (name, BTreeMap::new()))
-                .1
-                .insert(date.to_owned(), item["score"].as_i64().unwrap_or_default());
+                .or_insert_with(|| WeeklyPlayer {
+                    name,
+                    board_key,
+                    scores: BTreeMap::new(),
+                })
+                .scores
+                .insert(date.to_owned(), score);
         }
-        if all_time && solved(&play).len() == CELLS {
+        if all_time && score.finished {
             result.all_time.push(item);
             rank(&mut result.all_time, viewer);
             result.all_time.truncate(10);
         }
     }
-    for (id, (name, scores)) in weekly {
+    for (
+        id,
+        WeeklyPlayer {
+            name,
+            board_key,
+            scores,
+        },
+    ) in weekly
+    {
         let daily_scores: Vec<_> = result
             .days
             .iter()
             .map(|day| (day, scores.get(day)))
             .collect();
-        result
-            .week
-            .push(json!({"id":id, "name":name, "daily_scores":daily_scores,
-            "score":scores.values().sum::<i64>()}));
+        result.week.push(
+            json!({"id":id, "name":name, "board_key":board_key, "daily_scores":daily_scores,
+            "score":scores.values().map(|daily| daily.score).sum::<i64>()}),
+        );
     }
     rank(&mut result.today, viewer);
     rank(&mut result.week, viewer);
@@ -437,9 +468,18 @@ pub(crate) async fn daily(
         .origin(&headers)
         .is_some_and(|value| value.starts_with("https://"));
     let messages = flash::messages(&headers, secret);
+    let Ok(incognito_key) = sqlx::query_scalar::<_, Option<String>>(
+        "SELECT grid_incognito_key FROM core_user WHERE id = $1",
+    )
+    .bind(user_id)
+    .fetch_one(&state.pool)
+    .await
+    else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    data["incognito_enabled"] = json!(incognito_key.is_some());
     data["csrf"] = json!(token);
     data["messages"] = json!(messages);
-    let open = data["rows"].is_array();
     let mut response = render(
         &state,
         &user,
@@ -448,13 +488,55 @@ pub(crate) async fn daily(
         data,
         status,
     );
-    if open {
-        login::set_csrf_cookie(&mut response, &csrf, secure);
-        if !messages.is_empty() {
-            flash::clear(&mut response, secure);
-        }
+    login::set_csrf_cookie(&mut response, &csrf, secure);
+    if !messages.is_empty() {
+        flash::clear(&mut response, secure);
     }
     response
+}
+
+pub(crate) async fn incognito(State(state): State<AppState>, request: Request) -> Response {
+    let Ok(user) = session::user(&state.pool, request.headers(), state.secret.as_deref()).await
+    else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let Some(user_id) = user.id else {
+        return uncached(login::redirect_to_login(request.uri()));
+    };
+    let Some(origin) = state.origin(request.headers()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let (parts, body) = request.into_parts();
+    let form = match login::parse_form(&parts.headers, body, 4096).await {
+        Ok(fields) => fields,
+        Err(status) => return status.into_response(),
+    };
+    if !login::csrf_valid(
+        &parts.headers,
+        form.get("csrfmiddlewaretoken").map(String::as_str),
+        &origin,
+    ) {
+        return login::csrf_failure();
+    }
+    let result = match form.get("incognito").map(String::as_str) {
+        Some("on") => sqlx::query(
+            "UPDATE core_user SET grid_incognito_key = $1 WHERE id = $2 AND grid_incognito_key IS NULL",
+        )
+        .bind(Uuid::new_v4().simple().to_string())
+        .bind(user_id)
+        .execute(&state.pool)
+        .await,
+        Some("off") => sqlx::query("UPDATE core_user SET grid_incognito_key = NULL WHERE id = $1")
+            .bind(user_id)
+            .execute(&state.pool)
+            .await,
+        _ => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    if let Err(error) = result {
+        eprintln!("Grid incognito setting failed: {error}");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    uncached((StatusCode::FOUND, [(header::LOCATION, "/immaculate-grid/")]).into_response())
 }
 
 pub(crate) async fn leaderboard(
@@ -497,7 +579,7 @@ pub(crate) async fn leaderboard(
 
 pub(crate) async fn player_board(
     State(state): State<AppState>,
-    Path(player): Path<i64>,
+    Path(player_key): Path<String>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
 ) -> Response {
@@ -540,7 +622,7 @@ pub(crate) async fn player_board(
     }
     let row = match sqlx::query(PLAYER)
         .bind(board.id as i64)
-        .bind(player)
+        .bind(player_key)
         .fetch_optional(&state.pool)
         .await
     {
@@ -560,6 +642,9 @@ pub(crate) async fn player_board(
                 .into_response(),
         );
     }
+    let Ok(player) = row.try_get::<i64, _>("id") else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
     let mut data = scoring::grid(&board, &play, false);
     let Ok(name) = player_name(&row, player) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();

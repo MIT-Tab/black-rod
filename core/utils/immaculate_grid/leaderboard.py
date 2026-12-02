@@ -4,10 +4,12 @@ from datetime import timedelta
 from heapq import nsmallest
 
 from core.models import ImmaculateGridPlay
-from core.utils.immaculate_grid.boards import EXTRA_GUESS_PENALTY, GUESS_LIMIT
+from core.utils.immaculate_grid.boards import WRONG_GUESS_PENALTY, GUESS_LIMIT
 
 
 def player_name(user):
+    if user.grid_incognito_key:
+        return "Incognito"
     name = user.get_full_name().strip()
     if name:
         return name
@@ -21,9 +23,10 @@ def solved_guesses(guesses):
 def score_breakdown(guesses):
     scores = [item["score"] for item in solved_guesses(guesses).values()]
     rarity = sum(scores)
-    penalty = max(0, len(guesses) - GUESS_LIMIT) * EXTRA_GUESS_PENALTY
+    penalty = sum(item["score"] is None for item in guesses) * WRONG_GUESS_PENALTY
     return {
         "attempts": len(guesses),
+        "finished": len(scores) == GUESS_LIMIT,
         "rarity": rarity,
         "penalty": penalty,
         "best": max(scores, default=None),
@@ -54,17 +57,20 @@ def rankings(day, viewer_id):
     plays = ImmaculateGridPlay.objects.filter(
         board__date__range=(monday, day), board__replaced_at__isnull=True,
     ).select_related("user", "board").only(
-        "guesses", "user__username", "user__first_name", "user__last_name", "board__date",
+        "guesses", "user__username", "user__first_name", "user__last_name", "user__grid_incognito_key", "board__date",
     )
     today, week = {}, {}
     for play in plays.iterator():
         if not play.guesses:
             continue
         breakdown = score_breakdown(play.guesses)
-        player = {"name": player_name(play.user), "id": play.user_id}
+        player = {
+            "name": player_name(play.user), "id": play.user_id,
+            "board_key": play.user.grid_incognito_key or str(play.user_id),
+        }
         total = week.setdefault(play.user_id, {**player, "score": 0, "daily_scores": {}})
         total["score"] += breakdown["score"]
-        total["daily_scores"][play.board.date] = breakdown["score"]
+        total["daily_scores"][play.board.date] = breakdown
         if play.board.date == day:
             today[play.user_id] = {**player, **breakdown}
     for entry in week.values():
@@ -78,7 +84,7 @@ def all_time_rankings(day, viewer_id):
     plays = ImmaculateGridPlay.objects.filter(
         board__date__lte=day, board__replaced_at__isnull=True,
     ).select_related("user", "board").only(
-        "guesses", "user__username", "user__first_name", "user__last_name", "board__date",
+        "guesses", "user__username", "user__first_name", "user__last_name", "user__grid_incognito_key", "board__date",
     )
 
     def completed_scores():
