@@ -521,6 +521,14 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../../core/templates/immaculate_grid/player_board.html"),
     ),
     (
+        "immaculate_grid/career_table.html",
+        include_str!("../../core/templates/immaculate_grid/career_table.html"),
+    ),
+    (
+        "immaculate_grid/infinite_table.html",
+        include_str!("../../core/templates/immaculate_grid/infinite_table.html"),
+    ),
+    (
         "immaculate_grid/leaderboard.html",
         include_str!("../../core/templates/immaculate_grid/leaderboard.html"),
     ),

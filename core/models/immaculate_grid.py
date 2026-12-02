@@ -49,3 +49,14 @@ class ImmaculateGridPlay(models.Model):
 
     def __str__(self):
         return f"{self.user} on {self.board}"
+
+
+class ImmaculateGridInfinitePlay(models.Model):
+    share_key = models.CharField(max_length=32, unique=True, editable=False)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    board = models.JSONField()
+    guesses = models.JSONField()
+    completed_at = models.DateTimeField(auto_now_add=True)
+
+    def __str__(self):
+        return f"{self.user} · Infinite grid {self.share_key}"

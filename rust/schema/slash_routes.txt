@@ -121,6 +121,7 @@
 ^/immaculate\-grid/incognito/\z
 ^/immaculate\-grid/infinite/\z
 ^/immaculate\-grid/infinite/guess/\z
+^/immaculate\-grid/infinite/results/(?P<share_key>[-a-zA-Z0-9_]+)/\z
 ^/immaculate\-grid/leaderboard/(?P<player_key>[-a-zA-Z0-9_]+)/\z
 ^/immaculate\-grid/leaderboard/\z
 ^/immaculate\-grid/search/\z

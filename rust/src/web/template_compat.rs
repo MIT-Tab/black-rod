@@ -607,14 +607,19 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         Regex::new(r"\{%\s*(load|get_menu|render_bundle|static|url|endblock|cache|endcache)(?:\s+([^%]*?))?\s*%\}").unwrap()
     });
     static INCLUDE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\{% include "((?:core/stats/[^"]+|base/results/(?:team|speaker)\.html))" with ([^%]+)%\}"#).unwrap()
+        Regex::new(r#"\{% include "((?:core/stats/[^"]+|immaculate_grid/career_table\.html|base/results/(?:team|speaker)\.html))" with ([^%]+)%\}"#).unwrap()
     });
     static ASSIGN: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r#"[a-z0-9_]+=(?:"[^"]+"|[^ ]+)"#).unwrap());
     let template = INCLUDE.replace_all(template, |captures: &Captures<'_>| {
         let assignments = ASSIGN
             .find_iter(&captures[2])
-            .map(|capture| capture.as_str())
+            .map(|capture| {
+                capture
+                    .as_str()
+                    .replace("=True", "=true")
+                    .replace("=False", "=false")
+            })
             .collect::<Vec<_>>()
             .join(", ");
         format!(
@@ -754,6 +759,9 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                     "core:immaculate_grid_answers" => "/immaculate-grid/answers/",
                     "core:immaculate_grid_search" => "/immaculate-grid/search/",
                     "core:immaculate_grid_infinite" => "/immaculate-grid/infinite/",
+                    "core:immaculate_grid_infinite_result" => {
+                        "/immaculate-grid/infinite/results/{{ entry.share_key }}/"
+                    }
                     "core:immaculate_grid_infinite_guess" => "/immaculate-grid/infinite/guess/",
                     "core:immaculate_grid_leaderboard" => "/immaculate-grid/leaderboard/",
                     "core:immaculate_grid_player_board" => {
@@ -809,6 +817,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         .replace("loop.index|range_filter:3", "range(loop.index, 3)")
         .replace("{{ object }}", "{{ object.name }}")
         .replace("|floatformat:1", "|one_decimal")
+        .replace("|floatformat:2", "|score_decimal(2)")
         .replace("message.tags|default:'info'", "message.tags|default('info')")
         .replace("object.autoqual_recipients.exists", "recipients")
         .replace("object.autoqual_recipients.all", "recipients")

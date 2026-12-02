@@ -1482,18 +1482,26 @@ stored = SessionStore(sys.stdin.read()).load()
 assert stored["fixture_payload"] == "x" * (1200 * 1024)
 play = stored["immaculate_grid_practice"]
 board = play["board"]
-people = set()
+selected = {}
+def choose(cells, used):
+    if not cells:
+        return True
+    cell = min(cells, key=lambda index: len(set(board["answers"][index]) - used))
+    for person in sorted(set(board["answers"][cell]) - used):
+        selected[cell] = person
+        if choose(cells - {cell}, used | {person}):
+            return True
+    return False
+assert choose(set(range(9)), set())
 picks = []
-for index, answers in enumerate(board["answers"][:2]):
-    person = next(person for person in answers if person not in people)
-    people.add(person)
-    profile = next(pk for pk, link in board["aliases"].items() if link == person)
+for index in range(9):
+    profile = next(pk for pk, link in board["aliases"].items() if link == selected[index])
     picks.append({"cell": index, "debater": profile, "day": board["date"], "board": str(board["id"])})
 print(json.dumps(picks))
 """
     result = subprocess.check_output([str(ROOT / "venv/bin/python"), "-c", code], input=cookie,
                                      env={**os.environ, "SECRET_KEY": "disposable-local-parity-key"}, text=True)
-    for attempts, (values, writer) in enumerate(zip(json.loads(result.splitlines()[-1]), (django_root, rust_root))):
+    for attempts, (values, writer) in enumerate(zip(json.loads(result.splitlines()[-1]), (rust_root, django_root) * 5)):
         from time import time
 
         driver.get(f"{writer}{path}")
@@ -1513,9 +1521,24 @@ print(json.dumps(picks))
         check_expiry()
     for runtime in (django_root, rust_root):
         driver.get(f"{runtime}{path}")
-        assert len(driver.find_elements("css selector", ".immaculate-correct")) == 2
-        assert driver.find_element("name", "board").get_attribute("value") == practice
+        assert len(driver.find_elements("css selector", ".immaculate-correct")) == 9
+        assert driver.find_element("css selector", "[data-board]").get_attribute("data-board") == practice
+        share = driver.find_element("link text", "View shareable grid").get_attribute("href")
+        shared_path = urlsplit(share).path
+        copied = driver.find_element("id", "immaculate-share-results").get_attribute("value")
+        assert shared_path in copied
+    with sqlite3.connect(database) as connection:
+        count, = connection.execute(
+            "SELECT COUNT(*) FROM core_immaculategridinfiniteplay WHERE share_key=?",
+            (f"{int(practice):032x}",),
+        ).fetchone()
+        assert count == 1
     driver.delete_all_cookies()
+    for runtime in (django_root, rust_root):
+        driver.get(f"{runtime}{shared_path}")
+        assert len(driver.find_elements("css selector", ".immaculate-correct")) == 9
+        assert not driver.find_elements("css selector", "[data-review-cell]")
+        assert "Completed infinite grid" in driver.find_element("tag name", "main").text
 
 
 def assert_career_export(django, rust, fixture):

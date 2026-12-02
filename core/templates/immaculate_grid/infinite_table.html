@@ -1,0 +1,30 @@
+<div class="immaculate-rankings-scroll mt-4" role="region" aria-labelledby="leaders-infinite" tabindex="0">
+    <table class="table immaculate-rankings-table mb-0">
+        <caption id="leaders-infinite">Infinite mode top 10 · Completed grids</caption>
+        <thead class="thead-light">
+            <tr>
+                <th scope="col">Rank</th>
+                <th scope="col" class="immaculate-ranking-player">Player</th>
+                <th scope="col" class="text-right">Score</th>
+                <th scope="col">Completed</th>
+                <th scope="col" class="text-right">Guesses</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for entry in infinite_leaders %}
+                <tr {% if entry.is_viewer %}class="table-primary"{% endif %}>
+                    <td>{{ entry.rank }}</td>
+                    <th scope="row" class="immaculate-ranking-player">
+                        <a href="{% url 'core:immaculate_grid_infinite_result' entry.share_key %}">{{ entry.name }}</a>
+                        {% if entry.is_viewer %}<span class="font-weight-normal">(you)</span>{% endif %}
+                    </th>
+                    <td class="text-right font-weight-bold">{{ entry.score }}</td>
+                    <td>{{ entry.day|date:"M j, Y" }}</td>
+                    <td class="text-right">{{ entry.attempts }}</td>
+                </tr>
+            {% empty %}
+                <tr><td colspan="5">No completed infinite grids yet.</td></tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

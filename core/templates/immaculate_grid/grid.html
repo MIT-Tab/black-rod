@@ -21,7 +21,7 @@
           data-play-url="{{ play_url }}">
         <header class="immaculate-heading mb-4">
             {% if infinite %}
-                <p class="immaculate-date mb-2">Infinite mode · Unranked</p>
+                <p class="immaculate-date mb-2">Infinite mode · Complete a grid to rank</p>
             {% else %}
                 <p class="immaculate-date mb-2">{{ day|date:"F j, Y" }} · New grid at midnight EST</p>
             {% endif %}
@@ -45,7 +45,8 @@
                         {% endif %}
                     </button>
                 </form>
-                <a href="{% url 'core:immaculate_grid' %}">Back to daily grid</a>
+                <a class="mr-3" href="{% url 'core:immaculate_grid' %}">Back to daily grid</a>
+                <a href="{% url 'core:immaculate_grid_leaderboard' %}#leaders-infinite">Infinite leaderboard</a>
             {% else %}
                 <a class="btn btn-outline-primary" href="{% url 'core:immaculate_grid_infinite' %}">Infinite mode</a>
                 <form method="post"
@@ -119,7 +120,8 @@
                 <button type="button"
                         class="btn btn-outline-primary mr-3"
                         data-copy-results
-                        disabled>Copy results</button>
+                        disabled>{% if share_url %}Copy results and link{% else %}Copy results{% endif %}</button>
+                {% if share_url %}<a class="btn btn-outline-primary mr-3" href="{{ share_url }}">View shareable grid</a>{% endif %}
                 <span class="small text-muted" data-copy-status role="status"></span>
                 {% if finished %}
                     <button type="button"

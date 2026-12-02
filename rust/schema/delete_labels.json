@@ -74,6 +74,11 @@
     "Immaculate Grid hidden debater",
     "Immaculate Grid hidden debaters"
   ],
+  "core_immaculategridinfiniteplay": [
+    "ImmaculateGridInfinitePlay",
+    "immaculate grid infinite play",
+    "immaculate grid infinite plays"
+  ],
   "core_immaculategridplay": [
     "ImmaculateGridPlay",
     "immaculate grid play",

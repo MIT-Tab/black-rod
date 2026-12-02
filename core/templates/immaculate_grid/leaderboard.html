@@ -11,7 +11,18 @@
         <h1 class="mt-2">Immaculate Grid Leaderboard</h1>
         <p>Points include guess penalties. Weekly totals start on Monday.</p>
         {% if not can_view_boards %}<p>Solve today's grid to see how other players answered it.</p>{% endif %}
+        <nav class="d-flex flex-wrap mb-3" aria-label="Leaderboard sections">
+            <a class="mr-3" href="#leaders-today">Today</a>
+            <a class="mr-3" href="#leaders-week">This week</a>
+            <a class="mr-3" href="#leaders-career-total">Career total</a>
+            <a class="mr-3" href="#leaders-career-average">Career average</a>
+            <a href="#leaders-infinite">Infinite mode</a>
+        </nav>
         {% include "immaculate_grid/leaderboard_tables.html" %}
+        <p class="mt-4 mb-0">Career scores include daily grids with at least one guess, including unfinished grids. Infinite games and incognito players are excluded. Averages are per daily grid played.</p>
+        {% include "immaculate_grid/career_table.html" with leaders=career_total_leaders heading="Career total" section_id="leaders-career-total" average=False %}
+        {% include "immaculate_grid/career_table.html" with leaders=career_average_leaders heading="Career average" section_id="leaders-career-average" average=True %}
+        {% include "immaculate_grid/infinite_table.html" %}
         <div class="immaculate-rankings-scroll mt-4" role="region" aria-labelledby="leaders-all-time" tabindex="0">
             <table class="table immaculate-rankings-table mb-0">
                 <caption id="leaders-all-time">All-time top 10 · Completed daily grids</caption>

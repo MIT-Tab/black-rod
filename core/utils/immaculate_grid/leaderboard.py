@@ -3,7 +3,7 @@
 from datetime import timedelta
 from heapq import nsmallest
 
-from core.models import ImmaculateGridPlay
+from core.models import ImmaculateGridInfinitePlay, ImmaculateGridPlay
 from core.utils.immaculate_grid.boards import WRONG_GUESS_PENALTY, GUESS_LIMIT
 
 
@@ -101,3 +101,37 @@ def all_time_rankings(day, viewer_id):
         -row["score"], row["name"].casefold(), row["id"], row["day"],
     ))
     return _rank(dict(enumerate(entries)), viewer_id)
+
+
+def career_rankings(day, viewer_id):
+    """Rank named players across all daily grids with recorded guesses."""
+    entries = {}
+    plays = ImmaculateGridPlay.objects.filter(
+        board__date__lte=day, board__replaced_at__isnull=True,
+        user__grid_incognito_key__isnull=True,
+    ).select_related("user").iterator()
+    for play in plays:
+        if not play.guesses:
+            continue
+        entry = entries.setdefault(play.user_id, {
+            "id": play.user_id, "name": player_name(play.user), "score": 0, "games": 0,
+        })
+        entry["score"] += score_breakdown(play.guesses)["score"]
+        entry["games"] += 1
+    totals = _rank(entries, viewer_id)
+    averages = _rank({key: {**entry, "score": entry["score"] / entry["games"]}
+                      for key, entry in entries.items()}, viewer_id)
+    return totals, averages
+
+
+def infinite_rankings(viewer_id):
+    entries = {}
+    for play in ImmaculateGridInfinitePlay.objects.select_related("user").iterator():
+        breakdown = score_breakdown(play.guesses)
+        if not breakdown["finished"]:
+            continue
+        entries[play.pk] = {
+            "id": play.user_id, "name": player_name(play.user),
+            "share_key": play.share_key, "day": play.completed_at.date(), **breakdown,
+        }
+    return _rank(entries, viewer_id)[:10]

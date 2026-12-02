@@ -4,10 +4,7 @@ mod near_miss;
 pub(crate) mod practice;
 mod scoring;
 
-use std::{
-    cmp::Reverse,
-    collections::{BTreeMap, HashSet},
-};
+use std::collections::{BTreeMap, HashSet};
 
 use axum::{
     Json,
@@ -202,22 +199,32 @@ fn score_row(id: i64, name: &str, board_key: &str, day: &str, score: scoring::Sc
 }
 
 fn rank(rows: &mut [Value], viewer: i64) {
-    rows.sort_by_cached_key(|row| {
-        (
-            Reverse(row["score"].as_i64()),
-            row["name"]
-                .as_str()
-                .unwrap_or_default()
-                .case_fold()
-                .collect::<String>(),
-            row["id"].as_i64(),
-            row["day"].as_str().map(str::to_owned),
-        )
+    rows.sort_by(|a, b| {
+        b["score"]
+            .as_f64()
+            .unwrap_or_default()
+            .total_cmp(&a["score"].as_f64().unwrap_or_default())
+            .then_with(|| {
+                a["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .case_fold()
+                    .collect::<String>()
+                    .cmp(
+                        &b["name"]
+                            .as_str()
+                            .unwrap_or_default()
+                            .case_fold()
+                            .collect::<String>(),
+                    )
+            })
+            .then_with(|| a["id"].as_i64().cmp(&b["id"].as_i64()))
+            .then_with(|| a["day"].as_str().cmp(&b["day"].as_str()))
     });
     let mut last = None;
     let mut place = 0;
     for (position, row) in rows.iter_mut().enumerate() {
-        let score = row["score"].as_i64();
+        let score = row["score"].as_f64();
         if score != last {
             place = position + 1;
             last = score;
@@ -232,6 +239,8 @@ struct Rankings {
     week: Vec<Value>,
     days: Vec<String>,
     all_time: Vec<Value>,
+    career_total: Vec<Value>,
+    career_average: Vec<Value>,
 }
 
 #[derive(Default)]
@@ -260,7 +269,10 @@ async fn rankings(
         week: Vec::new(),
         days: dates,
         all_time: Vec::new(),
+        career_total: Vec::new(),
+        career_average: Vec::new(),
     };
+    let mut career = BTreeMap::<i64, (String, i64, i64)>::new();
     let mut weekly = BTreeMap::<i64, WeeklyPlayer>::new();
     while let Some(row) = rows.next().await {
         let row = row?;
@@ -275,6 +287,15 @@ async fn rankings(
             .try_get::<Option<String>, _>("grid_incognito_key")?
             .unwrap_or_else(|| id.to_string());
         let score = breakdown(&play);
+        if all_time
+            && row
+                .try_get::<Option<String>, _>("grid_incognito_key")?
+                .is_none()
+        {
+            let entry = career.entry(id).or_insert_with(|| (name.clone(), 0, 0));
+            entry.1 += score.score;
+            entry.2 += 1;
+        }
         let item = score_row(id, &name, &board_key, date, score);
         if date == end {
             result.today.push(item.clone());
@@ -315,6 +336,16 @@ async fn rankings(
             "score":scores.values().map(|daily| daily.score).sum::<i64>()}),
         );
     }
+    for (id, (name, total, games)) in career {
+        result
+            .career_total
+            .push(json!({"id":id, "name":name, "score":total, "games":games}));
+        result.career_average.push(
+            json!({"id":id, "name":name, "score":total as f64 / games as f64, "games":games}),
+        );
+    }
+    rank(&mut result.career_total, viewer);
+    rank(&mut result.career_average, viewer);
     rank(&mut result.today, viewer);
     rank(&mut result.week, viewer);
     Ok(result)
@@ -572,6 +603,11 @@ pub(crate) async fn leaderboard(
         json!({
             "day":day.to_string(), "today_leaders": rankings.today, "week_leaders": rankings.week,
             "week_days": rankings.days, "all_time_leaders": rankings.all_time, "can_view_boards": can_view,
+            "career_total_leaders": rankings.career_total, "career_average_leaders": rankings.career_average,
+            "infinite_leaders": match practice::rankings(&state.pool, id).await {
+                Ok(leaders) => leaders,
+                Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            },
         }),
         StatusCode::OK,
     )
@@ -1146,6 +1182,66 @@ pub(crate) async fn answers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn career_scores_span_daily_history_and_exclude_incognito_and_replacements() {
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::any::AnyPoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        for sql in [
+            "CREATE TABLE core_user (id BIGINT, username TEXT, first_name TEXT, last_name TEXT, grid_incognito_key TEXT)",
+            "INSERT INTO core_user VALUES (1, 'One', '', '', NULL), (2, 'Two', '', '', NULL), (3, 'Hidden', '', '', 'secret')",
+            "CREATE TABLE core_immaculategridboard (id BIGINT, date TEXT, replaced_at TEXT)",
+            "INSERT INTO core_immaculategridboard VALUES (1, '2026-10-01', NULL), (2, '2026-11-18', NULL), (3, '2026-11-19', NULL), (4, '2026-11-17', 'replaced')",
+            "CREATE TABLE core_immaculategridplay (board_id BIGINT, user_id BIGINT, guesses TEXT)",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        for (board, user, score) in [
+            (1, 1, 70),
+            (2, 1, 81),
+            (2, 2, 80),
+            (2, 3, 900),
+            (3, 2, 900),
+            (4, 2, 900),
+        ] {
+            let guesses =
+                json!([{"cell":0,"person":"d1","name":"Answer","score":score}]).to_string();
+            sqlx::query("INSERT INTO core_immaculategridplay VALUES ($1,$2,$3)")
+                .bind(board)
+                .bind(user)
+                .bind(guesses)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        let scores = rankings(&pool, "2026-11-18".parse().unwrap(), 1, true)
+            .await
+            .unwrap();
+        assert_eq!(scores.career_total.len(), 2);
+        assert_eq!(scores.career_total[0]["score"], 151);
+        assert_eq!(scores.career_total[0]["games"], 2);
+        assert_eq!(scores.career_average[0]["id"], 2);
+        assert_eq!(scores.career_average[1]["score"], 75.5);
+        let response = render(
+            &AppState::new(pool, 2026),
+            &session::User::default(),
+            &"/immaculate-grid/leaderboard/".parse().unwrap(),
+            "immaculate_grid/leaderboard.html",
+            json!({"career_total_leaders":scores.career_total, "career_average_leaders":scores.career_average,
+                "today_leaders": [], "week_leaders": [], "week_days": [], "infinite_leaders": [], "all_time_leaders": []}),
+            StatusCode::OK,
+        );
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let html = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(html.contains("75.50"));
+    }
 
     #[test]
     fn leaderboard_ties_follow_unicode_case_folding() {

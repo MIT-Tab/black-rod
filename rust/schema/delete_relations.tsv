@@ -95,6 +95,7 @@ core_tournamentimport	core_importedroundmetadata_sources	tournamentimport_id	CAS
 core_user	django_admin_log	user_id	CASCADE	-	"action_time" DESC
 core_user	core_debater	user_id	SET_NULL	-	-
 core_user	core_immaculategridplay	user_id	CASCADE	-	-
+core_user	core_immaculategridinfiniteplay	user_id	CASCADE	-	-
 core_user	core_schooladmin	user_id	CASCADE	-	-
 core_user	core_schedulerworkspace	updated_by_id	SET_NULL	-	-
 core_user	core_schedulingrun	created_by_id	SET_NULL	-	"created_at" DESC
