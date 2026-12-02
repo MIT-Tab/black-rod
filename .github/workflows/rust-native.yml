@@ -7,6 +7,10 @@ jobs:
   native:
     runs-on: ubuntu-24.04
     services:
+      memcached:
+        image: memcached:1.6
+        ports:
+          - 11211:11211
       postgres:
         image: postgres:17
         env:
@@ -35,6 +39,7 @@ jobs:
         env:
           BLACK_ROD_TEST_POSTGRES_URL: postgres://black_rod:fixture@127.0.0.1:5432/black_rod_native_test
           BLACK_ROD_BROWSER_TESTS: '1'
+          BLACK_ROD_TEST_MEMCACHED_ADDR: 127.0.0.1:11211
         run: |
           if [ -n "${CHROMEWEBDRIVER:-}" ]; then
             export CHROMEDRIVER_BIN="$CHROMEWEBDRIVER/chromedriver"

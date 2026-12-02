@@ -3,6 +3,8 @@ mod agent;
 #[path = "fixture_http/browser.rs"]
 mod browser;
 mod support;
+#[path = "fixture_http/workflows.rs"]
+mod workflows;
 
 use std::{collections::BTreeMap, io::Read};
 
@@ -370,7 +372,12 @@ async fn postgres_http_responses_match_the_reference_fixture() {
     tx.commit().await.unwrap();
     black_rod::migrations::migrate(&pool).await.unwrap();
     compare(&support::router(pool.clone()), "http-postgres.json.gz").await;
-    agent::exercise(pool).await;
+    agent::exercise(pool.clone()).await;
+    let memcached = std::env::var("BLACK_ROD_TEST_MEMCACHED_ADDR")
+        .ok()
+        .map(|address| address.parse().unwrap());
+    workflows::exercise_results_and_rankings(pool.clone(), memcached).await;
+    workflows::exercise_admin_import(pool).await;
 }
 
 #[test]
