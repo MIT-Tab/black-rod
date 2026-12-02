@@ -19,6 +19,8 @@ mod entity_delete;
 mod entity_forms;
 mod exports;
 mod flash;
+mod forum_publication;
+pub use forum_publication::ForumPublication;
 mod generated_code;
 mod immaculate;
 mod live;
@@ -55,6 +57,7 @@ mod site_admin;
 mod standings;
 mod stats;
 mod summernote;
+mod tab_cards;
 mod tag_filter;
 mod team_profile;
 mod tournament_import;
@@ -133,6 +136,7 @@ pub struct AppState {
     private_tokens: Arc<PrivateTokens>,
     oauth: Option<Arc<OAuth>>,
     live: Option<Arc<Live>>,
+    forum_publication: Option<Arc<ForumPublication>>,
     bundles: Arc<Vec<String>>,
     watched_webpack: Option<Arc<WatchedWebpack>>,
     current_season: i32,
@@ -181,6 +185,7 @@ impl AppState {
             private_tokens: Arc::default(),
             oauth: None,
             live: None,
+            forum_publication: None,
             bundles: Arc::default(),
             watched_webpack: None,
             current_season,

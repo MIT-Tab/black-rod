@@ -557,6 +557,10 @@ pub fn app(state: AppState) -> Router {
         .route("/core/widgets/recent-results/", get(recent_results::page))
         .route("/core/teams/{team}", get(team_profile::page))
         .route(
+            "/core/tournaments/{tournament}/tab-cards/",
+            get(crate::tab_cards::page),
+        )
+        .route(
             "/core/tournaments/{tournament}",
             get(tournament_profile::page),
         )

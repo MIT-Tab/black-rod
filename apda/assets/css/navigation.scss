@@ -13,12 +13,6 @@
   &:hover { background: var(--ui-subtle); }
 }
 
-.navbar .appearance-theme {
-  border-color: rgb(255 255 255 / 42%);
-
-  &:hover { background: rgb(255 255 255 / 12%); }
-}
-
 .navbar .live-standings-label {
   display: inline-flex;
   align-items: center;
@@ -26,7 +20,13 @@
 }
 
 @media (min-width: 992px) {
-  .navbar {
+  .navbar-expand-lg {
+    .navbar-collapse {
+      flex-wrap: wrap;
+      justify-content: flex-end;
+      row-gap: 0.5rem;
+    }
+
     .navbar-collapse > .form-inline {
       flex: 0 0 clamp(12rem, 19vw, 17rem);
     }
@@ -241,9 +241,6 @@
       }
     }
 
-    // Keep search form visible in mobile nav
-    .appearance-theme { align-self: flex-start; }
-
     .form-inline {
       width: 100%;
       margin: 1rem 0;
@@ -255,23 +252,35 @@
         .form-control {
           flex: 1 1 0;
           width: 0;
-          font-size: 1rem;
-          padding: 0.55rem 0.65rem;
-          border-radius: .5rem !important;
         }
 
+        .form-control,
         .btn {
           font-size: 1rem;
           padding: 0.55rem 0.65rem;
           border-radius: .5rem !important;
         }
-
-        .input-group-append {
-          .btn {
-            border-radius: .5rem !important;
-          }
-        }
       }
+    }
+  }
+}
+
+@media (max-width: 575.98px) {
+  .navbar .form-inline .input-group {
+    flex-direction: column;
+    gap: 0.5rem;
+
+    .form-control,
+    .btn {
+      width: 100%;
+    }
+
+    .form-control {
+      flex: 0 0 auto;
+    }
+
+    .input-group-append {
+      margin-left: 0;
     }
   }
 }

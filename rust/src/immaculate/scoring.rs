@@ -149,12 +149,20 @@ pub(super) struct Score {
 
 pub(super) fn breakdown(guesses: &[Guess]) -> Score {
     let solved = solved(guesses);
-    let scores = || solved.values().filter_map(|guess| guess.score);
+    let scores = || {
+        solved
+            .values()
+            .filter_map(|guess| guess.score)
+            .filter(|score| *score > 0)
+    };
     let rarity = scores().sum();
     let penalty =
         guesses.iter().filter(|guess| guess.score.is_none()).count() as i64 * WRONG_GUESS_PENALTY;
     Score {
-        attempts: guesses.len(),
+        attempts: guesses
+            .iter()
+            .filter(|guess| guess.score != Some(0))
+            .count(),
         finished: solved.len() == CELLS,
         rarity,
         penalty,
@@ -192,6 +200,11 @@ pub(super) fn grid(board: &Board, guesses: &[Guess], infinite: bool) -> Value {
     let misses = missed(guesses);
     let breakdown = breakdown(guesses);
     let finished = correct.len() == CELLS;
+    let given_up = correct
+        .values()
+        .filter(|guess| guess.score == Some(0))
+        .count();
+    let solved = correct.len() - given_up;
     let rows = board.rows.iter().enumerate().map(|(row, clue)| {
         let cells: Vec<_> = board.columns.iter().enumerate().map(|(column, clue)| {
             let index = row * WIDTH + column;
@@ -224,25 +237,27 @@ pub(super) fn grid(board: &Board, guesses: &[Guess], infinite: bool) -> Value {
                     .and_then(|guess| guess.score)
                     .map_or_else(
                         || "⬜ —".to_owned(),
-                        |score| format!("{} {score}", tier(score, board.best(index)).emoji),
+                        |score| {
+                            if score == 0 {
+                                "⬜ 0".to_owned()
+                            } else {
+                                format!("{} {score}", tier(score, board.best(index)).emoji)
+                            }
+                        },
                     )
             })
             .collect();
         text.push(squares.join(" | "));
     }
-    text.push(format!(
-        "{}/9 solved · {} points",
-        correct.len(),
-        breakdown.score
-    ));
+    text.push(format!("{}/9 solved · {} points", solved, breakdown.score));
     text.push(format!(
         "{} guesses · {} penalty points",
         breakdown.attempts, breakdown.penalty
     ));
     json!({
         "day":board.date.to_string(), "board_id":board.id.to_string(), "columns":board.columns, "rows":rows,
-        "miss_names":miss_names, "solved":correct.len(), "finished":finished, "can_view_boards":finished,
-        "attempts":breakdown.attempts, "rarity":breakdown.rarity, "penalty":breakdown.penalty, "best":breakdown.best,
+        "miss_names":miss_names, "solved":solved, "given_up":given_up, "finished":finished, "can_view_boards":finished,
+        "moves":guesses.len(), "attempts":breakdown.attempts, "rarity":breakdown.rarity, "penalty":breakdown.penalty, "best":breakdown.best,
         "worst":breakdown.worst, "score":breakdown.score, "share_results":text.join("\n"), "rarity_tiers":TIERS,
         "latest_guess":guesses.last(), "infinite":infinite,
     })

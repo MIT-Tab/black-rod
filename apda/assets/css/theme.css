@@ -44,3 +44,10 @@ html[data-theme="dark"] {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+
+@media (max-width: 991.98px) and (pointer: coarse) {
+  .site-footer #appearance-theme {
+    width: 2.75rem;
+    height: 2.75rem;
+  }
+}

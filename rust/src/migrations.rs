@@ -1,8 +1,21 @@
+mod tab_cards;
+
 use sqlx::{AnyPool, any::AnyPoolOptions};
 
 const SQLITE_BASELINE: &str = include_str!("../migrations/sqlite/0001_baseline.sql");
 const POSTGRES_BASELINE: &str = include_str!("../migrations/postgres/0001_baseline.sql");
 const LEGACY_BASELINE: &str = "0080_immaculate_grid_infinite_play";
+const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        include_str!("../migrations/sqlite/0002_tab_cards.sql"),
+        include_str!("../migrations/postgres/0002_tab_cards.sql"),
+    ),
+    (
+        include_str!("../migrations/sqlite/0003_forum_publication.sql"),
+        include_str!("../migrations/postgres/0003_forum_publication.sql"),
+    ),
+];
+
 const LEDGER: &str = "CREATE TABLE black_rod_schema_migrations (version BIGINT PRIMARY KEY)";
 
 pub async fn migrate(pool: &AnyPool) -> Result<(), sqlx::Error> {
@@ -26,34 +39,60 @@ pub async fn migrate(pool: &AnyPool) -> Result<(), sqlx::Error> {
         .bind("black_rod_schema_migrations")
         .fetch_one(&mut *transaction)
         .await?;
-    if applied != 0 {
+    let previous = if applied != 0 {
         let versions = sqlx::query_scalar::<_, i64>(
             "SELECT version FROM black_rod_schema_migrations ORDER BY version",
         )
         .fetch_all(&mut *transaction)
         .await?;
-        if versions != [1] {
+        if versions.is_empty()
+            || versions.len() > MIGRATIONS.len() + 1
+            || versions.iter().copied().ne(1..=versions.len() as i64)
+        {
             return Err(sqlx::Error::Protocol(format!(
                 "Unsupported Black Rod schema versions: {versions:?}"
             )));
         }
-        return transaction.commit().await;
+        versions.len() - 1
+    } else {
+        initialize(&mut transaction, table, sqlite).await?;
+        0
+    };
+    for (index, (lite, postgres)) in MIGRATIONS.iter().enumerate().skip(previous) {
+        sqlx::raw_sql(if sqlite { *lite } else { *postgres })
+            .execute(&mut *transaction)
+            .await?;
+        let version = index as i64 + 2;
+        if version == 2 {
+            tab_cards::backfill(&mut transaction).await?;
+        }
+        sqlx::query("INSERT INTO black_rod_schema_migrations (version) VALUES ($1)")
+            .bind(version)
+            .execute(&mut *transaction)
+            .await?;
     }
+    transaction.commit().await
+}
 
+async fn initialize(
+    conn: &mut sqlx::AnyConnection,
+    table: &'static str,
+    sqlite: bool,
+) -> Result<(), sqlx::Error> {
     let legacy = sqlx::query_scalar::<_, i64>(table)
         .bind("django_migrations")
-        .fetch_one(&mut *transaction)
+        .fetch_one(&mut *conn)
         .await?;
     if legacy != 0 {
         let current = sqlx::query_scalar::<_, i64>(
             "SELECT COUNT(*) FROM django_migrations WHERE app = 'core' AND name = $1",
         )
         .bind(LEGACY_BASELINE)
-        .fetch_one(&mut *transaction)
+        .fetch_one(&mut *conn)
         .await?;
         let grid = sqlx::query_scalar::<_, i64>(table)
             .bind("core_immaculategridinfiniteplay")
-            .fetch_one(&mut *transaction)
+            .fetch_one(&mut *conn)
             .await?;
         if current == 0 || grid == 0 {
             return Err(sqlx::Error::Protocol(format!(
@@ -68,7 +107,7 @@ pub async fn migrate(pool: &AnyPool) -> Result<(), sqlx::Error> {
               WHERE table_schema = 'public' AND table_type = 'BASE TABLE'"
         };
         if sqlx::query_scalar::<_, i64>(occupied)
-            .fetch_one(&mut *transaction)
+            .fetch_one(&mut *conn)
             .await?
             != 0
         {
@@ -82,14 +121,14 @@ pub async fn migrate(pool: &AnyPool) -> Result<(), sqlx::Error> {
         } else {
             POSTGRES_BASELINE
         })
-        .execute(&mut *transaction)
+        .execute(&mut *conn)
         .await?;
     }
-    sqlx::query(LEDGER).execute(&mut *transaction).await?;
+    sqlx::query(LEDGER).execute(&mut *conn).await?;
     sqlx::query("INSERT INTO black_rod_schema_migrations (version) VALUES (1)")
-        .execute(&mut *transaction)
+        .execute(&mut *conn)
         .await?;
-    transaction.commit().await
+    Ok(())
 }
 
 pub async fn connect_for_migration(database: &str) -> Result<AnyPool, sqlx::Error> {

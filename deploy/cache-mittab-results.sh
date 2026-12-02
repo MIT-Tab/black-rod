@@ -8,4 +8,4 @@ export BLACK_ROD_RELEASE_ROOT=/var/lib/standings-rust/current
 set -a
 source /etc/default/standings-rust
 set +a
-exec "$BLACK_ROD_RELEASE_ROOT/black-rod" cache_mittab_results
+exec "$BLACK_ROD_RELEASE_ROOT/black-rod" "${1:-cache_mittab_results}"

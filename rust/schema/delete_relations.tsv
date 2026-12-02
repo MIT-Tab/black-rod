@@ -122,3 +122,5 @@ socialaccount_socialaccount	socialaccount_socialtoken	account_id	CASCADE	-	-
 socialaccount_socialapp	socialaccount_socialapp_sites	socialapp_id	CASCADE	-	-
 socialaccount_socialapp	socialaccount_socialtoken	app_id	SET_NULL	-	-
 taggit_tag	taggit_taggeditem	tag_id	CASCADE	-	-
+core_tournament	core_judge	source_tournament_id	SET_NULL	-	-
+core_judge	core_importedroundjudge	judge_id	SET_NULL	-	-

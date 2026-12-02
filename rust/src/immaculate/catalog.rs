@@ -41,7 +41,7 @@ const SCHOOLS: &str =
     "SELECT CAST(id AS BIGINT) AS id, name FROM core_school WHERE NOT synthetic AND NOT temporary";
 const PROFILES: &str = "
     SELECT CAST(id AS BIGINT) AS id, CAST(alias_group_id AS BIGINT) AS alias_group,
-        CAST(school_id AS BIGINT) AS school, TRIM(first_name || ' ' || last_name) AS name, first_season, latest_season
+        CAST(school_id AS BIGINT) AS school, TRIM(first_name || ' ' || last_name) AS name, first_name, last_name, first_season, latest_season
     FROM core_debater WHERE NOT synthetic AND NOT temporary ORDER BY id
 ";
 const TEAMS: &str = "
@@ -68,11 +68,11 @@ const SPEAKER_RESULTS: &str = "
     WHERE r.place > 0 AND CAST(t.date AS TEXT) <= $1
 ";
 const ATTENDANCE: &str = "
-    SELECT CAST(t.id AS BIGINT) AS tournament, CAST(r.gov_id AS BIGINT) AS team
+    SELECT CAST(t.id AS BIGINT) AS tournament, CAST(r.gov_id AS BIGINT) AS team, CAST(t.date AS TEXT) AS event_day
     FROM core_round r JOIN core_tournament t ON t.id = r.tournament_id
     WHERE r.victor NOT IN (0, 7) AND CAST(t.date AS TEXT) <= $1
     UNION
-    SELECT CAST(t.id AS BIGINT) AS tournament, CAST(r.opp_id AS BIGINT) AS team
+    SELECT CAST(t.id AS BIGINT) AS tournament, CAST(r.opp_id AS BIGINT) AS team, CAST(t.date AS TEXT) AS event_day
     FROM core_round r JOIN core_tournament t ON t.id = r.tournament_id
     WHERE r.victor NOT IN (0, 7) AND CAST(t.date AS TEXT) <= $1
 ";
@@ -144,7 +144,7 @@ impl Catalog {
         category.latest_host_result = category.latest_host_result.max(date);
     }
 
-    fn plain(
+    pub(super) fn plain(
         &mut self,
         key: String,
         label: String,
@@ -180,7 +180,7 @@ struct Career {
     name: String,
     schools: HashSet<i64>,
     school_tournaments: HashMap<i64, HashSet<i64>>,
-    attended: HashSet<i64>,
+    attended: HashMap<i64, NaiveDate>,
     first_season: Option<i32>,
     latest_season: Option<i32>,
     latest_affiliated: Option<i32>,
@@ -212,7 +212,7 @@ impl Career {
     fn tournament(&mut self, event: &Event, school: Option<i64>) {
         self.season(event.season, event.season, school.is_some());
         self.latest_tournament = self.latest_tournament.max(Some(event.day));
-        self.attended.insert(event.id);
+        self.attended.insert(event.id, event.day);
         if let Some(school) = school {
             self.school_tournaments
                 .entry(school)
@@ -325,6 +325,12 @@ async fn profiles(
         let person = person_key(id, row.try_get("alias_group")?);
         catalog.aliases.insert(id, person.clone());
         let name: String = row.try_get("name")?;
+        name_clues(
+            catalog,
+            &person,
+            row.try_get("first_name")?,
+            row.try_get("last_name")?,
+        );
         let career = history.careers.entry(person).or_insert_with(|| Career {
             name,
             ..Default::default()
@@ -439,12 +445,14 @@ async fn team_results(
         let placing = event.place > 0;
         for (index, left) in members.iter().enumerate() {
             for right in &members[index + 1..] {
-                let first = &catalog.aliases[left];
-                let second = &catalog.aliases[right];
+                let first = catalog.aliases[left].clone();
+                let second = catalog.aliases[right].clone();
                 if first == second {
                     continue;
                 }
-                for (person, partner, profile) in [(first, second, right), (second, first, left)] {
+                for (person, partner, profile) in
+                    [(&first, &second, right), (&second, &first, left)]
+                {
                     history
                         .partners
                         .entry(person.clone())
@@ -452,6 +460,15 @@ async fn team_results(
                         .entry(partner.clone())
                         .or_default()
                         .insert(event.id);
+                    if let Some(school) = history.affiliations.get(profile) {
+                        catalog.plain(
+                            format!("partner_school:{school}"),
+                            format!("Partnered with a debater from {}", history.schools[school]),
+                            None,
+                            person,
+                            [event.id],
+                        );
+                    }
                     if placing {
                         let career = history
                             .careers
@@ -658,6 +675,90 @@ async fn standings(
     Ok(())
 }
 
+fn name_clues(catalog: &mut Catalog, person: &str, first: &str, last: &str) {
+    let initial = |name: &str| {
+        name.trim_start()
+            .nfkd()
+            .next()
+            .filter(char::is_ascii_alphabetic)
+            .map(|letter| letter.to_ascii_uppercase())
+    };
+    let first = initial(first);
+    let last = initial(last);
+    for (key, label, letter) in [
+        ("first_initial", "First name", first),
+        ("last_initial", "Last name", last),
+    ] {
+        if let Some(letter) = letter {
+            catalog.plain(
+                format!("{key}:{letter}"),
+                format!("{label} starts with {letter}"),
+                Some(key),
+                person,
+                [],
+            );
+        }
+    }
+    if first.is_some() && first == last {
+        catalog.plain(
+            "matching_initials".into(),
+            "First and last name start with the same letter".into(),
+            None,
+            person,
+            [],
+        );
+    }
+}
+
+fn attendance_clues(catalog: &mut Catalog, person: &str, attended: &HashMap<i64, NaiveDate>) {
+    let mut semesters = HashMap::<i64, usize>::new();
+    let mut years = HashMap::<i64, usize>::new();
+    for date in attended.values() {
+        let year = i64::from(date.year());
+        *years.entry(year).or_default() += 1;
+        *semesters
+            .entry(year * 2 + i64::from(date.month() >= 8))
+            .or_default() += 1;
+    }
+    let career = HashMap::from([(0, attended.len())]);
+    for (key, period, counts, thresholds) in [
+        (
+            "attendance_semester",
+            "in one semester",
+            &semesters,
+            &[3, 5, 8, 10][..],
+        ),
+        (
+            "attendance_year",
+            "in one calendar year",
+            &years,
+            &[6, 10, 15, 20][..],
+        ),
+        (
+            "attendance_career",
+            "in their debate career",
+            &career,
+            &[10, 20, 30, 50, 75, 100][..],
+        ),
+    ] {
+        for &threshold in thresholds {
+            let occurrences: Vec<_> = counts
+                .iter()
+                .filter_map(|(&period, &count)| (count > threshold).then_some(period))
+                .collect();
+            if !occurrences.is_empty() {
+                catalog.plain(
+                    format!("{key}:{threshold}"),
+                    format!("Attended more than {threshold} tournaments {period}"),
+                    Some(key),
+                    person,
+                    occurrences,
+                );
+            }
+        }
+    }
+}
+
 fn career_clues(
     catalog: &mut Catalog,
     schools: &HashMap<i64, String>,
@@ -817,9 +918,13 @@ pub(super) async fn load(
         let row = row?;
         let tournament: i64 = row.try_get("tournament")?;
         let team: i64 = row.try_get("team")?;
+        let date: NaiveDate = row
+            .try_get::<&str, _>("event_day")?
+            .parse()
+            .map_err(|_| ApiError::InvalidStoredDate)?;
         for id in history.teams.get(&team).into_iter().flatten() {
             if let Some(career) = history.careers.get_mut(&catalog.aliases[id]) {
-                career.attended.insert(tournament);
+                career.attended.insert(tournament, date);
             }
         }
     }
@@ -833,6 +938,7 @@ pub(super) async fn load(
     let recent = date.checked_sub_months(Months::new(48)).unwrap_or(date);
     for (person, career) in &history.careers {
         career_clues(&mut catalog, &history.schools, person, career);
+        attendance_clues(&mut catalog, person, &career.attended);
         let latest = career.latest_season.unwrap_or(end);
         let span = latest - career.first_season.unwrap_or(end);
         catalog.rarity.insert(

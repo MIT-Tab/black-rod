@@ -650,7 +650,7 @@ pub(crate) async fn player_board(
                 (
                     StatusCode::FORBIDDEN,
                     [(header::CONTENT_TYPE, "text/html; charset=utf-8")],
-                    "Solve all nine squares on today's board to view other players' boards.",
+                    "Finish all nine squares on today's board to view other players' boards.",
                 )
                     .into_response(),
             );
@@ -787,10 +787,30 @@ async fn pick_guess(
     pool: &AnyPool,
     board: &Board,
     guesses: &[Guess],
-    debater: i64,
+    debater: Option<i64>,
     cell: usize,
     attempts: usize,
 ) -> Result<Result<Guess, &'static str>, ApiError> {
+    let Some(debater) = debater else {
+        if let Some(issue) =
+            scoring::guess_issue(guesses, attempts, cell, &HashSet::new(), &HashSet::new())
+        {
+            return Ok(Err(issue));
+        }
+        let choice = answer_profiles(pool, board, cell)
+            .await?
+            .into_iter()
+            .min_by_key(|profile| (profile.score, profile.id));
+        return Ok(choice
+            .map(|profile| Guess {
+                cell,
+                person: profile.person,
+                debater_id: Some(profile.id),
+                name: profile.name,
+                score: Some(0),
+            })
+            .ok_or("There is no available answer to reveal for that square."));
+    };
     let candidate = sqlx::query(AssertSqlSafe(format!("{PERSON} AND d.id = $1")))
         .bind(debater)
         .fetch_optional(pool)
@@ -832,6 +852,14 @@ async fn pick_guess(
         score,
         name: candidate.try_get("name")?,
     }))
+}
+
+fn submitted_debater(give_up: &str, debater: &str) -> Result<Option<i64>, std::num::ParseIntError> {
+    if give_up == "1" {
+        Ok(None)
+    } else {
+        debater.parse().map(Some)
+    }
 }
 
 async fn write_guess(
@@ -930,7 +958,7 @@ pub(crate) async fn guess(State(state): State<AppState>, request: Request) -> Re
         field("board").parse::<u128>(),
         field("cell").parse::<usize>(),
         field("attempts").parse::<usize>(),
-        field("debater").parse::<i64>(),
+        submitted_debater(field("give_up"), field("debater")),
     ) else {
         return redirect(Some(
             "Choose a square and select a debater from the search results.",
@@ -987,23 +1015,29 @@ pub(crate) async fn guess(State(state): State<AppState>, request: Request) -> Re
     }
 }
 
-async fn reveal(
+struct AnswerProfile {
+    id: i64,
+    person: String,
+    current_identity: String,
+    name: String,
+    school: String,
+    score: i64,
+}
+
+async fn answer_profiles(
     pool: &AnyPool,
     board: &Board,
-    guesses: &[Guess],
     cell: usize,
-) -> Result<Value, ApiError> {
+) -> Result<Vec<AnswerProfile>, ApiError> {
     let scores = &board.answers[cell];
-    let best = scores.values().copied().max();
-    let mut ids = board
+    let mut ids: Vec<_> = board
         .aliases
         .iter()
         .filter(|(_, person)| scores.contains_key(*person))
         .map(|(id, _)| *id)
-        .collect::<Vec<_>>();
+        .collect();
     ids.sort_unstable();
-    let mut viewed = HashSet::new();
-    let mut options = Vec::new();
+    let mut profiles = Vec::new();
     for ids in ids.chunks(200) {
         let params = (1..=ids.len())
             .map(|index| format!("${index}"))
@@ -1017,14 +1051,32 @@ async fn reveal(
         }
         for row in query.fetch_all(pool).await? {
             let id: i64 = row.try_get("id")?;
-            if viewed.insert(person_key(id, row.try_get("alias_group")?))
-                && let Some(score) = board.aliases.get(&id).and_then(|person| scores.get(person))
-            {
-                options.push(json!({"name":row.try_get::<&str,_>("name")?, "school":row.try_get::<&str,_>("school")?,
-                    "score":score, "tier":scoring::tier(*score, best)}));
-            }
+            let person = board.aliases[&id].clone();
+            profiles.push(AnswerProfile {
+                id,
+                score: scores[&person],
+                person,
+                current_identity: person_key(id, row.try_get("alias_group")?),
+                name: row.try_get("name")?,
+                school: row.try_get("school")?,
+            });
         }
     }
+    Ok(profiles)
+}
+
+async fn reveal(
+    pool: &AnyPool,
+    board: &Board,
+    guesses: &[Guess],
+    cell: usize,
+) -> Result<Value, ApiError> {
+    let best = board.answers[cell].values().copied().max();
+    let mut viewed = HashSet::new();
+    let mut options: Vec<_> = answer_profiles(pool, board, cell).await?
+        .into_iter().filter(|profile| viewed.insert(profile.current_identity.clone())).map(|profile| {
+            json!({"name":profile.name, "school":profile.school, "score":profile.score, "tier":scoring::tier(profile.score, best)})
+        }).collect();
     options.sort_by(|a, b| {
         b["score"].as_i64().cmp(&a["score"].as_i64()).then_with(|| {
             a["name"]
@@ -1163,7 +1215,7 @@ pub(crate) async fn answers(
     if solved(&guesses).len() != CELLS {
         return json_error(
             StatusCode::FORBIDDEN,
-            "Solve all nine squares to view valid answers.",
+            "Finish all nine squares to view valid answers.",
         );
     }
     match clues_visible(&state.pool, &board).await {
@@ -1182,6 +1234,54 @@ pub(crate) async fn answers(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn giving_up_uses_a_frozen_lowest_score_without_adding_a_guess_or_penalty() {
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::any::AnyPoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        for sql in [
+            "CREATE TABLE core_school (id BIGINT, name TEXT)",
+            "CREATE TABLE core_debater (id BIGINT, alias_group_id BIGINT, school_id BIGINT, first_name TEXT, last_name TEXT, temporary BOOLEAN, synthetic BOOLEAN)",
+            "INSERT INTO core_debater VALUES (1, NULL, NULL, 'Rare', 'Answer', FALSE, FALSE), (2, NULL, NULL, 'Common', 'Answer', FALSE, FALSE), (3, NULL, NULL, 'Unavailable', 'Answer', TRUE, FALSE)",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        let board = Board {
+            id: 1,
+            date: game_day(),
+            rows: Vec::new(),
+            columns: Vec::new(),
+            answers: vec![
+                [("d1".into(), 60), ("d2".into(), 20), ("d3".into(), 1)]
+                    .into_iter()
+                    .collect(),
+            ],
+            aliases: [(1, "d1".into()), (2, "d2".into()), (3, "d3".into())]
+                .into_iter()
+                .collect(),
+            clue_memberships: Default::default(),
+        };
+        let item = pick_guess(&pool, &board, &[], None, 0, 0)
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(item.name, "Common Answer");
+        assert_eq!(item.score, Some(0));
+        let guesses = [item];
+        assert_eq!(breakdown(&guesses).attempts, 0);
+        assert_eq!(breakdown(&guesses).score, 0);
+        assert!(solved(&guesses).contains_key(&0));
+        assert!(
+            pick_guess(&pool, &board, &guesses, None, 0, 1)
+                .await
+                .unwrap()
+                .is_err()
+        );
+    }
 
     #[tokio::test]
     async fn career_scores_span_daily_history_and_exclude_incognito_and_replacements() {

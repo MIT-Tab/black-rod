@@ -562,6 +562,10 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/videos/detail.html"),
     ),
     (
+        "tournaments/tab_cards.html",
+        include_str!("../templates/tournaments/tab_cards.html"),
+    ),
+    (
         "tournaments/detail.html",
         include_str!("../templates/tournaments/detail.html"),
     ),
