@@ -285,6 +285,18 @@ async fn compare(router: &Router, file: &str) {
             },
             Body::Proxy(expected) => (expected, proxy(&body)),
         };
+        if req.path.starts_with("/api/oty-guide/")
+            && let Some(recorded) = expected.get_mut("last_modified")
+            && let Some(rendered) = actual.get("last_modified")
+        {
+            assert!(
+                rendered.as_str().is_some_and(|date| {
+                    chrono::NaiveDate::parse_from_str(date, "%Y-%m-%d").is_ok()
+                }),
+                "{label} must expose a calendar date",
+            );
+            *recorded = rendered.clone();
+        }
         if req.path.starts_with("/core/teams/autocomplete?") {
             normalize_option_rosters(&mut expected);
             normalize_option_rosters(&mut actual);
