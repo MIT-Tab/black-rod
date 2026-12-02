@@ -515,6 +515,28 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query("INSERT INTO core_qualpoints (season,debater_id,points) VALUES ('2020',$1,5)")
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_coty (season,school_id,points,place,tied) VALUES ('2020',$1,12,1,FALSE)",
+    )
+    .bind(campus)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let online_club_award = || async {
+        sqlx::query_scalar::<_, f64>(
+            "SELECT CAST(points AS DOUBLE PRECISION) FROM core_coty WHERE school_id=$1 AND season='2020'",
+        )
+        .bind(campus)
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(online_club_award().await, Some(12.0));
     let hidden_award_owners = || async {
         let mut owners = Vec::new();
         for statement in [
@@ -600,8 +622,13 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
     );
     assert_eq!(
         points().await,
-        [("2025".into(), first, 12.), ("2026".into(), first, 16.)]
+        [
+            ("2020".into(), first, 5.),
+            ("2025".into(), first, 12.),
+            ("2026".into(), first, 16.)
+        ]
     );
+    assert_eq!(online_club_award().await, None);
     let qualifications = sqlx::query_scalar::<_, String>(
         "SELECT season FROM core_qual WHERE debater_id=$1 AND qual_type=0 ORDER BY season",
     )
@@ -619,6 +646,7 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
     request(&router, &undo, Some(&revert), StatusCode::OK).await;
     assert_eq!(stats().await, prior_scores);
     assert_eq!(points().await, before_points);
+    assert_eq!(online_club_award().await, Some(12.0));
     assert_eq!(
         hidden_award_owners().await,
         [vec![second], vec![second], vec![second]]
