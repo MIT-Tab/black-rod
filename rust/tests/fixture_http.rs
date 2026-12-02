@@ -500,3 +500,58 @@ fn comparison_keeps_distinct_ranks_and_checks_the_full_tied_record() {
         normalized(vec![team(7, 4, json!([3, 4])), first]),
     );
 }
+
+#[test]
+fn speaker_ties_can_move_only_within_their_complete_rank() {
+    use serde_json::json;
+    let speaker =
+        |id, points, place| json!({"debater":{"id":id},"points":points,"place_display":place});
+    let normalized = |rows| {
+        let mut body = json!({"standings":{"soty":rows}});
+        normalize(&mut body, "$");
+        body
+    };
+    let leader = speaker(8, 50.0, "1st");
+    let first = speaker(10, 22.5, "2nd");
+    let second = speaker(21, 22.5, "2nd");
+    let expected = normalized(vec![leader.clone(), first.clone(), second.clone()]);
+    assert_eq!(
+        expected,
+        normalized(vec![leader.clone(), second.clone(), first.clone()])
+    );
+    assert_ne!(expected, normalized(vec![leader.clone(), first.clone()]));
+    assert_ne!(
+        expected,
+        normalized(vec![leader, speaker(21, 22.5, "3rd"), first])
+    );
+}
+
+#[test]
+fn roster_comparison_checks_each_members_complete_record() {
+    use serde_json::json;
+    let normalized = |members| {
+        let mut body = json!({"standings":{"toty":[{"team":{"id":7,"debaters":members}}]}});
+        normalize(&mut body, "$");
+        body
+    };
+    let first = json!({"id":10,"name":"First"});
+    let second = json!({"id":21,"name":"Second"});
+    let expected = normalized(vec![first.clone(), second.clone()]);
+    assert_eq!(expected, normalized(vec![second.clone(), first.clone()]));
+    assert_ne!(expected, normalized(vec![second.clone()]));
+    assert_ne!(
+        expected,
+        normalized(vec![second, json!({"id":10,"name":"Changed"})])
+    );
+}
+
+#[test]
+fn clubs_keep_their_defined_replay_order() {
+    use serde_json::json;
+    let club = |id| json!({"school":{"id":id},"points":4,"place":1,"all_markers":[]});
+    let mut expected = json!({"standings":{"coty":[club(7),club(9)]}});
+    let mut reversed = json!({"standings":{"coty":[club(9),club(7)]}});
+    normalize(&mut expected, "$");
+    normalize(&mut reversed, "$");
+    assert_ne!(expected, reversed);
+}
