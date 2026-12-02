@@ -30,7 +30,7 @@ if [[ ! -d "$target" ]]; then
             exit 1
         fi
         case "$member" in
-            black-rod|webpack-stats.json|revision|apda/assets/*|rust/static/vendor/*) ;;
+            black-rod|webpack-stats.json|revision|apda/assets/*|rust/assets/oty_guide.txt|rust/static/vendor/*) ;;
             *) echo 'Unexpected path in Standings release' >&2; exit 1 ;;
         esac
     done < "$incoming/names"

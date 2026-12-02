@@ -78,6 +78,7 @@ use serde_json::json;
 use sqlx::AnyPool;
 
 const OTY_GUIDE: &str = include_str!("../assets/oty_guide.txt");
+const OTY_GUIDE_PATH: &str = "rust/assets/oty_guide.txt";
 const API_HEADERS: [(header::HeaderName, &str); 2] = [
     (header::VARY, "Accept, Cookie"),
     (header::ALLOW, "GET, HEAD, OPTIONS"),
@@ -107,6 +108,9 @@ pub fn verify_release(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     }
     if web::bundles(&root.join("webpack-stats.json"), true)?.is_empty() {
         return Err("The release contains no main JavaScript bundles.".into());
+    }
+    if !root.join(OTY_GUIDE_PATH).is_file() {
+        return Err("The release is missing the OTY guide metadata source.".into());
     }
     Ok(())
 }
@@ -251,7 +255,7 @@ impl AppState {
 
     pub fn with_release_root(mut self, root: &Path) -> Self {
         self.guide_modified = root
-            .join("rust/assets/oty_guide.txt")
+            .join(OTY_GUIDE_PATH)
             .metadata()
             .and_then(|metadata| metadata.modified())
             .ok()

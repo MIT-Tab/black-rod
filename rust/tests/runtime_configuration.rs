@@ -2,6 +2,30 @@ use std::{fs, path::Path, process::Command};
 
 use sqlx::{SqlitePool, sqlite::SqliteConnectOptions};
 
+#[test]
+fn release_validation_requires_the_oty_guide_metadata_source() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let root = sandbox.path();
+    let bundles = root.join("apda/assets/webpack_bundles");
+    fs::create_dir_all(&bundles).unwrap();
+    fs::write(bundles.join("main.js"), "").unwrap();
+    fs::write(
+        root.join("webpack-stats.json"),
+        r#"{"status":"done","chunks":{"main":["main.js"]},"assets":{"main.js":{"publicPath":"/static/webpack_bundles/main.js"}}}"#,
+    )
+    .unwrap();
+    assert!(
+        black_rod::verify_release(root)
+            .unwrap_err()
+            .to_string()
+            .contains("missing the OTY guide")
+    );
+
+    fs::create_dir_all(root.join("rust/assets")).unwrap();
+    fs::write(root.join("rust/assets/oty_guide.txt"), "Fixture OTY guide").unwrap();
+    black_rod::verify_release(root).unwrap();
+}
+
 #[tokio::test]
 async fn commands_load_release_configuration_from_another_working_directory() {
     let sandbox = tempfile::tempdir().unwrap();

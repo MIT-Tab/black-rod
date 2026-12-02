@@ -29,6 +29,7 @@ jobs:
             --transform='s|^rust/target/release/black-rod$|black-rod|' \
             --transform='s|^standings-revision$|revision|' \
             rust/target/release/black-rod webpack-stats.json apda/assets rust/static/vendor \
+            rust/assets/oty_guide.txt \
             -C "$RUNNER_TEMP" standings-revision
       - name: Prepare the Rust release on Linode
         env:
