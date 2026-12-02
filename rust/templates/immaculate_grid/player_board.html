@@ -16,7 +16,7 @@
         <a href="{% url 'core:immaculate_grid_leaderboard' %}">Back to leaderboard</a>
         <p class="immaculate-date mt-3 mb-2">{% if infinite %}Completed infinite grid · {% endif %}{{ day|date:"F j, Y" }}</p>
         <h1>{{ player_name }}’s grid</h1>
-        <p class="mb-1">{{ solved }}/9 solved · {{ attempts }} guesses · {{ score }} total points</p>
+        <p class="mb-1">{{ solved }}/9 solved {% if given_up %}· {{ given_up }} given up {% endif %}· {{ attempts }} guesses · {{ score }} total points</p>
         <p class="text-muted">
             {{ rarity }} rarity points − {{ penalty }} penalty points.
             Best square {{ best|default_if_none:"—" }} · Worst square {{ worst|default_if_none:"—" }}

@@ -165,6 +165,14 @@ function initImmaculateGrid() {
   );
   initResultsSharing(grid);
   initAnswerReview(grid, missNames);
+  const giveUp = grid.querySelector("#immaculate-give-up");
+  giveUp?.addEventListener("submit", (event) => {
+    if (
+      !window.confirm("Give up this square and reveal an answer for 0 points?")
+    ) {
+      event.preventDefault();
+    }
+  });
 
   const modal = grid.querySelector("#immaculate-guess");
   if (!modal) return;

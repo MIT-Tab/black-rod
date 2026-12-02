@@ -1,6 +1,10 @@
 {% if cell.answer %}
     <span>{{ cell.answer.name }}</span>
-    <small>{{ cell.answer.tier.label }} · {{ cell.answer.score }} pts</small>
+    {% if cell.answer.score == 0 %}
+        <small>Given up · 0 pts</small>
+    {% else %}
+        <small>{{ cell.answer.tier.label }} · {{ cell.answer.score }} pts</small>
+    {% endif %}
 {% else %}
     <span aria-label="Unsolved">—</span>
 {% endif %}

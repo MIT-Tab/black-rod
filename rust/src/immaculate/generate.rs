@@ -179,7 +179,7 @@ fn minimums(partner: bool) -> (usize, usize) {
 }
 
 fn partner(clue: &Category) -> bool {
-    clue.display.key.starts_with("partner:")
+    matches!(clue.kind().0, "partner" | "partner_school")
 }
 
 fn answer_rarity(catalog: &Catalog, first: &Category, second: &Category, person: &str) -> f64 {
@@ -286,7 +286,7 @@ fn columns<'a>(
     let mut candidates: Vec<_> = shared
         .filter(|key| {
             let item = &catalog.clues[*key];
-            !partner(item) && !row_topics.contains(item.topic.as_str())
+            !row_topics.contains(item.topic.as_str())
         })
         .collect();
     candidates.sort_by_key(|key| (row_kinds.contains(&catalog.clues[*key].kind()), order[key]));
@@ -294,15 +294,15 @@ fn columns<'a>(
         let a = &catalog.clues[*first];
         for (j, second) in candidates.iter().enumerate().skip(i + 1) {
             let b = &catalog.clues[*second];
-            if a.topic == b.topic || a.kind() == b.kind() {
+            if a.topic == b.topic || (partner(a) && partner(b)) {
                 continue;
             }
             for third in candidates.iter().skip(j + 1) {
                 let c = &catalog.clues[*third];
                 if c.topic == a.topic
                     || c.topic == b.topic
-                    || c.kind() == a.kind()
-                    || c.kind() == b.kind()
+                    || (partner(c) && (partner(a) || partner(b)))
+                    || (a.kind() == b.kind() && a.kind() == c.kind())
                 {
                     continue;
                 }
@@ -337,11 +337,14 @@ fn choose<'a>(
     let (partners, others): (Vec<_>, Vec<_>) = keys
         .into_iter()
         .partition(|key| partner(&catalog.clues[*key]));
-    for first in partners {
+    for first in partners
+        .into_iter()
+        .filter(|key| key.starts_with("partner:"))
+    {
         let a = &catalog.clues[first];
         for (index, second) in others.iter().enumerate() {
             let b = &catalog.clues[*second];
-            if a.topic == b.topic || a.kind() == b.kind() {
+            if a.topic == b.topic {
                 continue;
             }
             let shared: Vec<_> = neighbors[first]
@@ -354,11 +357,7 @@ fn choose<'a>(
             }
             for third in &others[index + 1..] {
                 let c = &catalog.clues[*third];
-                if c.topic == a.topic
-                    || c.topic == b.topic
-                    || c.kind() == a.kind()
-                    || c.kind() == b.kind()
-                {
+                if c.topic == a.topic || c.topic == b.topic || c.kind() == a.kind() {
                     continue;
                 }
                 let rows = [first, second, third];
@@ -457,6 +456,51 @@ pub(super) fn build(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn board_allows_two_partnerships_and_a_repeated_type() {
+        let keys = [
+            "partner:d1",
+            "partner:d2",
+            "host:1:8",
+            "event:Nationals:8",
+            "SOTY:10",
+            "school:9",
+        ];
+        let mut catalog = Catalog::default();
+        for index in 0..15 {
+            let person = format!("d{}", index + 10);
+            catalog.recent.insert(person.clone());
+            catalog
+                .rarity
+                .insert(person.clone(), 30.0 + f64::from(index));
+            for key in keys {
+                catalog.plain(key.into(), key.into(), None, &person, []);
+            }
+        }
+        for (index, key) in keys.into_iter().enumerate() {
+            let person = format!("d{}", index + 50);
+            catalog.rarity.insert(person.clone(), 20.0);
+            catalog.plain(key.into(), key.into(), None, &person, []);
+        }
+        let date = "2026-12-02".parse().unwrap();
+        let board = build(date, catalog, &[], Some(0)).unwrap();
+        assert!([&board.rows, &board.columns].iter().any(|axis| {
+            axis.iter()
+                .filter(|clue| clue.key == "host:1:8" || clue.key == "event:Nationals:8")
+                .count()
+                == 2
+        }));
+        for axis in [&board.rows, &board.columns] {
+            assert_eq!(
+                axis.iter()
+                    .filter(|clue| clue.key.starts_with("partner:"))
+                    .count(),
+                1
+            );
+        }
+        assert!(board.answers.iter().all(|square| square.len() == 15));
+    }
 
     #[test]
     fn matches_the_reference_calendar_shuffle_and_practice_random_stream() {
