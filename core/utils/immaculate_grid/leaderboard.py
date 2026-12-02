@@ -21,12 +21,13 @@ def solved_guesses(guesses):
 
 
 def score_breakdown(guesses):
-    scores = [item["score"] for item in solved_guesses(guesses).values()]
+    filled = solved_guesses(guesses)
+    scores = [item["score"] for item in filled.values() if item["score"] > 0]
     rarity = sum(scores)
     penalty = sum(item["score"] is None for item in guesses) * WRONG_GUESS_PENALTY
     return {
-        "attempts": len(guesses),
-        "finished": len(scores) == GUESS_LIMIT,
+        "attempts": sum(item["score"] != 0 for item in guesses),
+        "finished": len(filled) == GUESS_LIMIT,
         "rarity": rarity,
         "penalty": penalty,
         "best": max(scores, default=None),

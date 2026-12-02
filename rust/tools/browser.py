@@ -1319,7 +1319,7 @@ def assert_grid(driver, django, rust, fixture):
 
     for server in (django, rust):
         status, body, _ = fetch(server, answers)
-        assert status == 403 and json.loads(body)["error"] == "Solve all nine squares to view valid answers."
+        assert status == 403 and json.loads(body)["error"] == "Finish all nine squares to view valid answers."
     for query in ["q=Th", "q=Rory+Gillis", "q=a", "q=%25"]:
         reference = fetch(django, f"/immaculate-grid/search/?{query}")
         candidate = fetch(rust, f"/immaculate-grid/search/?{query}")
@@ -1370,6 +1370,25 @@ def assert_grid(driver, django, rust, fixture):
     assert fetch(django, settings, {"incognito": "off"})[0] == 302
     assert fetch(rust, anonymous_board)[0] == 404
     assert fetch(rust, public_board)[0] == 200
+    driver.delete_all_cookies()
+
+    path = "/immaculate-grid/"
+    driver.get(f"http://{HOST}:{rust.port}{path}")
+    driver.add_cookie({"name": "sessionid", "value": fixture["sessions"]["account"]})
+    driver.get(f"http://{HOST}:{rust.port}{path}")
+    selector = '.immaculate-give-up[value="0"]'
+    driver.find_element("css selector", selector).click()
+    driver.switch_to.alert.dismiss()
+    driver.find_element("css selector", selector).click()
+    driver.switch_to.alert.accept()
+    wait = WebDriverWait(driver, 10)
+    wait.until(lambda browser: browser.find_elements("css selector", ".immaculate-given-up"))
+    revealed = driver.find_element("css selector", ".immaculate-given-up").text
+    assert "Given up · 0 pts" in revealed
+    assert len(driver.find_elements("css selector", "[data-cell]")) == 8
+    driver.get(f"http://{HOST}:{django.port}{path}")
+    assert driver.find_element("css selector", ".immaculate-given-up").text == revealed
+    assert len(driver.find_elements("css selector", "[data-cell]")) == 8
     driver.delete_all_cookies()
 
 

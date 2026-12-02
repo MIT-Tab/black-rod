@@ -16,7 +16,7 @@ use crate::{
 
 use super::{
     Board, CELLS, Guess, catalog, clues_visible, game_day, generate, pick_guess,
-    redirect_with_message, render, scoring, uncached,
+    redirect_with_message, render, scoring, submitted_debater, uncached,
 };
 
 const SESSION_KEY: &str = "immaculate_grid_practice";
@@ -215,7 +215,7 @@ pub(crate) async fn guess(State(state): State<AppState>, request: Request) -> Re
         field("board").parse::<u128>(),
         field("cell").parse::<usize>(),
         field("attempts").parse::<usize>(),
-        field("debater").parse::<i64>(),
+        submitted_debater(field("give_up"), field("debater")),
     ) else {
         return redirect(Some(
             "Choose a square and select a debater from the search results.",

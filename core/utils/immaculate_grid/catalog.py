@@ -1,11 +1,12 @@
 """Build playable clues and their answer sets from public APDA records."""
 
 from calendar import monthrange
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import date
 from itertools import combinations, pairwise
 from math import log2
+from unicodedata import normalize
 
 from core.models import (
     Debater, ImmaculateGridHiddenDebater, QualPoints, Round, School, SOTY, SpeakerResult,
@@ -129,7 +130,7 @@ class Career:
     name: str
     schools: set = field(default_factory=set)
     school_tournaments: dict = field(default_factory=dict)
-    attended_tournaments: set = field(default_factory=set)
+    attended_tournaments: dict = field(default_factory=dict)
     first_season: int | None = None
     latest_season: int | None = None
     latest_affiliated: int | None = None
@@ -183,14 +184,15 @@ def _schools():
     }
 
 
-def _profiles(year, schools):
-    aliases, careers, affiliations = {}, {}, {}
+def _profiles(year, schools, catalog):
+    careers, affiliations = {}, {}
     rows = Debater.objects.order_by("pk").values_list(
         "pk", "alias_group_id", "first_name", "last_name", "school_id", "first_season", "latest_season"
     )
     for pk, group, first, last, school, started, latest in rows.iterator():
         person = person_key(pk, group)
-        aliases[pk] = person
+        catalog.aliases[pk] = person
+        _name_clues(catalog, person, first, last)
         if person not in careers:
             careers[person] = Career(f"{first} {last}".strip())
         career = careers[person]
@@ -203,7 +205,7 @@ def _profiles(year, schools):
             last_year if last_year and last_year <= year else None,
             pk in affiliations,
         )
-    return aliases, careers, affiliations
+    return careers, affiliations
 
 
 def _team_members():
@@ -240,19 +242,22 @@ def _placing_clues(catalog, person, place, host, kind, schools, event_day, tourn
                 )
 
 
-def _record_partnership(catalog, careers, members, affiliations, placing, partners, tournament_id):
+def _record_partnership(catalog, careers, members, affiliations, schools, placing, partners, tournament_id):
     for left, right in combinations(members, 2):
         first, second = catalog.aliases[left], catalog.aliases[right]
         if first == second:
             continue
         partners[first][second].add(tournament_id)
         partners[second][first].add(tournament_id)
-        if not placing:
-            continue
         for person, partner, partner_profile in ((first, second, right), (second, first, left)):
-            careers[person].placed_partners.add(partner)
-            if partner_profile in affiliations:
-                careers[person].partner_schools.add(affiliations[partner_profile])
+            school = affiliations.get(partner_profile)
+            if school is not None:
+                catalog.add(f"partner_school:{school}", f"Partnered with a debater from {schools[school]}",
+                            person, occurrences=(tournament_id,))
+            if placing:
+                careers[person].placed_partners.add(partner)
+                if school is not None:
+                    careers[person].partner_schools.add(school)
 
 
 def _record_team_results(day, catalog, careers, schools, affiliations, teams, profile_ids=None):
@@ -268,13 +273,13 @@ def _record_team_results(day, catalog, careers, schools, affiliations, teams, pr
     for team, place, division, season, event_day, host, kind, tournament_id in rows.iterator():
         members = teams[team]
         placing = place > 0
-        _record_partnership(catalog, careers, members, affiliations, placing, partners, tournament_id)
+        _record_partnership(catalog, careers, members, affiliations, schools, placing, partners, tournament_id)
         hybrid = len({affiliations[pk] for pk in members if pk in affiliations}) > 1
         for pk in members:
             person = catalog.aliases[pk]
             career = careers[person]
             year = career.record_tournament(season, event_day, affiliations.get(pk), tournament_id)
-            career.attended_tournaments.add(tournament_id)
+            career.attended_tournaments[tournament_id] = event_day
             if not placing:
                 continue
             _placing_clues(catalog, person, place, host, kind, schools, event_day, tournament_id)
@@ -305,7 +310,7 @@ def _record_speaker_results(day, catalog, careers, schools, affiliations, profil
         person = catalog.aliases[pk]
         career = careers[person]
         year = career.record_tournament(season, event_day, affiliations.get(pk), tournament_id)
-        career.attended_tournaments.add(tournament_id)
+        career.attended_tournaments[tournament_id] = event_day
         rank = max(1, place - int(tie))
         if rank == 1:
             career.winning_speaker_divisions.add(division)
@@ -370,6 +375,34 @@ def _record_standings(year, catalog, careers, teams, profile_ids=None):
                         )
 
 
+def _name_clues(catalog, person, first, last):
+    def initial(name):
+        letter = normalize("NFKD", name.lstrip())[:1]
+        return letter.upper() if letter.isascii() and letter.isalpha() else None
+
+    first, last = initial(first), initial(last)
+    for key, label, letter in (("first_initial", "First name", first), ("last_initial", "Last name", last)):
+        if letter:
+            catalog.add(f"{key}:{letter}", f"{label} starts with {letter}", person, topic=key)
+    if first and first == last:
+        catalog.add("matching_initials", "First and last name start with the same letter", person)
+
+
+def _attendance_clues(catalog, person, attended):
+    semesters = Counter(day.year * 2 + (day.month >= 8) for day in attended.values())
+    years = Counter(day.year for day in attended.values())
+    for key, period, counts, thresholds in (
+        ("attendance_semester", "in one semester", semesters, (3, 5, 8, 10)),
+        ("attendance_year", "in one calendar year", years, (6, 10, 15, 20)),
+        ("attendance_career", "in their debate career", {0: len(attended)}, (10, 20, 30, 50, 75, 100)),
+    ):
+        for threshold in thresholds:
+            occurrences = [period_id for period_id, count in counts.items() if count > threshold]
+            if occurrences:
+                catalog.add(f"{key}:{threshold}", f"Attended more than {threshold} tournaments {period}",
+                            person, topic=key, occurrences=occurrences)
+
+
 def _career_clues(catalog, person, career, schools):
     for school in career.schools:
         catalog.add(
@@ -427,20 +460,21 @@ def _record_round_attendance(day, careers, aliases, teams):
     rounds = visible_canonical_rounds(
         Round.objects.filter(tournament__date__lte=day).exclude(victor__in=(Round.UNKNOWN, Round.BYE))
     )
-    entries = rounds.values_list("tournament_id", "gov_id").union(
-        rounds.values_list("tournament_id", "opp_id")
+    entries = rounds.values_list("tournament_id", "gov_id", "tournament__date").union(
+        rounds.values_list("tournament_id", "opp_id", "tournament__date")
     )
-    for tournament_id, team_id in entries.iterator():
+    for tournament_id, team_id, event_day in entries.iterator():
         for pk in teams.get(team_id, ()):
-            careers[aliases[pk]].attended_tournaments.add(tournament_id)
+            careers[aliases[pk]].attended_tournaments[tournament_id] = event_day
 
 
 def load_catalog(day, progress_topics=(), review_guesses=None):
     """Load competition records, optionally limited to the people in a completed square's guess history."""
     year = day.year - (day.month < 8)
     schools = _schools()
-    aliases, careers, affiliations = _profiles(year, schools)
-    catalog = Catalog(aliases, progress={topic: {} for topic in progress_topics})
+    catalog = Catalog({}, progress={topic: {} for topic in progress_topics})
+    careers, affiliations = _profiles(year, schools, catalog)
+    aliases = catalog.aliases
     profile_ids = None
     if review_guesses is not None:
         review_people = {aliases.get(guess.get("debater_id"), guess["person"]) for guess in review_guesses}
@@ -461,6 +495,7 @@ def load_catalog(day, progress_topics=(), review_guesses=None):
     cutoff = _years_before(day, DEBATER_ACTIVITY_YEARS)
     for person, career in careers.items():
         _career_clues(catalog, person, career, schools)
+        _attendance_clues(catalog, person, career.attended_tournaments)
         catalog.rarity[person] = rarity_score(
             year - (career.latest_season or year), sum(career.points.values()), career.prestige,
             max(0, (career.latest_season or year) - (career.first_season or year)),

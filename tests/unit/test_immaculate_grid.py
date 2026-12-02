@@ -8,7 +8,7 @@ from core.utils.immaculate_grid.boards import (
     MAXIMUM_ANSWERS, MAXIMUM_CLUE_ANSWERS, NoCompatibleBoard, build_board, cooldowns,
     answer_rarities, game_date, pair_key, scale_scores,
 )
-from core.utils.immaculate_grid.catalog import Catalog, Clue, rarity_score
+from core.utils.immaculate_grid.catalog import Catalog, Clue, _attendance_clues, rarity_score
 from core.utils.immaculate_grid.rarities import rarity_tier
 
 
@@ -87,18 +87,35 @@ def test_rejects_overly_broad_clues_and_intersections():
         build_board(day, _catalog(MAXIMUM_ANSWERS + 1), [])
 
 
-def test_host_and_event_quarterfinal_clues_count_as_one_kind():
-    day = date(2026, 11, 18)
-    repeated = ("host:1:8", "host:2:8", "host:3:8", "event:Nationals:8", "SOTY:10", "school:9", "partner:d1")
-    with pytest.raises(NoCompatibleBoard):
-        build_board(day, _catalog(15, keys=repeated), [])
+@pytest.mark.parametrize("second_partner", ["partner:d2", "partner_school:2"])
+def test_board_allows_one_partnership_per_axis_and_repeated_placement_kind(second_partner):
+    keys = ("host:1:8", "event:Nationals:8", "SOTY:10", "school:9", "partner:d1", second_partner)
+    catalog = _catalog(15, keys=keys)
+    board = build_board(date(2026, 11, 18), catalog, [], seed=0)
+    axes = [[catalog.clues[clue["key"]].kind for clue in axis] for axis in (board.rows, board.columns)]
+    assert all(sum(kind in {"partner", "partner_school"} for kind, _ in axis) == 1 for axis in axes)
+    assert any(axis.count(("placement", "8")) == 2 for axis in axes)
+    assert all(len(set(axis)) >= 2 for axis in axes)
 
-    catalog = _catalog(15, keys=(*repeated, "host:4:2", "speaker:5:5", "first:2024"))
-    board = build_board(day, catalog, [])
-    rows = {catalog.clues[clue["key"]].kind for clue in board.rows}
-    columns = {catalog.clues[clue["key"]].kind for clue in board.columns}
-    assert len(rows) == len(columns) == 3
-    assert len(rows | columns) >= 4
+
+def test_board_still_requires_at_least_four_types():
+    keys = ("host:1:8", "event:Nationals:8", "host:3:8", "host:4:8", "SOTY:10", "partner:d1")
+    with pytest.raises(NoCompatibleBoard):
+        build_board(date(2026, 11, 18), _catalog(15, keys=keys), [])
+
+
+def test_attendance_thresholds_keep_semesters_years_and_careers_separate():
+    dates = {i: date(2025, 2, i + 1) for i in range(6)}
+    dates.update({i + 6: date(2025, 9, i + 1) for i in range(5)})
+    catalog = Catalog({})
+    _attendance_clues(catalog, "d1", dates)
+    assert catalog.clues["attendance_semester:3"].frequency("d1") == 2
+    assert catalog.clues["attendance_semester:5"].frequency("d1") == 1
+    assert "attendance_semester:8" not in catalog.clues
+    assert catalog.clues["attendance_year:10"].people == {"d1"}
+    assert catalog.clues["attendance_career:10"].people == {"d1"}
+    assert "attendance_year:15" not in catalog.clues
+    assert "attendance_career:20" not in catalog.clues
 
 
 def test_rarity_rises_with_older_results_fewer_points_and_less_prestige():

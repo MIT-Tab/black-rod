@@ -84,6 +84,7 @@
                 <div>
                     <span>Solved</span>
                     <strong>{{ solved }}/9</strong>
+                    {% if given_up %}<small>{{ given_up }} given up</small>{% endif %}
                 </div>
                 <div>
                     <span>Guesses</span>
@@ -101,10 +102,16 @@
             <div class="immaculate-feedback" aria-live="polite">
                 {% for message in messages %}<p class="mb-1">{{ message }}</p>{% endfor %}
                 {% if finished %}
-                    <p class="mb-1">You solved every square!</p>
+                    {% if given_up %}
+                        <p class="mb-1">Grid complete.</p>
+                    {% else %}
+                        <p class="mb-1">You solved every square!</p>
+                    {% endif %}
                 {% elif not messages and latest_guess %}
                     {% if latest_guess.score is None %}
                         <p class="mb-1">Incorrect guess for that square.</p>
+                    {% elif latest_guess.score == 0 %}
+                        <p class="mb-1">You gave up that square. {{ latest_guess.name }} was a valid answer.</p>
                     {% else %}
                         <p class="mb-1">{{ latest_guess.name }} earned {{ latest_guess.score }} rarity points.</p>
                     {% endif %}
@@ -147,7 +154,7 @@
                         {% csrf_token %}
                         <input name="day" type="hidden" value="{{ day|date:'Y-m-d' }}">
                         <input name="board" type="hidden" value="{{ board_id }}">
-                        <input name="attempts" type="hidden" value="{{ attempts }}">
+                        <input name="attempts" type="hidden" value="{{ moves }}">
                         <input name="cell" type="hidden">
                         <input name="debater" type="hidden">
                         <div class="modal-header">
@@ -181,6 +188,15 @@
                         </div>
                     </form>
                 </dialog>
+            {% endif %}
+            {% if not finished %}
+                <form id="immaculate-give-up" method="post" action="{{ guess_url }}">
+                    {% csrf_token %}
+                    <input name="day" type="hidden" value="{{ day|date:'Y-m-d' }}">
+                    <input name="board" type="hidden" value="{{ board_id }}">
+                    <input name="attempts" type="hidden" value="{{ moves }}">
+                    <input name="give_up" type="hidden" value="1">
+                </form>
             {% endif %}
             {% if not infinite %}
                 <section class="mt-4" aria-labelledby="grid-leaders">
