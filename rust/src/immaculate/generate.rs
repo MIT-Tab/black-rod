@@ -458,6 +458,125 @@ mod tests {
     use super::*;
 
     #[test]
+    fn cooldown_boundaries_include_the_last_day_and_ignore_pair_order() {
+        let date = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        let clue = |key: &str| Clue {
+            key: key.to_owned(),
+            label: key.to_owned(),
+            subject: None,
+        };
+        let history = [
+            (21, "school", "partner"),
+            (100, "season", "host"),
+            (101, "soty", "toty"),
+        ]
+        .map(|(days, row, column)| HistoryBoard {
+            date: date - chrono::Days::new(days),
+            rows: vec![clue(row)],
+            columns: vec![clue(column)],
+        });
+        let (clues, pairs) = cooldowns(date, &history);
+        assert_eq!(clues, HashSet::from(["school", "partner"]));
+        assert_eq!(
+            pairs,
+            HashSet::from([("partner", "school"), ("host", "season")])
+        );
+        assert_eq!(pair("school", "partner"), pair("partner", "school"));
+    }
+
+    fn catalog(overlap: usize, recent: usize, scores: [f64; 2]) -> Catalog {
+        let mut catalog = Catalog::default();
+        let keys = [
+            "host:1:8",
+            "event:Nationals:9",
+            "SOTY:10",
+            "school:9",
+            "partner:d1",
+            "attendance_career:10",
+        ];
+        for index in 0..overlap {
+            let id = format!("d{}", index + 10);
+            catalog
+                .rarity
+                .insert(id.clone(), scores.get(index).copied().unwrap_or(1.0));
+            if index < recent {
+                catalog.recent.insert(id.clone());
+            }
+            for key in keys {
+                catalog.plain(key.into(), key.into(), None, &id, []);
+            }
+        }
+        for (index, key) in keys.into_iter().enumerate() {
+            let id = format!("d{}", index + 1000);
+            catalog.recent.insert(id.clone());
+            catalog.rarity.insert(id.clone(), 10.0);
+            catalog.plain(key.into(), key.into(), None, &id, []);
+        }
+        catalog
+    }
+
+    #[test]
+    fn generation_rejects_incomplete_intersections_and_sets_floors_for_top_answers() {
+        let date = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+        for (overlap, recent, scores) in [
+            (14, 10, [20., 15.]),
+            (15, 9, [20., 15.]),
+            (101, 101, [20., 15.]),
+            (15, 10, [19.9, 19.]),
+            (15, 10, [30., 14.9]),
+        ] {
+            assert!(
+                build(date, catalog(overlap, recent, scores), &[], None).is_none(),
+                "overlap {overlap}, recent {recent}, scores {scores:?}"
+            );
+        }
+        let board = build(date, catalog(15, 10, [20., 15.]), &[], None).unwrap();
+        let repeat = build(date, catalog(15, 10, [20., 15.]), &[], None).unwrap();
+        assert_eq!(board.answers, repeat.answers);
+        assert_eq!(
+            board
+                .rows
+                .iter()
+                .chain(&board.columns)
+                .map(|clue| &clue.key)
+                .collect::<Vec<_>>(),
+            repeat
+                .rows
+                .iter()
+                .chain(&repeat.columns)
+                .map(|clue| &clue.key)
+                .collect::<Vec<_>>(),
+        );
+        for cell in &board.answers {
+            assert_eq!(cell.len(), 15);
+            assert_eq!((cell["d10"], cell["d11"], cell["d12"]), (35, 25, 1));
+        }
+        let history = [HistoryBoard {
+            date,
+            rows: board.rows,
+            columns: board.columns,
+        }];
+        assert!(
+            build(
+                date + chrono::Days::new(100),
+                catalog(15, 10, [20., 15.]),
+                &history,
+                None
+            )
+            .is_none()
+        );
+        assert!(
+            build(
+                date + chrono::Days::new(101),
+                catalog(15, 10, [20., 15.]),
+                &history,
+                None
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
     fn board_allows_two_partnerships_and_a_repeated_type() {
         let keys = [
             "partner:d1",

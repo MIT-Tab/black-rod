@@ -1,6 +1,9 @@
-use std::sync::{
-    Arc,
-    atomic::{AtomicUsize, Ordering},
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
 };
 
 use axum::{Json, Router, http::StatusCode, routing::get};
@@ -8,9 +11,9 @@ use black_rod::{Live, app};
 use scraper::{Html, Selector};
 use serde_json::{Value, json};
 use sqlx::AnyPool;
-use tokio::{net::TcpListener, task::JoinHandle};
+use tokio::{net::TcpListener, sync::Notify, task::JoinHandle, time::timeout};
 
-use crate::support::{self, profile, school};
+use crate::support::{self, Browser, profile, school};
 
 struct Source {
     url: String,
@@ -122,7 +125,10 @@ async fn live_awards_use_reviewed_affiliations_and_cache_provisional_results() {
     let (_directory, pool) = support::sqlite_fixture().await;
     let event = LiveEvent::new(&pool).await;
     let source = Source::serve(event.payload(true)).await;
-    let app = source.app(&pool);
+    let mut database = pool.connect_options().database_url.clone();
+    database.query_pairs_mut().clear().append_pair("mode", "ro");
+    let read_only = AnyPool::connect(database.as_str()).await.unwrap();
+    let app = source.app(&read_only);
     let before: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_toty WHERE season='2026'")
         .fetch_one(&pool)
         .await
@@ -230,4 +236,160 @@ async fn live_standings_exclude_unsanctioned_and_hybrid_team_results() {
     let hybrid = live_page(&source.app(&pool)).await;
     assert!(live_markers(&hybrid, "toty").is_empty());
     assert!(!live_markers(&hybrid, "soty").is_empty());
+}
+
+#[tokio::test]
+async fn live_club_points_cap_existing_totals_and_follow_canonical_school_eligibility() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let event = LiveEvent::new(&pool).await;
+    let [returning, _] = event.debaters;
+    sqlx::query(
+        "INSERT INTO core_qual(season,debater_id,qual_type,points,place,tied)
+        VALUES ('2026',$1,0,-1,-1,FALSE)",
+    )
+    .bind(returning)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_qualpoints(season,debater_id,points) VALUES ('2026',$1,58)")
+        .bind(returning)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut payload = event.payload(true);
+    payload["team_results"][0]["place"] = json!(1);
+    payload["tournament"]["host_school"]["name"] = Value::Null;
+    let source = Source::serve(payload.clone()).await;
+    let provisional = live_page(&source.app(&pool)).await;
+    let labels = live_markers(&provisional, "coty");
+    for points in ["86", "72", "66", "14", "20"] {
+        assert!(
+            labels.iter().any(|label| label == points),
+            "Missing {points} in {labels:?}"
+        );
+    }
+    assert!(labels.iter().any(|label| label.starts_with("Fixture Bell")));
+    assert!(
+        !labels
+            .iter()
+            .any(|label| label.starts_with("Fixture Albright"))
+    );
+    assert!(
+        live_markers(&provisional, "toty")
+            .iter()
+            .any(|label| label.ends_with("Coverage Pending Invitational"))
+    );
+    assert_eq!(
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT (SELECT COUNT(*) FROM core_coty),(SELECT COUNT(*) FROM core_qual)"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        (0, 1)
+    );
+
+    sqlx::query("UPDATE core_school SET included_in_oty=FALSE WHERE id=$1")
+        .bind(event.school)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let eligible_feed = school(&pool, "Unreviewed Eligible Campus").await;
+    let people = payload["team_results"][0]["team"]["debaters"]
+        .as_array_mut()
+        .unwrap();
+    for person in people {
+        person["school"] = json!({"apda_id":eligible_feed,"name":"Unreviewed Eligible Campus"});
+    }
+    payload["speaker_results"][0]["debater"] =
+        payload["team_results"][0]["team"]["debaters"][0].clone();
+    let source = Source::serve(payload).await;
+    let excluded = live_page(&source.app(&pool)).await;
+    for board in ["toty", "soty", "coty"] {
+        assert!(live_markers(&excluded, board).is_empty(), "{board}");
+    }
+}
+
+#[tokio::test]
+async fn an_in_flight_result_cannot_repopulate_live_standings_after_rankings_are_committed() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let event = LiveEvent::new(&pool).await;
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let address = format!("http://{}", listener.local_addr().unwrap());
+    let mut early = event.payload(true);
+    early["source_url"] = json!(address);
+    early["tournament"]["host_school"]["name"] = json!("Older Source Label");
+    let mut updated = early.clone();
+    updated["tournament"]["host_school"]["name"] = json!("Updated Source Label");
+    let entered = Arc::new(Notify::new());
+    let release = Arc::new(Notify::new());
+    let requests = Arc::new(AtomicUsize::new(0));
+    let source = {
+        let entered = Arc::clone(&entered);
+        let release = Arc::clone(&release);
+        let observed = Arc::clone(&requests);
+        let router = Router::new().route(
+            "/api/live-results",
+            get(move || async move {
+                if observed.fetch_add(1, Ordering::Relaxed) == 0 {
+                    entered.notify_one();
+                    release.notified().await;
+                    Json(early)
+                } else {
+                    Json(updated)
+                }
+            }),
+        );
+        let server = tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
+        Source {
+            url: address,
+            requests,
+            server,
+        }
+    };
+    let app = source.app(&pool);
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let old_app = app.clone();
+    let in_flight = tokio::spawn(async move { live_page(&old_app).await });
+    timeout(Duration::from_secs(5), entered.notified())
+        .await
+        .unwrap();
+    let recomputed = admin
+        .submit(
+            &app,
+            "/core/rankings-recompute/",
+            &[("season", "2026"), ("ranking_type", "coty")],
+        )
+        .await;
+    assert_eq!(recomputed.0, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_str::<Value>(&recomputed.2).unwrap()["success"],
+        true
+    );
+    release.notify_one();
+    let appeared = timeout(Duration::from_secs(5), in_flight)
+        .await
+        .unwrap()
+        .unwrap();
+    assert!(
+        live_markers(&appeared, "toty")
+            .iter()
+            .any(|label| label.ends_with("Older Source Label"))
+    );
+    for _ in 0..2 {
+        let markup = live_page(&app).await;
+        let markers = live_markers(&markup, "toty");
+        assert!(
+            markers
+                .iter()
+                .any(|label| label.ends_with("Updated Source Label"))
+        );
+        assert!(
+            !markers
+                .iter()
+                .any(|label| label.ends_with("Older Source Label"))
+        );
+    }
+    assert_eq!(source.requests.load(Ordering::Relaxed), 2);
 }

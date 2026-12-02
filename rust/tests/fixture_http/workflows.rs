@@ -404,7 +404,9 @@ async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access
         .unwrap();
     let base = format!("http://{}/", listener.local_addr().unwrap());
     let can_view = Arc::new(AtomicBool::new(true));
+    let linked_account = Arc::new(AtomicBool::new(true));
     let provider_access = Arc::clone(&can_view);
+    let provider_account = Arc::clone(&linked_account);
     let provider = Router::new().route("/oauth/token", post(
         |Form(fields): Form<std::collections::HashMap<String,String>>| async move {
             assert_eq!(fields["code"], "fixture-code");
@@ -415,8 +417,12 @@ async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access
     )).route("/oauth/me/", get(move |headers: HeaderMap| async move {
         assert_eq!(headers[header::AUTHORIZATION], "Bearer fixture-token");
         let roles = if provider_access.load(Ordering::Relaxed) { vec!["private_side_viewer"] } else { Vec::new() };
-        Json(json!({"ID":77777,"user_nicename":"tab","user_email":"tab@example.invalid",
-                    "display_name":"Fixture Staff","user_roles":roles}))
+        let (id, name, email, display) = if provider_account.load(Ordering::Relaxed) {
+            (77777, "tab", "tab@example.invalid", "Fixture Staff")
+        } else {
+            (77778, "new-member", "new-member@example.invalid", "New Member")
+        };
+        Json(json!({"ID":id,"user_nicename":name,"user_email":email,"display_name":display,"user_roles":roles}))
     }));
     let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
     let oauth = black_rod::OAuth::new(
@@ -434,8 +440,18 @@ async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access
         cookie: format!("csrftoken={token}"),
         csrf: token.to_owned(),
     };
-    for (remember, allowed) in [(false, true), (true, false)] {
+    for (remember, allowed, linked) in [
+        (false, true, true),
+        (true, false, true),
+        (false, true, false),
+    ] {
         can_view.store(allowed, Ordering::Relaxed);
+        linked_account.store(linked, Ordering::Relaxed);
+        let next = if linked {
+            "/admin/"
+        } else {
+            "/accounts/email/"
+        };
         let (status, headers, _) = client
             .submit(
                 &router,
@@ -443,7 +459,7 @@ async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access
                 &[
                     ("provider", "apdaonline"),
                     ("remember", if remember { "on" } else { "" }),
-                    ("next", "/admin/"),
+                    ("next", next),
                 ],
             )
             .await;
@@ -472,14 +488,14 @@ async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access
         )
         .await;
         assert_eq!(status, StatusCode::FOUND);
-        assert_eq!(headers[header::LOCATION], "/admin/");
+        assert_eq!(headers[header::LOCATION], next);
         let (session, details) = cookie(&headers, "sessionid").unwrap();
         assert_eq!(details.contains("Max-Age=2592000"), remember);
         assert_eq!(
             support::send(
                 &router,
                 "GET",
-                "/admin/",
+                next,
                 &[("cookie", &format!("sessionid={session}"))],
                 ""
             )
@@ -487,14 +503,18 @@ async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access
             .0,
             StatusCode::OK
         );
-        let access = sqlx::query_scalar::<_, i64>(
-            "SELECT COUNT(*) FROM core_user WHERE id=$1 AND can_view_private_videos",
-        )
-        .bind(user)
-        .fetch_one(&pool)
-        .await
-        .unwrap();
+        let (owner, access, name) = sqlx::query_as::<_, (i64, i64, String)>(
+            "SELECT CAST(u.id AS BIGINT),CAST(CASE WHEN u.can_view_private_videos THEN 1 ELSE 0 END AS BIGINT),u.username
+             FROM core_user u JOIN socialaccount_socialaccount s ON s.user_id=u.id
+             WHERE s.provider='apdaonline' AND s.uid=$1",
+        ).bind(if linked { "77777" } else { "77778" }).fetch_one(&pool).await.unwrap();
         assert_eq!(access, i64::from(allowed));
+        if linked {
+            assert_eq!(owner, user);
+        } else {
+            assert_ne!(owner, user);
+            assert_eq!(name, "new-member");
+        }
     }
     let local = support::create_user(&pool, "local-video-access").await;
     sqlx::query("UPDATE core_user SET can_view_private_videos=TRUE WHERE id=$1")
@@ -747,14 +767,15 @@ async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
         "INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,
         import_key,import_origin,metadata,round_label,stage)
         VALUES (1,1,6719,6641,$1,'','','{}','R1','prelim'),
-               (2,3,6719,6641,$1,'','','{}','Forfeit','prelim')",
+               (2,3,6719,6641,$1,'','','{}','Forfeit','prelim'),
+               (3,7,6719,6641,$1,'','','{}','Bye','prelim')",
     )
     .bind(event)
     .execute(&pool)
     .await
     .unwrap();
 
-    let router = support::router(pool);
+    let router = support::router(pool.clone());
     let (browser, _) = Browser::signin(&router, false, "/").await;
     let path = "/core/elo/";
     assert_eq!(
@@ -813,6 +834,39 @@ async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(rankings(&body), computed);
 
+    let school = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(host_id AS BIGINT) FROM core_tournament WHERE id=$1",
+    )
+    .bind(event)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let novice = support::tournament(&pool, "Native Novice Invitational", school).await;
+    sqlx::query("UPDATE core_tournament SET season='2026',qual_type=9 WHERE id=$1")
+        .bind(novice)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,import_key,
+        import_origin,metadata,round_label,stage) VALUES (1,1,6719,6641,$1,'','','{}','Novice 1','prelim')")
+        .bind(novice).execute(&pool).await.unwrap();
+    for team in [6719_i64, 6641] {
+        sqlx::query("INSERT INTO core_roundstats (speaks,ranks,debater_id,round_id,metadata,score_index,source_status,stage)
+            SELECT 27,1,m.debater_id,r.id,'{}',1,'','prelim'
+            FROM core_round r JOIN core_team_debaters m ON m.team_id=$2
+            WHERE r.tournament_id=$1 AND r.round_number=1 ORDER BY m.debater_id LIMIT 1")
+            .bind(event).bind(team).execute(&pool).await.unwrap();
+    }
+    let invalidated = browser
+        .submit(&router, "/core/admin/elo-cache/invalidate/", &[])
+        .await;
+    assert_eq!(invalidated.0, StatusCode::FOUND);
+    let filtered = browser.submit(&router, path, &controls).await;
+    assert_eq!(filtered.0, StatusCode::OK);
+    let filtered_rankings = rankings(&filtered.2);
+    assert_eq!(filtered_rankings.len(), 2);
+    assert!(filtered_rankings.iter().all(|(rounds, _)| *rounds == 1));
+
     let mut invalid = controls;
     for (name, value) in &mut invalid {
         match *name {
@@ -835,7 +889,7 @@ async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
     );
     let (status, _, body) = browser.get(&router, path).await;
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(rankings(&body), computed);
+    assert_eq!(rankings(&body), filtered_rankings);
 }
 
 async fn preview_school_import(

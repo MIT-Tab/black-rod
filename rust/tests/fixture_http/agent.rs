@@ -346,6 +346,34 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
             .bind(person).bind(historic).execute(&pool).await.unwrap();
     }
 
+    let ballots = tournament(&pool, "Ballot Merge Test", campus).await;
+    let mut sides = [0; 2];
+    for (index, members) in [[first, second], [partner_a, partner_b]]
+        .into_iter()
+        .enumerate()
+    {
+        let team = sqlx::query_scalar::<_, i64>("INSERT INTO core_team (name,short_name,synthetic) VALUES ($1,'',FALSE) RETURNING CAST(id AS BIGINT)")
+            .bind(format!("Ballot side {index}")).fetch_one(&pool).await.unwrap();
+        sides[index] = team;
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2),($1,$3)")
+            .bind(team)
+            .bind(members[0])
+            .bind(members[1])
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let ballot = sqlx::query_scalar::<_, i64>("INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,import_key,import_origin,metadata,round_label,stage)
+        VALUES (1,1,$1,$2,$3,'','manual','{}','P1','prelim') RETURNING CAST(id AS BIGINT)").bind(sides[0]).bind(sides[1]).bind(ballots).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_roundstats (speaks,ranks,debater_role,debater_id,round_id,metadata,score_index,source_status,stage)
+        VALUES (30,1,'PM',$1,$3,'{}',1,'','prelim'),(29,2,'MG',$2,$3,'{}',1,'','prelim')")
+        .bind(first).bind(second).bind(ballot).execute(&pool).await.unwrap();
+    let stats = || async {
+        sqlx::query_as::<_, (i64, i64, i64, String, f64)>("SELECT CAST(id AS BIGINT),CAST(debater_id AS BIGINT),CAST(score_index AS BIGINT),debater_role,CAST(speaks AS DOUBLE PRECISION)
+            FROM core_roundstats WHERE round_id=$1 ORDER BY id").bind(ballot).fetch_all(&pool).await.unwrap()
+    };
+    let prior_scores = stats().await;
+
     let router = support::router(pool.clone());
     let source = format!("records/debaters/{second}/");
     let target = format!("records/debaters/{first}/");
@@ -370,6 +398,13 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
     let merged = request(&router, "batches/", Some(&change), StatusCode::OK).await;
     request(&router, &source, None, StatusCode::NOT_FOUND).await;
     assert_eq!(
+        stats().await,
+        [
+            (prior_scores[0].0, first, 1, "PM".into(), 30.),
+            (prior_scores[1].0, first, 2, "MG".into(), 29.)
+        ]
+    );
+    assert_eq!(
         points().await,
         [("2025".into(), first, 12.), ("2026".into(), first, 16.)]
     );
@@ -388,6 +423,7 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
     let undo = format!("batches/{}/undo/", merged["id"]);
     let revert = json!({"request_id":Uuid::new_v4(),"reason":"Restore the ranking fixture"});
     request(&router, &undo, Some(&revert), StatusCode::OK).await;
+    assert_eq!(stats().await, prior_scores);
     assert_eq!(points().await, before_points);
     assert_eq!(
         request(&router, &source, None, StatusCode::OK).await,
