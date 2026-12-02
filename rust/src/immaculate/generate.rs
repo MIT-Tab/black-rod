@@ -10,6 +10,7 @@ use super::{
 
 const CATEGORY_COOLDOWN: i64 = 21;
 const PAIR_COOLDOWN: i64 = 100;
+const INITIAL_PREFERENCE_INTERVAL: u128 = 32;
 const POINT_CURVE: &[(f64, f64)] = &[
     (0.0, 0.0),
     (25.0, 30.0),
@@ -321,6 +322,7 @@ fn choose<'a>(
     catalog: &'a Catalog,
     neighbors: HashMap<&'a str, HashSet<&'a str>>,
     rng: &mut PythonRandom,
+    prefer_initials: bool,
 ) -> Option<(Triple<'a>, Triple<'a>)> {
     let mut keys: Vec<_> = neighbors
         .iter()
@@ -329,6 +331,15 @@ fn choose<'a>(
         .collect();
     keys.sort_unstable();
     rng.shuffle(&mut keys);
+    if prefer_initials {
+        // Keep the shuffled order within each group and leave every clue eligible.
+        keys.sort_by_key(|key| {
+            !matches!(
+                catalog.clues[*key].kind().0,
+                "first_initial" | "last_initial" | "matching_initials"
+            )
+        });
+    }
     let order: HashMap<_, _> = keys
         .iter()
         .enumerate()
@@ -414,7 +425,9 @@ pub(super) fn build(
         || PythonRandom::string(&format!("black-rod-immaculate-grid:{date}")),
         PythonRandom::integer,
     );
-    let (rows, columns) = choose(&catalog, links, &mut seed)?;
+    // Infinite boards use random seeds, so a fixed share receives the preference.
+    let prefer_initials = practice.is_some_and(|id| id.is_multiple_of(INITIAL_PREFERENCE_INTERVAL));
+    let (rows, columns) = choose(&catalog, links, &mut seed, prefer_initials)?;
     let answers: Vec<_> = rows
         .iter()
         .flat_map(|row| {
@@ -457,16 +470,7 @@ pub(super) fn build(
 mod tests {
     use super::*;
 
-    #[test]
-    fn board_allows_two_partnerships_and_a_repeated_type() {
-        let keys = [
-            "partner:d1",
-            "partner:d2",
-            "host:1:8",
-            "event:Nationals:8",
-            "SOTY:10",
-            "school:9",
-        ];
+    fn catalog_with_shared_answers(keys: &[&str]) -> Catalog {
         let mut catalog = Catalog::default();
         for index in 0..15 {
             let person = format!("d{}", index + 10);
@@ -474,15 +478,28 @@ mod tests {
             catalog
                 .rarity
                 .insert(person.clone(), 30.0 + f64::from(index));
-            for key in keys {
+            for &key in keys {
                 catalog.plain(key.into(), key.into(), None, &person, []);
             }
         }
-        for (index, key) in keys.into_iter().enumerate() {
+        for (index, &key) in keys.iter().enumerate() {
             let person = format!("d{}", index + 50);
             catalog.rarity.insert(person.clone(), 20.0);
             catalog.plain(key.into(), key.into(), None, &person, []);
         }
+        catalog
+    }
+
+    #[test]
+    fn board_allows_two_partnerships_and_a_repeated_type() {
+        let catalog = catalog_with_shared_answers(&[
+            "partner:d1",
+            "partner:d2",
+            "host:1:8",
+            "event:Nationals:8",
+            "SOTY:10",
+            "school:9",
+        ]);
         let date = "2026-12-02".parse().unwrap();
         let board = build(date, catalog, &[], Some(0)).unwrap();
         assert!([&board.rows, &board.columns].iter().any(|axis| {
@@ -500,6 +517,32 @@ mod tests {
             );
         }
         assert!(board.answers.iter().all(|square| square.len() == 15));
+    }
+
+    #[test]
+    fn some_infinite_seeds_prefer_initial_clues() {
+        let keys = [
+            "partner:d1",
+            "host:1:8",
+            "SOTY:10",
+            "school:9",
+            "speaker:2:8",
+            "latest:2024",
+            "first_initial:L",
+        ];
+        let date = "2026-12-02".parse().unwrap();
+        // Both seeds shuffle the initial clue to the end of the non-partner clues.
+        for (seed, expects_initial) in [(1, false), (608, true)] {
+            let board = build(date, catalog_with_shared_answers(&keys), &[], Some(seed)).unwrap();
+            assert_eq!(
+                board
+                    .rows
+                    .iter()
+                    .chain(&board.columns)
+                    .any(|clue| clue.key == "first_initial:L"),
+                expects_initial
+            );
+        }
     }
 
     #[test]
