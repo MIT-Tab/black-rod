@@ -3,8 +3,11 @@ use super::*;
 #[test]
 fn team_awards_boundaries_and_ghost_places() {
     for (teams, place, ghost, expected) in [
+        (6, 1, false, 0.0),
         (7, 1, false, 0.0),
         (8, 1, false, 8.0),
+        (10, 1, false, 8.0),
+        (10, 2, false, 4.0),
         (10, 3, false, 0.0),
         (15, 2, false, 4.0),
         (16, 1, false, 12.0),
@@ -26,9 +29,14 @@ fn team_awards_boundaries_and_ghost_places() {
         (72, 9, true, 3.5),
         (72, 17, false, 0.0),
         (72, 33, true, 0.75),
+        (75, 1, false, 19.0),
+        (75, 5, false, 3.5),
+        (75, 10, false, 0.75),
         (71, 5, true, 7.5),
         (71, 5, false, 3.0),
         (80, -1, true, 0.0),
+        (80, 6, false, 4.0),
+        (80, 10, false, 1.5),
     ] {
         assert_eq!(
             team_points_for_size(teams, place, ghost),
@@ -41,8 +49,10 @@ fn team_awards_boundaries_and_ghost_places() {
 #[test]
 fn speaker_awards_preserve_place_arithmetic() {
     for (teams, place, expected) in [
+        (6, 1, 0.0),
         (7, 1, 0.0),
         (8, 1, 8.0),
+        (10, 1, 8.0),
         (10, 3, 3.0),
         (16, 2, 9.5),
         (24, 1, 13.0),

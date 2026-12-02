@@ -12,6 +12,7 @@ use axum::{
 };
 use black_rod::{AppState, Live, app, migrations};
 use http_body_util::BodyExt;
+use scraper::{Html, Selector};
 use serde_json::Value;
 use sqlx::{AnyPool, Connection};
 use tower::ServiceExt;
@@ -286,6 +287,136 @@ async fn rank_tied_awards_in_a_fixed_number_of_queries(statements: &AtomicUsize)
     );
 }
 
+async fn doty_preview_is_read_only_and_keeps_the_same_query_count(statements: &AtomicUsize) {
+    let (directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    support::create_user(&pool, "doty-query-spectator").await;
+    let writer = support::router(pool.clone());
+    let (admin, _) = support::Browser::signin(&writer, false, "/").await;
+    let (spectator, _) =
+        support::Browser::signin_as(&writer, "doty-query-spectator", false, "/").await;
+    let database = format!(
+        "sqlite://{}?mode=ro",
+        directory.path().join("test.sqlite").display()
+    );
+    let reader = sqlx::any::AnyPoolOptions::new()
+        .max_connections(1)
+        .connect(&database)
+        .await
+        .unwrap();
+    let preview = app(AppState::new(reader.clone(), 2024)
+        .with_session_secret(support::SECRET.to_owned())
+        .with_release_root(&support::root()));
+    let (status, _, page) = admin.get(&preview, "/DOTY").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("No eligible DOTY results"));
+
+    let campus = support::school(&pool, "DOTY Query School").await;
+    let award_event = async |season: &str| {
+        let event = support::tournament(&pool, &format!("Query Open {season}"), campus).await;
+        sqlx::query("UPDATE core_tournament SET season=$1,num_teams=80 WHERE id=$2")
+            .bind(season)
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        event
+    };
+    let seed_speaker = async |index: usize, event: i64, season: &str| {
+        let debater = support::profile(
+            &pool,
+            &format!("DOTY Speaker{index:02}"),
+            campus,
+            Some(season),
+        )
+        .await;
+        sqlx::query(
+            "INSERT INTO core_speakerresult
+                (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+             VALUES ($1,$2,1,1,FALSE,TRUE,FALSE)",
+        )
+        .bind(event).bind(debater).execute(&pool).await.unwrap();
+        debater
+    };
+    let historic = award_event("2023").await;
+    let future = award_event("2030").await;
+    let first = seed_speaker(0, historic, "2023").await;
+    seed_speaker(1, future, "2030").await;
+    let options = Selector::parse("#doty-season option").unwrap();
+    let seasons = |html: &str| {
+        Html::parse_document(html)
+            .select(&options)
+            .map(|option| {
+                (
+                    option.attr("value").unwrap().to_owned(),
+                    option.attr("selected").is_some(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let (status, _, page) = admin.get(&preview, "/DOTY").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        seasons(&page),
+        [("2030".into(), true), ("2023".into(), false)]
+    );
+    award_event("2024").await;
+    let (status, _, page) = admin.get(&preview, "/DOTY?season=invalid").await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        seasons(&page),
+        [
+            ("2030".into(), false),
+            ("2024".into(), true),
+            ("2023".into(), false)
+        ]
+    );
+    assert!(page.contains("No eligible DOTY results"));
+
+    let path = "/DOTY?season=2023";
+    let (small, (status, _, page)) = measure(&reader, statements, admin.get(&preview, path)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(page.contains("DOTY Speaker00"));
+    let (denied, (status, _, _)) =
+        measure(&reader, statements, spectator.get(&preview, path)).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert!(
+        small >= denied + 4,
+        "a denied request should skip the season lookup and three standings queries"
+    );
+    for index in 2..15 {
+        let event = award_event("2023").await;
+        seed_speaker(index, event, "2023").await;
+    }
+    let (large, (status, _, page)) = measure(&reader, statements, admin.get(&preview, path)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(small > 0, "expect SQLx to report the preview queries");
+    assert_eq!(
+        large, small,
+        "DOTY query count should stay fixed at the larger field size"
+    );
+    let doc = Html::parse_document(&page);
+    for (proposal, slots) in [("combined", 6), ("separate_9", 9), ("separate_12", 12)] {
+        let rows = Selector::parse(&format!("#{proposal} tbody tr")).unwrap();
+        assert_eq!(doc.select(&rows).count(), 14);
+        let headings = Selector::parse(&format!("#{proposal} thead th")).unwrap();
+        assert_eq!(doc.select(&headings).count(), slots + 4);
+    }
+    for label in [
+        "Original: 6 combined markers",
+        "Alternative: 9 separate markers",
+        "Alternative: 12 separate markers",
+        "2023-24",
+        &format!("/core/debaters/{first}"),
+        &format!("/core/tournaments/{historic}"),
+    ] {
+        assert!(page.contains(label), "{label}");
+    }
+    let (status, _, tools) = admin.get(&preview, "/core/admin-tools/").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(tools.contains("href=\"/DOTY\""));
+}
+
 #[tokio::test]
 async fn standings_directories_and_result_entry_keep_database_queries_bounded() {
     // This integration test has its own process so unrelated SQLx events cannot affect the count.
@@ -336,4 +467,5 @@ async fn standings_directories_and_result_entry_keep_database_queries_bounded() 
     }
     import_results_within_the_query_budget(&statements).await;
     rank_tied_awards_in_a_fixed_number_of_queries(&statements).await;
+    doty_preview_is_read_only_and_keeps_the_same_query_count(&statements).await;
 }
