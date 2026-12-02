@@ -5,8 +5,7 @@ use scraper::{Html, Selector};
 use serde_json::{Value, json};
 use sqlx::AnyPool;
 
-use super::people::{profile, school};
-use crate::support::{self, Browser};
+use crate::support::{self, Browser, profile, school, tournament};
 
 const AUDIT: &str = "/core/admin/tournament-audit";
 const SPEAKERS: [&str; 4] = [
@@ -16,21 +15,6 @@ const SPEAKERS: [&str; 4] = [
     "Sam Member",
 ];
 const SLOTS: [&str; 4] = ["gov_1", "gov_2", "opp_1", "opp_2"];
-
-pub(super) async fn tournament(pool: &AnyPool, name: &str, host: i64) -> i64 {
-    sqlx::query_scalar(
-        "INSERT INTO core_tournament (name,manual_name,short_name,host_id,date,season,num_rounds,
-         num_teams,num_novice_teams,num_debaters,num_novice_debaters,qual,noty,soty,toty,
-         qual_type,autoqual_bar,name_suffix,online_qual_points)
-         VALUES ($1,$1,'',$2,'2025-10-12','2025',5,32,0,64,0,FALSE,FALSE,TRUE,TRUE,0,0,0,FALSE)
-         RETURNING CAST(id AS BIGINT)",
-    )
-    .bind(name)
-    .bind(host)
-    .fetch_one(pool)
-    .await
-    .unwrap()
-}
 
 async fn speakers(pool: &AnyPool, host: i64) -> [i64; 4] {
     let mut ids = [0; 4];

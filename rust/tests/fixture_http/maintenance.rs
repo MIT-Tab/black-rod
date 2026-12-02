@@ -3,11 +3,7 @@ use std::fs;
 use serde_json::{Value, json};
 use sqlx::AnyPool;
 
-use super::{
-    people::{profile, school},
-    tournament_audit::tournament,
-};
-use crate::support;
+use crate::support::{self, profile, school, tournament};
 
 #[tokio::test]
 async fn canonical_export_selects_current_results_and_preserves_related_identities() {

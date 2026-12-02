@@ -10,8 +10,7 @@ use serde_json::{Value, json};
 use sqlx::AnyPool;
 use tokio::{net::TcpListener, task::JoinHandle};
 
-use super::people::{profile, school};
-use crate::support;
+use crate::support::{self, profile, school};
 
 struct Source {
     url: String,

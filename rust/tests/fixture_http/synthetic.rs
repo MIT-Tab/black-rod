@@ -3,8 +3,7 @@ use scraper::{Html, Selector};
 use serde_json::Value;
 use sqlx::AnyPool;
 
-use super::people::{profile, school};
-use crate::support::{self, Browser};
+use crate::support::{self, Browser, profile, school};
 
 const SUGGESTIONS: &str = "/core/admin/synthetic-resolution-suggestions/";
 const CLEANUP: &str = "/core/admin/synthetic-cleanup/";

@@ -28,6 +28,8 @@ mod site_admin;
 mod speaker_positions;
 #[path = "fixture_http/speaks_statistics.rs"]
 mod speaks_statistics;
+#[path = "fixture_http/statistics.rs"]
+mod statistics;
 mod support;
 #[path = "fixture_http/synthetic.rs"]
 mod synthetic;

@@ -388,6 +388,10 @@ async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access
         routing::{get, post},
     };
     use serde_json::json;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
 
     let (_directory, pool) = support::sqlite_fixture().await;
     let user = support::create_staff(&pool).await;
@@ -399,6 +403,8 @@ async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access
         .await
         .unwrap();
     let base = format!("http://{}/", listener.local_addr().unwrap());
+    let can_view = Arc::new(AtomicBool::new(true));
+    let provider_access = Arc::clone(&can_view);
     let provider = Router::new().route("/oauth/token", post(
         |Form(fields): Form<std::collections::HashMap<String,String>>| async move {
             assert_eq!(fields["code"], "fixture-code");
@@ -406,10 +412,11 @@ async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access
             assert_eq!(fields["redirect_uri"], "http://127.0.0.1/accounts/apdaonline/login/callback/");
             Json(json!({"access_token":"fixture-token","refresh_token":"fixture-refresh","expires_in":60}))
         }
-    )).route("/oauth/me/", get(|headers: HeaderMap| async move {
+    )).route("/oauth/me/", get(move |headers: HeaderMap| async move {
         assert_eq!(headers[header::AUTHORIZATION], "Bearer fixture-token");
+        let roles = if provider_access.load(Ordering::Relaxed) { vec!["private_side_viewer"] } else { Vec::new() };
         Json(json!({"ID":77777,"user_nicename":"tab","user_email":"tab@example.invalid",
-                    "display_name":"Fixture Staff","user_roles":["private_side_viewer"]}))
+                    "display_name":"Fixture Staff","user_roles":roles}))
     }));
     let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
     let oauth = black_rod::OAuth::new(
@@ -427,61 +434,85 @@ async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access
         cookie: format!("csrftoken={token}"),
         csrf: token.to_owned(),
     };
-    let (status, headers, _) = client
-        .submit(
+    for (remember, allowed) in [(false, true), (true, false)] {
+        can_view.store(allowed, Ordering::Relaxed);
+        let (status, headers, _) = client
+            .submit(
+                &router,
+                "/auth/login/",
+                &[
+                    ("provider", "apdaonline"),
+                    ("remember", if remember { "on" } else { "" }),
+                    ("next", "/admin/"),
+                ],
+            )
+            .await;
+        assert_eq!(status, StatusCode::FOUND);
+        let authorization = url::Url::parse(headers[header::LOCATION].to_str().unwrap()).unwrap();
+        assert_eq!(authorization.path(), "/oauth/authorize");
+        assert!(authorization.as_str().starts_with(&base));
+        let state = authorization
+            .query_pairs()
+            .find(|(name, _)| name == "state")
+            .unwrap()
+            .1;
+        let pending = cookie(&headers, "sessionid").unwrap().0;
+        let callback =
+            format!("/accounts/apdaonline/login/callback/?code=fixture-code&state={state}");
+        let anonymous = support::send(&router, "GET", &callback, &[], "").await;
+        assert_eq!(anonymous.0, StatusCode::UNAUTHORIZED);
+        assert!(cookie(&anonymous.1, "sessionid").is_none());
+
+        let (status, headers, _) = support::send(
             &router,
-            "/auth/login/",
-            &[
-                ("provider", "apdaonline"),
-                ("remember", ""),
-                ("next", "/admin/"),
-            ],
+            "GET",
+            &callback,
+            &[("cookie", &format!("csrftoken={token}; sessionid={pending}"))],
+            "",
         )
         .await;
-    assert_eq!(status, StatusCode::FOUND);
-    let authorization = url::Url::parse(headers[header::LOCATION].to_str().unwrap()).unwrap();
-    assert_eq!(authorization.path(), "/oauth/authorize");
-    assert!(authorization.as_str().starts_with(&base));
-    let state = authorization
-        .query_pairs()
-        .find(|(name, _)| name == "state")
-        .unwrap()
-        .1;
-    let session = cookie(&headers, "sessionid").unwrap().0;
-    let callback = format!("/accounts/apdaonline/login/callback/?code=fixture-code&state={state}");
-    let anonymous = support::send(&router, "GET", &callback, &[], "").await;
-    assert_eq!(anonymous.0, StatusCode::UNAUTHORIZED);
-    assert!(cookie(&anonymous.1, "sessionid").is_none());
-
-    let (status, headers, _) = support::send(
-        &router,
-        "GET",
-        &callback,
-        &[("cookie", &format!("csrftoken={token}; sessionid={session}"))],
-        "",
-    )
-    .await;
-    assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(headers[header::LOCATION], "/admin/");
-    let (session, details) = cookie(&headers, "sessionid").unwrap();
-    assert!(!details.contains("Max-Age"));
-    let (status, _, _) = support::send(
-        &router,
-        "GET",
-        "/admin/",
-        &[("cookie", &format!("sessionid={session}"))],
-        "",
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK);
-    let access = sqlx::query_scalar::<_, i64>(
-        "SELECT COUNT(*) FROM core_user WHERE id=$1 AND can_view_private_videos",
-    )
-    .bind(user)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(access, 1);
+        assert_eq!(status, StatusCode::FOUND);
+        assert_eq!(headers[header::LOCATION], "/admin/");
+        let (session, details) = cookie(&headers, "sessionid").unwrap();
+        assert_eq!(details.contains("Max-Age=2592000"), remember);
+        assert_eq!(
+            support::send(
+                &router,
+                "GET",
+                "/admin/",
+                &[("cookie", &format!("sessionid={session}"))],
+                ""
+            )
+            .await
+            .0,
+            StatusCode::OK
+        );
+        let access = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM core_user WHERE id=$1 AND can_view_private_videos",
+        )
+        .bind(user)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(access, i64::from(allowed));
+    }
+    let local = support::create_user(&pool, "local-video-access").await;
+    sqlx::query("UPDATE core_user SET can_view_private_videos=TRUE WHERE id=$1")
+        .bind(local)
+        .execute(&pool)
+        .await
+        .unwrap();
+    Browser::signin_as(&router, "local-video-access", false, "/").await;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM core_user WHERE id=$1 AND can_view_private_videos"
+        )
+        .bind(local)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        1
+    );
     server.abort();
 }
 
@@ -548,8 +579,14 @@ async fn scheduling_workspace_uploads_versioned_inputs_and_retains_browser_outpu
     let snapshot: Value = serde_json::from_str(&body).unwrap();
     assert_eq!(snapshot["workspace"]["version"], previous + 1);
     assert_eq!(snapshot["workspace"]["summary"]["school_count"], 2);
+    assert_eq!(snapshot["workspace"]["summary"]["date_count"], 2);
+    assert_eq!(snapshot["workspace"]["summary"]["active_date_count"], 2);
     assert_eq!(snapshot["workspace"]["summary"]["scenario_count"], 1);
     assert_eq!(snapshot["workspace"]["schools_filename"], "schools.csv");
+    assert_eq!(
+        snapshot["workspace"]["settings"]["central_on_two_tournament_weekend_penalty"],
+        0
+    );
 
     let mut run = json!({"workspace_version":previous,"status":"completed",
         "settings_snapshot":{"max_workers":1},"result":{"best_seed":7,"best_penalty":123},
@@ -738,6 +775,20 @@ async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
         ("elo-higher_elo_win_share", "50"),
         ("elo-higher_elo_loss_share", "50"),
     ];
+    let (status, _, markup) = browser.get(&router, path).await;
+    assert_eq!(status, StatusCode::OK);
+    let form = scraper::Html::parse_document(&markup);
+    for (input, min, max, step) in [
+        ("elo-season_start", "2017", "2026", "1"),
+        ("elo-k_max", "5", "100", "5"),
+        ("elo-higher_elo_loss_share", "0", "100", "5"),
+    ] {
+        let select = scraper::Selector::parse(&format!("input[name='{input}']")).unwrap();
+        let control = form.select(&select).next().unwrap();
+        assert_eq!(control.attr("min"), Some(min));
+        assert_eq!(control.attr("max"), Some(max));
+        assert_eq!(control.attr("step"), Some(step));
+    }
     let rankings = |body: &str| {
         let page = scraper::Html::parse_document(body);
         let selector = scraper::Selector::parse("#elo-rankings-table tbody tr").unwrap();
@@ -758,6 +809,30 @@ async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
     assert!(computed.iter().all(|(rounds, _)| *rounds == 1));
     assert!(computed[..2].iter().all(|(_, rating)| *rating > 1500.0));
     assert!(computed[2..].iter().all(|(_, rating)| *rating < 1500.0));
+    let (status, _, body) = browser.get(&router, path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rankings(&body), computed);
+
+    let mut invalid = controls;
+    for (name, value) in &mut invalid {
+        match *name {
+            "elo-k_max" => *value = "42",
+            "elo-higher_elo_loss_share" => *value = "53",
+            _ => (),
+        }
+    }
+    let (status, _, body) = browser.submit(&router, path, &invalid).await;
+    assert_eq!(status, StatusCode::OK);
+    let form = scraper::Html::parse_document(&body);
+    let rejected = scraper::Selector::parse("input[aria-invalid='true']").unwrap();
+    let invalid_fields: std::collections::BTreeSet<_> = form
+        .select(&rejected)
+        .map(|field| field.attr("name").unwrap())
+        .collect();
+    assert_eq!(
+        invalid_fields,
+        std::collections::BTreeSet::from(["elo-k_max", "elo-higher_elo_loss_share"])
+    );
     let (status, _, body) = browser.get(&router, path).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(rankings(&body), computed);

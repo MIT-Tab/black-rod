@@ -2,11 +2,7 @@ use std::{fs, path::Path};
 
 use serde_json::{Value, json};
 
-use super::{
-    people::{profile, school},
-    tournament_audit::tournament,
-};
-use crate::support;
+use crate::support::{self, profile, school, tournament};
 
 const PEOPLE: [&str; 4] = ["Álex O'Malley", "Bailey Glass", "Çasey Hill", "Drew Holt"];
 const ROLES: [&str; 4] = ["PM", "MG", "LO", "MO"];

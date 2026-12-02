@@ -1,8 +1,7 @@
 use axum::http::{StatusCode, header};
 use scraper::{Html, Selector};
 
-use super::people::{profile, school};
-use crate::support::{self, Browser};
+use crate::support::{self, Browser, profile, school};
 
 #[tokio::test]
 async fn video_forms_and_public_directory_enforce_visibility_and_filters() {

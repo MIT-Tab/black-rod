@@ -1,5 +1,7 @@
 mod browser;
+mod fixtures;
 pub use browser::{Browser, cookie};
+pub use fixtures::{profile, school, tournament};
 
 use std::{fs::File, io::BufReader, path::PathBuf};
 

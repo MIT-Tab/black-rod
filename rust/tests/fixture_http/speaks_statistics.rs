@@ -6,11 +6,7 @@ use scraper::{Html, Selector};
 use serde::Deserialize;
 use sqlx::AnyPool;
 
-use super::{
-    people::{profile, school},
-    tournament_audit::tournament,
-};
-use crate::support::{self, Browser};
+use crate::support::{self, Browser, profile, school, tournament};
 
 const PAGE: &str = "/core/admin/speaks-stats/";
 

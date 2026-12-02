@@ -2,7 +2,7 @@ use std::{
     collections::{BTreeMap, HashMap},
     sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 
@@ -16,11 +16,7 @@ use serde_json::{Value, json};
 use tokio::{net::TcpListener, task::JoinHandle};
 use url::Url;
 
-use super::{
-    people::{profile, school},
-    tournament_audit::tournament,
-};
-use crate::support::{self, Browser};
+use crate::support::{self, Browser, profile, school, tournament};
 
 const ENTRY: &str = "/core/tournaments/data_entry";
 const SETUP: &str = "/core/tournaments/data_entry/setup";
@@ -28,6 +24,7 @@ const SETUP: &str = "/core/tournaments/data_entry/setup";
 struct ImportSource {
     address: String,
     requests: Arc<AtomicUsize>,
+    available: Arc<AtomicBool>,
     server: JoinHandle<()>,
 }
 
@@ -37,17 +34,25 @@ impl ImportSource {
         let address = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(AtomicUsize::new(0));
         let observed = Arc::clone(&requests);
+        let available = Arc::new(AtomicBool::new(true));
+        let responds = Arc::clone(&available);
         let router = Router::new().route(
             "/api/import-results",
             get(move || async move {
                 observed.fetch_add(1, Ordering::Relaxed);
-                Json(snapshot)
+                let status = if responds.load(Ordering::Relaxed) {
+                    StatusCode::OK
+                } else {
+                    StatusCode::SERVICE_UNAVAILABLE
+                };
+                (status, Json(snapshot))
             }),
         );
         let server = tokio::spawn(async { axum::serve(listener, router).await.unwrap() });
         Self {
             address,
             requests,
+            available,
             server,
         }
     }
@@ -359,4 +364,12 @@ async fn result_review_reconciles_school_and_debater_ids_before_importing_awards
         field(&manual.2, "varsity_speakers-0-speaker"),
         provisional_person
     );
+
+    source.available.store(false, Ordering::Relaxed);
+    let cached = browser.get(&app, entry_url).await;
+    assert_eq!(cached.0, StatusCode::FOUND);
+    let new_review = query(cached.1[header::LOCATION].to_str().unwrap());
+    assert_eq!(new_review["tournament"], event_id);
+    assert_ne!(&new_review["review"], token);
+    assert_eq!(source.request_count(), 2);
 }

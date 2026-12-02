@@ -9,8 +9,7 @@ use scraper::{Html, Selector};
 use serde_json::{Value, json};
 use sqlx::AnyPool;
 
-use super::people::{profile, school};
-use crate::support::{self, Browser};
+use crate::support::{self, Browser, profile, school};
 
 const GRID: &str = "/immaculate-grid/";
 const SEARCH: &str = "/immaculate-grid/search/?q=Bench+Barr";

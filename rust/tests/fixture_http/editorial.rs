@@ -4,8 +4,7 @@ use axum::http::{StatusCode, header};
 use scraper::{Html, Selector};
 use sqlx::AnyPool;
 
-use super::people::{profile, school};
-use crate::support::{self, Browser};
+use crate::support::{self, Browser, profile, school};
 
 async fn grant(pool: &AnyPool, user: i64, permissions: [&str; 2]) {
     sqlx::query(

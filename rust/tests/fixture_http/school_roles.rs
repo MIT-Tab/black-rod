@@ -1,8 +1,7 @@
 use axum::{Router, http::StatusCode};
 use serde_json::Value;
 
-use super::people::{profile, school};
-use crate::support::{self, Browser};
+use crate::support::{self, Browser, profile, school};
 
 async fn add(app: &Router, browser: &Browser, school: i64, user: i64) -> Value {
     let (status, _, body) = browser

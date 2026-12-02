@@ -3,35 +3,65 @@ use std::collections::BTreeSet;
 use axum::http::StatusCode;
 use scraper::{Html, Selector};
 use serde_json::{Value, json};
-use sqlx::AnyPool;
 
-use crate::support::{self, Browser};
+use crate::support::{self, Browser, profile, school, tournament};
 
-pub(super) async fn school(pool: &AnyPool, name: &str) -> i64 {
-    sqlx::query_scalar(
-        "INSERT INTO core_school (name, short_name, included_in_oty, temporary, synthetic)
-         VALUES ($1,'',TRUE,FALSE,FALSE) RETURNING CAST(id AS BIGINT)",
-    )
-    .bind(name)
-    .fetch_one(pool)
-    .await
-    .unwrap()
-}
-
-pub(super) async fn profile(pool: &AnyPool, name: &str, school: i64, season: Option<&str>) -> i64 {
-    let (first, last) = name.split_once(' ').unwrap();
-    sqlx::query_scalar(
-        "INSERT INTO core_debater (first_name,last_name,status,school_id,first_season,latest_season,
-          dino_judge_contact_opt_in,dino_to_contact_opt_in,region,temporary,elo_manual_opt,synthetic)
-         VALUES ($1,$2,1,$3,$4,$4,FALSE,FALSE,'[]',FALSE,'',FALSE) RETURNING CAST(id AS BIGINT)",
-    )
-    .bind(first)
-    .bind(last)
-    .bind(school)
-    .bind(season)
-    .fetch_one(pool)
-    .await
-    .unwrap()
+#[tokio::test]
+async fn merge_suggestions_exclude_synthetic_and_pending_debaters() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let actor = support::create_staff(&pool).await;
+    let home = school(&pool, "Merge Suggestion School").await;
+    let empty = profile(&pool, "Morgan Carter", home, Some("2026")).await;
+    let experienced = profile(&pool, "Morgan Carter", home, Some("2026")).await;
+    let synthetic = profile(&pool, "Morgan Carter", home, Some("2026")).await;
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE,temporary=TRUE WHERE id=$1")
+        .bind(synthetic)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let event = tournament(&pool, "Debater Award Fixture", home).await;
+    sqlx::query("INSERT INTO core_speakerresult (debater_id,tournament_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+        VALUES ($1,$2,1,1,FALSE,TRUE,FALSE)").bind(experienced).bind(event).execute(&pool).await.unwrap();
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let path = "/core/admin/merge-suggestions/";
+    let suggested = admin.get(&app, path).await;
+    assert_eq!(suggested.0, StatusCode::OK);
+    let rows = Selector::parse("tr[data-debater-one][data-debater-two]").unwrap();
+    let doc = Html::parse_document(&suggested.2);
+    let pairs: Vec<BTreeSet<i64>> = doc
+        .select(&rows)
+        .map(|row| {
+            ["data-debater-one", "data-debater-two"]
+                .map(|key| row.attr(key).unwrap().parse().unwrap())
+                .into()
+        })
+        .collect();
+    assert_eq!(pairs, [BTreeSet::from([empty, experienced])]);
+    let low = empty.to_string();
+    let high = experienced.to_string();
+    let input = [
+        ("debater_one", low.as_str()),
+        ("debater_two", high.as_str()),
+    ];
+    let queued = admin.submit(&app, path, &input).await;
+    assert_eq!(queued.0, StatusCode::OK);
+    let result: Value = serde_json::from_str(&queued.2).unwrap();
+    assert_eq!(result["success"], true);
+    let duplicate = admin.submit(&app, path, &input).await;
+    let result: Value = serde_json::from_str(&duplicate.2).unwrap();
+    assert_eq!(result["success"], false);
+    let requests = sqlx::query_as::<_, (i64, i64, i64)>("SELECT CAST(primary_debater_id AS BIGINT),CAST(secondary_debater_id AS BIGINT),CAST(requested_by_id AS BIGINT)
+        FROM core_mergedebaterrequest WHERE status='pending'").fetch_all(&pool).await.unwrap();
+    assert_eq!(requests, [(experienced, empty, actor)]);
+    let updated = admin.get(&app, &format!("{path}?refresh=1")).await;
+    assert_eq!(updated.0, StatusCode::OK);
+    assert!(
+        Html::parse_document(&updated.2)
+            .select(&rows)
+            .next()
+            .is_none()
+    );
 }
 
 fn proposed_aliases(markup: &str) -> Vec<BTreeSet<i64>> {
