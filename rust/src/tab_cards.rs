@@ -137,25 +137,13 @@ pub(crate) async fn available(conn: &mut AnyConnection, tournament: i64) -> Resu
         .is_some())
 }
 
-#[derive(serde::Serialize)]
+#[derive(Default, serde::Serialize)]
 struct Round {
     side: &'static str,
     result: &'static str,
     opponents: Vec<String>,
     judges: String,
     scores: [Option<(f64, f64)>; 3],
-}
-
-impl Default for Round {
-    fn default() -> Self {
-        Self {
-            side: "",
-            result: "",
-            opponents: Vec::new(),
-            judges: String::new(),
-            scores: [None; 3],
-        }
-    }
 }
 
 #[derive(serde::Serialize)]
