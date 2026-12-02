@@ -1,3 +1,5 @@
+#[path = "fixture_http/account_delivery.rs"]
+mod account_delivery;
 #[path = "fixture_http/agent.rs"]
 mod agent;
 #[path = "fixture_http/browser.rs"]
@@ -377,7 +379,10 @@ async fn postgres_http_responses_match_the_reference_fixture() {
         .ok()
         .map(|address| address.parse().unwrap());
     workflows::exercise_results_and_rankings(pool.clone(), memcached).await;
-    workflows::exercise_admin_import(pool).await;
+    workflows::exercise_admin_import(pool.clone()).await;
+    if let Some(cache) = memcached {
+        workflows::exercise_write_quotas(pool, cache).await;
+    }
 }
 
 #[test]

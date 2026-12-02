@@ -55,7 +55,7 @@ pub(super) async fn exercise(pool: AnyPool) {
             .fetch_one(&pool)
             .await
             .unwrap();
-    let router = support::router(pool);
+    let router = support::router(pool.clone());
     let path = format!("records/schools/{school}/");
     let read = || request(&router, &path, None, StatusCode::OK);
     let original = read().await;
@@ -97,6 +97,71 @@ pub(super) async fn exercise(pool: AnyPool) {
     let payload = json!({"request_id": Uuid::new_v4(), "reason": "Restore the original value"});
     request(&router, &undo, Some(&payload), StatusCode::OK).await;
     assert_eq!(read().await, original);
+    exercise_merge(&pool, &router, school).await;
+}
+
+async fn exercise_merge(pool: &AnyPool, router: &Router, school: i64) {
+    let person = |name: &'static str, synthetic| {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO core_debater (first_name,last_name,school_id,status,first_season,latest_season,
+             dino_judge_contact_opt_in,dino_to_contact_opt_in,region,temporary,elo_manual_opt,synthetic)
+             VALUES ($1,'Native fixture',$2,1,'2024','2025',FALSE,FALSE,'[]',FALSE,'',$3)
+             RETURNING CAST(id AS BIGINT)",
+        ).bind(name).bind(school).bind(synthetic).fetch_one(pool)
+    };
+    let source = person("Synthetic", true).await.unwrap();
+    let target = person("Canonical", false).await.unwrap();
+    let team = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_team (name,short_name,synthetic)
+         VALUES ('Native merge fixture','',FALSE) RETURNING CAST(id AS BIGINT)",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+        .bind(team)
+        .bind(source)
+        .execute(pool)
+        .await
+        .unwrap();
+    let membership = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT CAST(debater_id AS BIGINT) FROM core_team_debaters WHERE team_id=$1",
+        )
+        .bind(team)
+        .fetch_one(pool)
+    };
+    let source_path = format!("records/debaters/{source}/");
+    let target_path = format!("records/debaters/{target}/");
+    let source_record = request(router, &source_path, None, StatusCode::OK).await;
+    let target_record = request(router, &target_path, None, StatusCode::OK).await;
+    let data = batch(vec![json!({
+        "op":"merge_synthetic", "entity_type":"debater", "source_id":source, "target_id":target,
+        "source_revision":source_record["revision"], "target_revision":target_record["revision"],
+    })]);
+    let mut dry_run = data.clone();
+    dry_run["dry_run"] = json!(true);
+    let preview = request(router, "batches/", Some(&dry_run), StatusCode::OK).await;
+    assert_eq!(preview["results"][0]["target_id"], target);
+    assert_eq!(membership().await.unwrap(), source);
+
+    let merged = request(router, "batches/", Some(&data), StatusCode::OK).await;
+    assert_eq!(merged["results"][0]["target_id"], target);
+    request(router, &source_path, None, StatusCode::NOT_FOUND).await;
+    assert_eq!(membership().await.unwrap(), target);
+
+    let undo = format!("batches/{}/undo/", merged["id"]);
+    let payload = json!({"request_id":Uuid::new_v4(),"reason":"Restore the original debater"});
+    request(router, &undo, Some(&payload), StatusCode::OK).await;
+    assert_eq!(membership().await.unwrap(), source);
+    assert_eq!(
+        request(router, &source_path, None, StatusCode::OK).await,
+        source_record
+    );
+    assert_eq!(
+        request(router, &target_path, None, StatusCode::OK).await,
+        target_record
+    );
 }
 
 #[tokio::test]
