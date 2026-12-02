@@ -38,6 +38,18 @@ pub async fn sqlite_fixture() -> (tempfile::TempDir, AnyPool) {
     (directory, pool)
 }
 
+pub async fn empty_sqlite() -> (tempfile::TempDir, AnyPool) {
+    let directory = tempfile::tempdir().unwrap();
+    install_default_drivers();
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("test.sqlite").display()
+    );
+    let pool = migrations::connect_for_migration(&url).await.unwrap();
+    migrations::migrate(&pool).await.unwrap();
+    (directory, pool)
+}
+
 pub fn root() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .parent()

@@ -1,21 +1,13 @@
 use std::fs;
 
-use black_rod::migrations;
 use serde_json::{Value, json};
-use sqlx::any::install_default_drivers;
 
+use super::people::{profile, school};
 use crate::support;
 
 #[tokio::test]
 async fn canonical_export_selects_current_results_and_preserves_related_identities() {
-    let files = tempfile::tempdir().unwrap();
-    install_default_drivers();
-    let url = format!(
-        "sqlite://{}?mode=rwc",
-        files.path().join("test.sqlite").display()
-    );
-    let pool = migrations::connect_for_migration(&url).await.unwrap();
-    migrations::migrate(&pool).await.unwrap();
+    let (files, pool) = support::empty_sqlite().await;
     sqlx::raw_sql(
         "INSERT INTO core_school (id,name,short_name,included_in_oty,temporary,synthetic)
             VALUES (1,'Host University','Host',TRUE,FALSE,FALSE),
@@ -117,4 +109,83 @@ async fn canonical_export_selects_current_results_and_preserves_related_identiti
         export["quals"][0]["tournament_profile_path"],
         "/core/tournaments/2"
     );
+}
+
+#[tokio::test]
+async fn rebuilding_synthetic_team_names_handles_hybrids_and_respects_dry_run() {
+    let (_files, pool) = support::empty_sqlite().await;
+    let home = school(&pool, "Very Long University Name").await;
+    let other = school(&pool, "Another College Name").await;
+    sqlx::query("UPDATE core_school SET short_name=CASE id WHEN $1 THEN 'VLU' ELSE 'ACN' END")
+        .bind(home)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let real_one = profile(&pool, "Avery Stone", home, None).await;
+    let real_two = profile(&pool, "Blair Knight", other, None).await;
+    let imported_one = profile(&pool, "Synthetic Stone", home, None).await;
+    let imported_two = profile(&pool, "Synthetic Young", home, None).await;
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE WHERE id IN ($1,$2)")
+        .bind(imported_one)
+        .bind(imported_two)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO core_team (id,name,short_name,synthetic)
+         VALUES (1,'Imported Source Team','Src Team',TRUE),
+                (2,'Canonical Imported Name','Canonical Short',FALSE),
+                (3,'Imported Roster','Imported',TRUE),
+                (4,'No Roster Yet','None',TRUE);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (team, [first, second]) in [
+        (1, [real_one, real_two]),
+        (2, [real_one, real_two]),
+        (3, [imported_one, imported_two]),
+    ] {
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2),($1,$3)")
+            .bind(team)
+            .bind(first)
+            .bind(second)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    let state = support::state(pool.clone());
+    let labels = || {
+        sqlx::query_as::<_, (String, String)>("SELECT name,short_name FROM core_team ORDER BY id")
+            .fetch_all(&pool)
+    };
+    let original = labels().await.unwrap();
+    state
+        .run_command("rebuild_synthetic_team_names", &["--dry-run".into()])
+        .await
+        .unwrap();
+    assert_eq!(labels().await.unwrap(), original);
+    state
+        .run_command("rebuild_synthetic_team_names", &[])
+        .await
+        .unwrap();
+    let renamed = labels().await.unwrap();
+    assert_eq!(
+        renamed,
+        [
+            (
+                "Very Long University Name / Another College Name SK".into(),
+                "VLU / ACN SK".into()
+            ),
+            original[1].clone(),
+            ("Very Long University Name SY".into(), "VLU SY".into()),
+            original[3].clone(),
+        ]
+    );
+    state
+        .run_command("rebuild_synthetic_team_names", &[])
+        .await
+        .unwrap();
+    assert_eq!(labels().await.unwrap(), renamed);
 }

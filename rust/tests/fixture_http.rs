@@ -8,11 +8,17 @@ mod browser;
 mod live;
 #[path = "fixture_http/maintenance.rs"]
 mod maintenance;
+#[path = "fixture_http/partnership.rs"]
+mod partnership;
 #[path = "fixture_http/people.rs"]
 mod people;
+#[path = "fixture_http/school_roles.rs"]
+mod school_roles;
 #[path = "fixture_http/site_admin.rs"]
 mod site_admin;
 mod support;
+#[path = "fixture_http/videos.rs"]
+mod videos;
 #[path = "fixture_http/workflows.rs"]
 mod workflows;
 
