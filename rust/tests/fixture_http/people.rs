@@ -82,6 +82,69 @@ async fn public_directories_and_profiles_hide_synthetic_records() {
 }
 
 #[tokio::test]
+async fn debater_autocomplete_filters_by_school_and_permission() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Fixture Academy").await;
+    let rival = school(&pool, "Another Academy").await;
+    let visible = profile(&pool, "Jordan SearchFixture", campus, None).await;
+    profile(&pool, "Casey SearchFixture", rival, None).await;
+    let temporary = profile(&pool, "Pending SearchFixture", campus, None).await;
+    let synthetic = profile(&pool, "Imported SearchFixture", campus, None).await;
+    sqlx::query("UPDATE core_debater SET temporary=TRUE WHERE id=$1")
+        .bind(temporary)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE WHERE id=$1")
+        .bind(synthetic)
+        .execute(&pool)
+        .await
+        .unwrap();
+    support::create_staff(&pool).await;
+    support::create_user(&pool, "autocomplete-user").await;
+
+    let app = support::router(pool);
+    let (staff, _) = Browser::signin(&app, false, "/").await;
+    let (regular, _) = Browser::signin_as(&app, "autocomplete-user", false, "/").await;
+    let get = async |browser: Option<&Browser>, query: &str| {
+        let url = format!("/core/debaters/autocomplete?{query}");
+        let (status, headers, body) = match browser {
+            Some(browser) => browser.get(&app, &url).await,
+            None => support::send(&app, "GET", &url, &[], "").await,
+        };
+        assert_eq!(status, StatusCode::OK, "{url}: {body}");
+        assert_eq!(headers[axum::http::header::VARY], "Cookie");
+        serde_json::from_str::<Value>(&body).unwrap()["results"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|result| result["id"].as_str().unwrap().parse::<i64>().unwrap())
+            .collect::<Vec<_>>()
+    };
+    for (browser, permitted) in [(None, false), (Some(&regular), false), (Some(&staff), true)] {
+        for (id, synthetic_only, expected) in [
+            (visible, false, true),
+            (temporary, false, permitted),
+            (synthetic, true, permitted),
+            (synthetic, false, false),
+        ] {
+            let query = format!("q={id}&synthetic={}", u8::from(synthetic_only));
+            let expected = expected.then_some(id).into_iter().collect::<Vec<_>>();
+            assert_eq!(
+                get(browser, &query).await,
+                expected,
+                "{query}, permitted={permitted}"
+            );
+        }
+    }
+    let query = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("q", "SearchFixture")
+        .append_pair("forward", &json!({"school":campus}).to_string())
+        .finish();
+    assert_eq!(get(None, &query).await, [visible]);
+}
+
+#[tokio::test]
 async fn merge_suggestions_exclude_synthetic_and_pending_debaters() {
     let (_directory, pool) = support::empty_sqlite().await;
     let actor = support::create_staff(&pool).await;

@@ -1,8 +1,230 @@
-use axum::http::StatusCode;
+use axum::http::{StatusCode, header};
 use scraper::{ElementRef, Html, Selector};
 use serde_json::{Value, json};
 
-use crate::support::{self, profile, school, tournament};
+use crate::support::{self, Browser, profile, school, tournament};
+
+#[tokio::test]
+async fn doty_preview_caps_each_proposal_and_transfers_only_the_selected_season() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let staff = support::create_user(&pool, "preview-staff").await;
+    sqlx::query("UPDATE core_user SET is_staff=TRUE WHERE id=$1")
+        .bind(staff)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let campus = school(&pool, "Awards University").await;
+    let original = profile(&pool, "Alex Original", campus, Some("2025")).await;
+    let reaffirmed = profile(&pool, "Alex Reaffirmed", campus, Some("2025")).await;
+    let partner = profile(&pool, "Blair Partner", campus, Some("2025")).await;
+    let other = profile(&pool, "Casey Speaker", campus, Some("2025")).await;
+    let excluded_school = school(&pool, "Excluded University").await;
+    sqlx::query("UPDATE core_school SET included_in_oty=FALSE WHERE id=$1")
+        .bind(excluded_school)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let excluded = profile(&pool, "Excluded Speaker", excluded_school, Some("2025")).await;
+    sqlx::query(
+        "INSERT INTO core_reaff (season,reaff_date,new_debater_id,old_debater_id)
+        VALUES ('2025','2025-11-01',$1,$2)",
+    )
+    .bind(reaffirmed)
+    .bind(original)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (1,'Awards Team','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(1,$2)")
+        .bind(original)
+        .bind(partner)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for index in 1..=7 {
+        let event = tournament(&pool, &format!("Awards Open {index}"), campus).await;
+        sqlx::query("UPDATE core_tournament SET num_teams=80,qual=TRUE WHERE id=$1")
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
+            VALUES ($1,1,1,1,TRUE,FALSE)").bind(event).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+            VALUES ($1,$2,1,2,TRUE,TRUE,FALSE),($1,$3,1,1,FALSE,TRUE,FALSE),
+                   ($1,$4,0,1,FALSE,TRUE,FALSE),($1,$4,1,3,FALSE,FALSE,FALSE)")
+            .bind(event).bind(original).bind(excluded).bind(other).execute(&pool).await.unwrap();
+    }
+    let historic = tournament(&pool, "Prior Open", campus).await;
+    sqlx::query("UPDATE core_tournament SET season='2024',date='2024-10-12' WHERE id=$1")
+        .bind(historic)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+        VALUES ($1,$2,1,1,FALSE,TRUE,FALSE)").bind(historic).bind(original).execute(&pool).await.unwrap();
+
+    let app = support::router(pool.clone());
+    let path = "/DOTY?season=2025";
+    assert_eq!(
+        support::send(&app, "GET", path, &[], "").await.0,
+        StatusCode::FOUND
+    );
+    let (staff, _) = Browser::signin_as(&app, "preview-staff", false, "/").await;
+    assert_eq!(staff.get(&app, path).await.0, StatusCode::FORBIDDEN);
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let (status, headers, body) = admin.get(&app, path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    assert!(!body.contains("Alex Original"));
+    assert!(!body.contains("Excluded Speaker"));
+    assert!(!body.contains("Casey Speaker"));
+    let page = Html::parse_document(&body);
+    let cells = Selector::parse("th,td").unwrap();
+    let text = |element: ElementRef| element.text().collect::<String>().trim().to_owned();
+    for (id, slots, total) in [
+        ("combined", 6, "240"),
+        ("separate_9", 9, "180"),
+        ("separate_12", 12, "240"),
+    ] {
+        let rows = Selector::parse(&format!("#{id} tbody tr")).unwrap();
+        let rows: Vec<Vec<_>> = page
+            .select(&rows)
+            .map(|row| row.select(&cells).map(text).collect())
+            .collect();
+        assert_eq!(rows.len(), 2, "{id}");
+        assert_eq!(
+            &rows[0][0..4],
+            ["1", "Alex Reaffirmed", "Awards University", total]
+        );
+        assert_eq!(
+            &rows[1][0..4],
+            [
+                "2",
+                "Blair Partner",
+                "Awards University",
+                if slots == 6 { "120" } else { "140" }
+            ]
+        );
+        assert_eq!(rows[0].len(), 4 + slots);
+        if slots == 6 {
+            assert!(rows[0][4..].iter().all(|cell| cell.contains("20 + 20")));
+        } else {
+            assert!(rows[0][4..].iter().any(|cell| cell.ends_with("SOTY")));
+            assert!(rows[0][4..].iter().any(|cell| cell.ends_with("Qual")));
+        }
+    }
+    let (_, _, prior) = admin.get(&app, "/DOTY?season=2024").await;
+    assert!(prior.contains("Alex Original"));
+    assert!(!prior.contains("Alex Reaffirmed"));
+    let persisted: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM core_soty),(SELECT COUNT(*) FROM core_qualpoints)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(persisted, (0, 0));
+}
+
+#[tokio::test]
+async fn standings_replay_uses_only_scoring_results_through_the_requested_date() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Replay University").await;
+    let speaker = profile(&pool, "Casey Replay", campus, Some("2025")).await;
+    let partner = profile(&pool, "Morgan Replay", campus, Some("2025")).await;
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (1,'Replay Team','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(1,$2)")
+        .bind(speaker)
+        .bind(partner)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    for (date, name, place, scoring) in [
+        ("2025-09-14", "First Open", 1_i64, true),
+        ("2025-10-19", "Second Open", 2, true),
+        ("2025-11-16", "Non-scoring Open", 1, false),
+    ] {
+        let event = tournament(&pool, name, campus).await;
+        sqlx::query("UPDATE core_tournament SET date=$1,qual=TRUE WHERE id=$2")
+            .bind(date)
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
+            VALUES ($1,1,1,$2,$3,FALSE)").bind(event).bind(place).bind(scoring).execute(&pool).await.unwrap();
+        sqlx::query("INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+            VALUES ($1,$2,1,$3,FALSE,$4,FALSE)").bind(event).bind(speaker).bind(place).bind(scoring).execute(&pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO core_toty (season,points,marker_one,marker_two,marker_three,marker_four,marker_five,marker_six,place,tied,team_id)
+        VALUES ('2025',24,14,10,0,0,0,0,1,FALSE,1)").execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_soty (season,points,marker_one,marker_two,marker_three,marker_four,marker_five,marker_six,place,tied,debater_id)
+        VALUES ('2025',25.5,14,11.5,0,0,0,0,1,FALSE,$1)").bind(speaker).execute(&pool).await.unwrap();
+    let app = support::router(pool.clone());
+    let get = async |path: &str| {
+        let (status, _, body) =
+            support::send(&app, "GET", path, &[("accept", "application/json")], "").await;
+        assert_eq!(status, StatusCode::OK, "{path}: {body}");
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+
+    let replay = get("/api/standings/replay/?season=2025").await;
+    assert_eq!(
+        replay["timeline_dates"],
+        json!(["2025-09-14", "2025-10-19"])
+    );
+    assert_eq!(replay["marker_limits"], json!({"toty":5,"soty":6,"coty":0}));
+    let first = get("/api/standings/through-date/?season=2025&through=2025-09-14").await;
+    let last = get("/api/standings/through-date/?season=2025&through=2025-11-16").await;
+    for (board, total) in [("toty", 24.0), ("soty", 25.5)] {
+        let markers = replay["standings"][board][0]["all_markers"]
+            .as_array()
+            .unwrap();
+        let dates: Vec<_> = markers
+            .iter()
+            .map(|marker| marker["earned_on"].as_str().unwrap())
+            .collect();
+        assert_eq!(dates, ["2025-09-14", "2025-10-19"], "{board}");
+        let early = &first["standings"][board][0];
+        assert_eq!(early["points"].as_f64(), Some(14.0), "{board}");
+        assert_eq!(early["markers"].as_array().unwrap().len(), 1, "{board}");
+        assert_eq!(early["markers"][0]["earned_on"], "2025-09-14", "{board}");
+        assert_eq!(
+            last["standings"][board][0]["points"].as_f64(),
+            Some(total),
+            "{board}"
+        );
+    }
+    let clubs = get("/api/standings/replay/?season=2025&board=coty&limit=1").await;
+    assert_eq!(clubs["standings"].as_object().unwrap().len(), 1);
+    assert_eq!(clubs["standings"]["coty"][0]["school"]["id"], campus);
+    let persisted: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM core_coty),
+         (SELECT COUNT(*) FROM core_qual),(SELECT COUNT(*) FROM core_qualpoints)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(persisted, (0, 0, 0));
+}
 
 #[tokio::test]
 async fn attendance_counts_distinct_tournaments_from_rounds_and_awards() {
