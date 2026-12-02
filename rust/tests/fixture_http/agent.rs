@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use axum::{
     Router,
     http::{StatusCode, header},
@@ -111,12 +113,35 @@ pub(super) async fn exercise(pool: AnyPool) {
         "postgres" | "postgresql"
     ) {
         correction_waits_for_postgres_writer(&pool, &router, school).await;
+        correction_rechecks_revoked_credentials(&pool, &router, school).await;
     }
 }
 
-async fn correction_waits_for_postgres_writer(pool: &AnyPool, router: &Router, school: i64) {
-    use std::time::Duration;
+async fn wait_for_postgres_correction_lock(
+    observer: &mut sqlx::AnyConnection,
+    table: &str,
+) -> bool {
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            let waiting = sqlx::query_scalar::<_, bool>(
+                "SELECT EXISTS (SELECT 1 FROM pg_locks WHERE relation=CAST(CAST($1 AS TEXT) AS REGCLASS)
+                    AND mode='ShareRowExclusiveLock' AND NOT granted)",
+            )
+            .bind(table)
+            .fetch_one(&mut *observer)
+            .await
+            .unwrap();
+            if waiting {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .is_ok()
+}
 
+async fn correction_waits_for_postgres_writer(pool: &AnyPool, router: &Router, school: i64) {
     let path = format!("records/schools/{school}/");
     let before = request(router, &path, None, StatusCode::OK).await;
     let options = pool.connect_options();
@@ -127,6 +152,7 @@ async fn correction_waits_for_postgres_writer(pool: &AnyPool, router: &Router, s
     let observer = black_rod::migrations::connect_for_migration(url)
         .await
         .unwrap();
+    let mut observer = observer.acquire().await.unwrap();
     let mut ordinary = writer.begin().await.unwrap();
     sqlx::query("UPDATE core_school SET short_name='Ordinary writer' WHERE id=$1")
         .bind(school)
@@ -140,27 +166,64 @@ async fn correction_waits_for_postgres_writer(pool: &AnyPool, router: &Router, s
     let correction = tokio::spawn(async move {
         request(&app, "batches/", Some(&change), StatusCode::CONFLICT).await
     });
-    let blocked = tokio::time::timeout(Duration::from_secs(5), async {
-        while !correction.is_finished() {
-            let waiting = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM pg_locks
-                WHERE relation='core_school'::regclass AND mode='ShareRowExclusiveLock' AND NOT granted")
-                .fetch_one(&observer).await.unwrap();
-            if waiting > 0 { return true; }
-            tokio::time::sleep(Duration::from_millis(20)).await;
-        }
-        false
-    }).await;
+    let blocked = wait_for_postgres_correction_lock(&mut observer, "core_school").await;
     ordinary.commit().await.unwrap();
-    assert_eq!(
-        blocked.ok(),
-        Some(true),
-        "correction should await the ordinary writer"
-    );
     correction.await.unwrap();
+    assert!(blocked, "correction should await the ordinary writer");
     assert_eq!(
         request(router, &path, None, StatusCode::OK).await["short_name"],
         "Ordinary writer"
     );
+}
+
+async fn correction_rechecks_revoked_credentials(pool: &AnyPool, router: &Router, school: i64) {
+    let path = format!("records/schools/{school}/");
+    let before = request(router, &path, None, StatusCode::OK).await;
+    let options = pool.connect_options();
+    let writer = black_rod::migrations::connect_for_migration(options.database_url.as_str())
+        .await
+        .unwrap();
+    let mut revoke = writer.begin().await.unwrap();
+    // The table lock permits the HTTP authentication update but delays the correction transaction.
+    sqlx::query("LOCK TABLE core_agentcredential IN ROW EXCLUSIVE MODE")
+        .execute(&mut *revoke)
+        .await
+        .unwrap();
+
+    let change = batch(vec![json!({"op":"update","resource":"schools","id":school,
+        "revision":before["revision"],"data":{"short_name":"Revoked credential update"}})]);
+    let app = router.clone();
+    let correction = tokio::spawn(async move {
+        request(&app, "batches/", Some(&change), StatusCode::FORBIDDEN).await
+    });
+    let observer = black_rod::migrations::connect_for_migration(options.database_url.as_str())
+        .await
+        .unwrap();
+    let mut observer = observer.acquire().await.unwrap();
+    let blocked = wait_for_postgres_correction_lock(&mut observer, "core_agentcredential").await;
+    let hash = hex::encode(digest(&SHA256, TOKEN.as_bytes()));
+    sqlx::query("UPDATE core_agentcredential SET revoked_at=CURRENT_TIMESTAMP WHERE token_hash=$1")
+        .bind(hash)
+        .execute(&mut *revoke)
+        .await
+        .unwrap();
+    revoke.commit().await.unwrap();
+    let denied = correction.await.unwrap();
+    assert!(
+        blocked,
+        "correction should await the credential transaction"
+    );
+    assert_eq!(
+        denied["detail"],
+        "Credential is no longer authorized to write."
+    );
+    let short_name =
+        sqlx::query_scalar::<_, String>("SELECT short_name FROM core_school WHERE id=$1")
+            .bind(school)
+            .fetch_one(&mut *observer)
+            .await
+            .unwrap();
+    assert_eq!(short_name, before["short_name"].as_str().unwrap());
 }
 
 async fn exercise_merge(pool: &AnyPool, router: &Router, school: i64) {

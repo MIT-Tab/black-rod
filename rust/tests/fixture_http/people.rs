@@ -7,6 +7,81 @@ use serde_json::{Value, json};
 use crate::support::{self, Browser, profile, school, tournament};
 
 #[tokio::test]
+async fn public_directories_and_profiles_hide_synthetic_records() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Visible School").await;
+    let hidden_school = school(&pool, "Synthetic School").await;
+    let debater = profile(&pool, "Visible Debater", campus, Some("2026")).await;
+    let partner = profile(&pool, "Visible Partner", campus, Some("2026")).await;
+    let hidden_debater = profile(&pool, "Synthetic Debater", campus, Some("2026")).await;
+    sqlx::query("UPDATE core_school SET synthetic=TRUE WHERE id=$1")
+        .bind(hidden_school)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE WHERE id=$1")
+        .bind(hidden_debater)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let add_team = |name: &'static str, synthetic| {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO core_team (name,short_name,synthetic) VALUES ($1,'',$2)
+             RETURNING CAST(id AS BIGINT)",
+        )
+        .bind(name)
+        .bind(synthetic)
+        .fetch_one(&pool)
+    };
+    let team = add_team("Visible Team", false).await.unwrap();
+    let hidden_team = add_team("Synthetic Team", true).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$3),($1,$4),($1,$5),($2,$3),($2,$5)",
+    )
+    .bind(team)
+    .bind(hidden_team)
+    .bind(debater)
+    .bind(partner)
+    .bind(hidden_debater)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let app = support::router(pool);
+    let get = async |path: &str| support::send(&app, "GET", path, &[], "").await;
+    let links = Selector::parse("tbody a[href]").unwrap();
+    for (directory, visible_id, hidden_id) in [
+        ("schools", campus, hidden_school),
+        ("debaters", debater, hidden_debater),
+        ("teams", team, hidden_team),
+    ] {
+        let (status, _, body) = get(&format!("/core/{directory}/")).await;
+        assert_eq!(status, StatusCode::OK, "{directory}");
+        let visible = format!("/core/{directory}/{visible_id}");
+        let hidden = format!("/core/{directory}/{hidden_id}");
+        let document = Html::parse_document(&body);
+        let hrefs: BTreeSet<_> = document
+            .select(&links)
+            .filter_map(|link| link.attr("href"))
+            .collect();
+        assert!(hrefs.contains(visible.as_str()), "missing {visible}");
+        assert!(!hrefs.contains(hidden.as_str()), "exposed {hidden}");
+        assert_eq!(get(&hidden).await.0, StatusCode::NOT_FOUND, "{hidden}");
+    }
+
+    let (status, _, body) = get(&format!("/core/teams/{team}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Visible Partner"));
+    assert!(!body.contains("Synthetic Debater"));
+    let (status, _, body) = get(&format!("/core/debaters/{debater}")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.contains("Visible Team"));
+    assert!(!body.contains("Synthetic Team"));
+    assert!(!body.contains("Synthetic Debater"));
+}
+
+#[tokio::test]
 async fn merge_suggestions_exclude_synthetic_and_pending_debaters() {
     let (_directory, pool) = support::empty_sqlite().await;
     let actor = support::create_staff(&pool).await;
