@@ -369,6 +369,144 @@ async fn attendance_counts_distinct_tournaments_from_rounds_and_awards() {
 }
 
 #[tokio::test]
+async fn career_csv_exports_linked_debaters_imported_outrounds_and_unscored_results() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let owner = support::create_user(&pool, "career-owner").await;
+    let north = school(&pool, "North School").await;
+    let south = school(&pool, "South University").await;
+    let primary = profile(&pool, "Ada Example", north, Some("2025")).await;
+    let linked = profile(&pool, "Ada Example", south, Some("2025")).await;
+    let prime_partner = profile(&pool, "Pat Primary", north, Some("2025")).await;
+    let linked_partner = profile(&pool, "Pat Linked", south, Some("2025")).await;
+    let opp_one = profile(&pool, "Opp First", north, Some("2025")).await;
+    let opp_two = profile(&pool, "Opp Second", south, Some("2025")).await;
+    sqlx::query("INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Ada Example')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET alias_group_id=1 WHERE id IN ($1,$2)")
+        .bind(primary)
+        .bind(linked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET user_id=$1 WHERE id=$2")
+        .bind(owner)
+        .bind(primary)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (team, name, a, b) in [
+        (1_i64, "Main Team", primary, prime_partner),
+        (2, "Linked Team", linked, linked_partner),
+        (3, "Opposition", opp_one, opp_two),
+    ] {
+        sqlx::query("INSERT INTO core_team (id,name,short_name,synthetic) VALUES ($1,$2,'',FALSE)")
+            .bind(team)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2),($1,$3)")
+            .bind(team)
+            .bind(a)
+            .bind(b)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let event = tournament(&pool, "Invitational, \"Final Edition\"", north).await;
+    let mut rounds = Vec::new();
+    for (number, gov, opp, victor, label, stage) in [
+        (1_i64, 1_i64, 3_i64, 1_i64, "", "prelim"),
+        (2, 2, 3, 1, "", "prelim"),
+        (3, 1, 3, 3, "", "prelim"),
+        (4, 3, 1, 3, "", "prelim"),
+        (5, 1, 3, 7, "", "prelim"),
+        (6, 2, 3, 2, "V04", "outround"),
+    ] {
+        let id: i64 = sqlx::query_scalar(
+            "INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,
+            import_key,import_origin,metadata,round_label,stage)
+            VALUES ($1,$2,$3,$4,$5,'','','{}',$6,$7) RETURNING CAST(id AS BIGINT)",
+        )
+        .bind(number)
+        .bind(victor)
+        .bind(gov)
+        .bind(opp)
+        .bind(event)
+        .bind(label)
+        .bind(stage)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        rounds.push(id);
+    }
+    sqlx::query("INSERT INTO core_roundstats (round_id,debater_id,speaks,ranks,debater_role,metadata,score_index,source_status,stage)
+        VALUES ($1,$3,28,1,'PM','{}',1,'','prelim'),($2,$4,27,2,'PM','{}',1,'','prelim')")
+        .bind(rounds[0]).bind(rounds[1]).bind(primary).bind(linked).execute(&pool).await.unwrap();
+    for (id, debater, name) in [
+        (1_i64, linked, "Ada Imported"),
+        (2, linked_partner, "Pat Imported"),
+        (3, opp_one, "Opp Imported First"),
+        (4, opp_two, "Opp Imported Second"),
+    ] {
+        sqlx::query("INSERT INTO core_debateralias (id,debater_id,source_name,normalized_name,created_at,updated_at)
+            VALUES ($1,$2,$3,LOWER($3),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
+            .bind(id).bind(debater).bind(name).execute(&pool).await.unwrap();
+    }
+    sqlx::query("INSERT INTO core_importedroundmetadata (round_id,raw_result_code,raw_outcome_text,gov_1_alias_id,gov_2_alias_id,opp_1_alias_id,opp_2_alias_id)
+        VALUES ($1,'','',1,2,3,4)").bind(rounds[5]).execute(&pool).await.unwrap();
+
+    let router = support::router(pool);
+    let (browser, _) = Browser::signin_as(&router, "career-owner", false, "/").await;
+    let (status, headers, body) = browser
+        .get(&router, &format!("/core/debaters/{primary}/tab-cards-csv"))
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/csv");
+    assert_eq!(
+        headers[header::CONTENT_DISPOSITION],
+        "attachment; filename=\"ada-example-career-tab-cards.csv\""
+    );
+    let mut csv = csv::Reader::from_reader(body.as_bytes());
+    let fields = csv.headers().unwrap().clone();
+    assert!(!fields.iter().any(|field| field == "debater_role"));
+    let rows: Vec<_> = csv.records().collect::<Result<_, _>>().unwrap();
+    let column = |name: &str| {
+        let index = fields.iter().position(|field| field == name).unwrap();
+        rows.iter().map(|row| &row[index]).collect::<Vec<_>>()
+    };
+    assert_eq!(column("round_label"), ["1", "2", "3", "4", "5", "V04"]);
+    assert_eq!(
+        column("partner_name"),
+        [
+            "Pat Primary",
+            "Pat Linked",
+            "Pat Primary",
+            "Pat Primary",
+            "Pat Primary",
+            "Pat Linked"
+        ]
+    );
+    assert_eq!(column("opponent_1_name"), ["Opp First"; 6]);
+    assert_eq!(
+        column("opponent_school"),
+        ["North School / South University"; 6]
+    );
+    assert_eq!(column("side"), ["GOV", "GOV", "GOV", "OPP", "GOV", "GOV"]);
+    assert_eq!(column("result"), ["W", "W", "WF", "LF", "BYE", "L"]);
+    assert_eq!(column("speaks"), ["28.0", "27.0", "NA", "NA", "NA", "NA"]);
+    assert_eq!(column("ranks"), ["1.0", "2.0", "NA", "NA", "NA", "NA"]);
+    assert_eq!(
+        column("tournament_name"),
+        ["Invitational, \"Final Edition\""; 6]
+    );
+    assert_eq!(column("stage")[5], "Outround");
+    assert_eq!(column("debater_name")[5], "Ada Imported");
+}
+
+#[tokio::test]
 async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores() {
     let (_directory, pool) = support::empty_sqlite().await;
     let host = school(&pool, "Tab Card School").await;

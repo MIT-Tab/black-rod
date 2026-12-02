@@ -169,6 +169,202 @@ async fn school_rosters_use_five_season_cutoffs_and_rank_by_recent_competition()
 }
 
 #[tokio::test]
+async fn school_directory_sorts_paginates_and_resolves_autocomplete_labels() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let mut ids = Vec::new();
+    for index in (0..27).rev() {
+        let campus = school(&pool, &format!("Directory School {index:02}")).await;
+        ids.push(campus);
+    }
+    ids.reverse();
+    sqlx::query("UPDATE core_school SET short_name='SpecificAlias' WHERE id=$1")
+        .bind(ids[5])
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = support::router(pool);
+    let list = async |query: &str| {
+        let path = format!("/core/schools/?{query}");
+        let (status, _, body) = support::send(&app, "GET", &path, &[], "").await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        let links =
+            Selector::parse("table tbody td:nth-child(2) a[href^='/core/schools/']").unwrap();
+        Html::parse_document(&body)
+            .select(&links)
+            .map(|link| {
+                (
+                    link.attr("href").unwrap().to_owned(),
+                    link.text().collect::<String>().trim().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let expected = |index: usize| {
+        (
+            format!("/core/schools/{}", ids[index]),
+            format!("Directory School {index:02}"),
+        )
+    };
+    assert_eq!(
+        list("sort=name").await,
+        (0..25).map(expected).collect::<Vec<_>>()
+    );
+    assert_eq!(list("sort=name&page=2").await, [expected(25), expected(26)]);
+    assert_eq!(
+        list("sort=-name&per_page=3").await,
+        [expected(26), expected(25), expected(24)]
+    );
+    assert_eq!(list("name__icontains=school+05").await, [expected(5)]);
+    assert_eq!(
+        list("sort=name&region=Northeast").await,
+        (0..25).map(expected).collect::<Vec<_>>()
+    );
+
+    let autocomplete = "/core/schools/autocomplete";
+    let all = directory_json(&app, autocomplete).await;
+    assert_eq!(all["results"].as_array().unwrap().len(), 10);
+    assert_eq!(all["results"][0]["id"], ids[0].to_string());
+    assert_eq!(all["pagination"]["more"], true);
+    let second = directory_json(&app, &format!("{autocomplete}?page=2")).await;
+    assert_eq!(second["results"][0]["id"], ids[10].to_string());
+    let matched = directory_json(&app, &format!("{autocomplete}?q=specificalias")).await;
+    let rows = matched["results"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], ids[5].to_string());
+    assert_eq!(rows[0]["text"], format!("<{}> Directory School 05", ids[5]));
+    assert_eq!(matched["pagination"]["more"], false);
+}
+
+#[tokio::test]
+async fn school_profile_keeps_season_rosters_qualification_and_host_history_in_sync() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Seasonal University").await;
+    let other = school(&pool, "Outside College").await;
+    let senior = profile(&pool, "Avery Veteran", campus, Some("2024")).await;
+    let rookie = profile(&pool, "Casey Newcomer", campus, Some("2024")).await;
+    let later = profile(&pool, "Drew Later", campus, Some("2026")).await;
+    let unknown = profile(&pool, "Unknown Season", campus, None).await;
+    profile(&pool, "Outside Member", other, Some("2024")).await;
+    sqlx::query("UPDATE core_debater SET first_season='2022',latest_season='2025' WHERE id=$1")
+        .bind(senior)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET latest_season='2026' WHERE id=$1")
+        .bind(rookie)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let old = tournament(&pool, "Historical Open", campus).await;
+    let new = tournament(&pool, "Current Open", campus).await;
+    let outside = tournament(&pool, "Outside Open", other).await;
+    for (event, season, date) in [
+        (old, "2024", "2024-10-12"),
+        (new, "2026", "2026-10-12"),
+        (outside, "2025", "2025-10-05"),
+    ] {
+        sqlx::query("UPDATE core_tournament SET season=$1,date=$2 WHERE id=$3")
+            .bind(season)
+            .bind(date)
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO core_qualpoints (season,debater_id,points) VALUES ('2024',$1,10),('2026',$2,4)")
+        .bind(senior).bind(later).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core_qual (season,qual_type,debater_id,points,place,tied,tournament_id)
+        VALUES ('2024',2,$1,-1,-1,FALSE,$2)",
+    )
+    .bind(senior)
+    .bind(old)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_coty (season,school_id,place,points,tied) VALUES ('2024',$1,2,16,FALSE),('2026',$1,3,4,FALSE)")
+        .bind(campus).execute(&pool).await.unwrap();
+
+    let app = support::router(pool);
+    let profile = format!("/core/schools/{campus}");
+    let (status, headers, _) = support::send(&app, "GET", &profile, &[], "").await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(headers[header::LOCATION], format!("{profile}?season=2026"));
+    let api = async |query: &str| {
+        directory_json(&app, &format!("/api/schools/{campus}/detail/?{query}")).await
+    };
+    let historic = api("season=2024").await;
+    let roster = |summary: &Value| {
+        summary["season_summary"]["members"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| {
+                (
+                    row["debater"]["id"].as_i64().unwrap(),
+                    row["years_on_team"].as_i64().unwrap(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(historic["season"], "2024");
+    assert_eq!(roster(&historic), [(senior, 3), (rookie, 1)]);
+    assert_eq!(roster(&api("season=2026").await), [(rookie, 3), (later, 1)]);
+    let awards = historic["season_summary"]["coty_breakdown"]
+        .as_array()
+        .unwrap();
+    let award = awards
+        .iter()
+        .find(|entry| entry["debater"]["id"] == senior)
+        .unwrap();
+    assert_eq!(award["qualled"], true);
+    assert_eq!(award["points"].as_f64(), Some(10.0));
+    assert_eq!(award["contribution"].as_f64(), Some(16.0));
+    assert_eq!(historic["coty_history"][0]["season"], "2026");
+    assert_eq!(historic["coty_history"][1]["points"].as_f64(), Some(16.0));
+    assert_eq!(historic["hosted_tournaments"][0]["id"], new);
+    assert_eq!(historic["hosted_tournaments"][1]["id"], old);
+    assert_eq!(historic["hosted_tournaments"].as_array().unwrap().len(), 2);
+    let limited = api("season=2024&limit=1").await;
+    assert_eq!(limited["coty_history"].as_array().unwrap().len(), 1);
+    assert_eq!(limited["hosted_tournaments"].as_array().unwrap().len(), 1);
+    assert_eq!(roster(&limited), [(senior, 3), (rookie, 1)]);
+
+    let (status, _, body) = support::send(
+        &app,
+        "GET",
+        &format!("{profile}?season=2024&default=coty"),
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let html = Html::parse_document(&body);
+    assert!(
+        html.select(&Selector::parse("#coty.active.show").unwrap())
+            .next()
+            .is_some()
+    );
+    let names: Vec<_> = html
+        .select(&Selector::parse("#members tbody a").unwrap())
+        .map(|link| link.text().collect::<String>().trim().to_owned())
+        .collect();
+    assert_eq!(names, ["Avery Veteran", "Casey Newcomer"]);
+    let award = html
+        .select(&Selector::parse("#coty tbody").unwrap())
+        .next()
+        .unwrap()
+        .text()
+        .collect::<String>();
+    assert!(award.contains("Avery Veteran"));
+    assert!(award.contains("10 (16)"));
+    assert!(body.contains("Historical Open"));
+    assert!(body.contains("Current Open"));
+    assert!(!body.contains("Outside Open"));
+    assert!(!body.contains(&format!("/core/debaters/{unknown}?")));
+}
+
+#[tokio::test]
 async fn outreach_directories_respect_role_opt_ins_and_group_linked_profiles() {
     let (_directory, pool) = support::empty_sqlite().await;
     let home = school(&pool, "Northern University").await;
@@ -246,6 +442,123 @@ async fn outreach_directories_respect_role_opt_ins_and_group_linked_profiles() {
     assert_eq!(officials[0].0.trim(), "Morgan");
     assert!(officials[0].1.contains("Organizer"));
     assert!(officials[0].1.contains("South"));
+}
+
+#[tokio::test]
+async fn hybrid_team_detail_shows_public_rosters_and_separates_awards_from_participation() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let north = school(&pool, "Northern School").await;
+    let south = school(&pool, "Southern College").await;
+    let first = profile(&pool, "Avery North", north, Some("2025")).await;
+    let second = profile(&pool, "Casey South", south, Some("2025")).await;
+    let hidden = profile(&pool, "Synthetic Teammate", north, Some("2025")).await;
+    let rival = profile(&pool, "Drew Opponent", south, Some("2025")).await;
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE WHERE id=$1")
+        .bind(hidden)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES
+        (1,'Hybrid Partnership','',FALSE),(2,'Outside Team','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(1,$2),(1,$3),(2,$4)",
+    )
+    .bind(first)
+    .bind(second)
+    .bind(hidden)
+    .bind(rival)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let past = tournament(&pool, "First Award Open", north).await;
+    let recent = tournament(&pool, "Second Award Open", south).await;
+    let participation = tournament(&pool, "Participation Only Open", south).await;
+    for (id, date) in [
+        (past, "2025-09-10"),
+        (recent, "2025-10-11"),
+        (participation, "2025-11-08"),
+    ] {
+        sqlx::query("UPDATE core_tournament SET date=$1 WHERE id=$2")
+            .bind(date)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query("INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,counts_for_points,ghost_points)
+        VALUES(1,$1,1,1,TRUE,FALSE),(1,$2,1,3,TRUE,FALSE)").bind(past).bind(recent).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_toty (season,team_id,points,place,tied,marker_one,marker_two,marker_three,
+        marker_four,marker_five,marker_six) VALUES ('2025',1,18,2,FALSE,18,0,0,0,0,0)").execute(&pool).await.unwrap();
+    let round: i64 = sqlx::query_scalar("INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,
+        import_key,import_origin,metadata,round_label,stage) VALUES (6,1,1,2,$1,'','','{}','V04','outround') RETURNING CAST(id AS BIGINT)")
+        .bind(participation).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_roundstats (round_id,debater_id,speaks,ranks,debater_role,metadata,score_index,source_status,stage)
+        VALUES ($1,$2,NULL,NULL,NULL,'{}',1,'','outround')").bind(round).bind(first).execute(&pool).await.unwrap();
+
+    let app = support::router(pool);
+    let api = directory_json(&app, "/api/teams/1/detail/").await;
+    assert_eq!(api["team"]["name"], "Hybrid Partnership");
+    assert_eq!(api["team"]["hybrid"], true);
+    let roster = api["team"]["debaters"].as_array().unwrap();
+    let members: BTreeSet<_> = roster
+        .iter()
+        .map(|person| {
+            (
+                person["id"].as_i64().unwrap(),
+                person["school"]["name"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        members,
+        BTreeSet::from([(first, "Northern School"), (second, "Southern College")])
+    );
+    assert_eq!(api["toty_history"][0]["points"].as_f64(), Some(18.0));
+    let events = api["tournaments"].as_array().unwrap();
+    assert_eq!(events.len(), 3);
+    assert_eq!(events[0]["tournament"]["id"], past);
+    assert_eq!(events[0]["team_result"]["place"], 1);
+    assert_eq!(events[1]["tournament"]["id"], recent);
+    assert_eq!(events[1]["team_result"]["place"], 3);
+    assert_eq!(events[2]["tournament"]["id"], participation);
+    assert_eq!(events[2]["kind"], "participation");
+    assert_eq!(events[2]["tab_card"][0]["stats"][0]["speaks"], Value::Null);
+    assert_eq!(events[2]["tab_card"][0]["stats"][0]["ranks"], Value::Null);
+    assert_eq!(events[2]["tab_card"][0]["stats"][0]["role"], "");
+    for (path, show_participation) in [("/core/teams/1", false), ("/core/teams/1?all=1", true)] {
+        let (status, _, body) = support::send(&app, "GET", path, &[], "").await;
+        assert_eq!(status, StatusCode::OK);
+        for name in [
+            "Avery North",
+            "Casey South",
+            "Hybrid Partnership",
+            "Northern School",
+            "Southern College",
+            "First Award Open",
+            "Second Award Open",
+        ] {
+            assert!(body.contains(name), "missing {name}");
+        }
+        assert!(!body.contains("Synthetic Teammate"));
+        assert_eq!(body.contains("Participation Only Open"), show_participation);
+        let doc = Html::parse_document(&body);
+        assert!(
+            doc.select(&Selector::parse("h5.card-title a[href$='default=toty']").unwrap())
+                .next()
+                .is_none()
+        );
+    }
+    assert_eq!(
+        support::send(&app, "GET", "/core/teams/99999", &[], "")
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 #[tokio::test]
@@ -504,6 +817,179 @@ async fn reindex_and_profile_mutations_refresh_search_in_both_workers() {
     for worker in &workers {
         assert_eq!(search(worker).await, BTreeSet::from([renamed.clone()]));
     }
+}
+
+#[tokio::test]
+async fn partner_chart_honors_its_feature_flag_and_omits_synthetic_partnerships() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Partner University").await;
+    let person = profile(&pool, "Casey Primary", campus, Some("2025")).await;
+    let partner = profile(&pool, "Real Partner", campus, Some("2025")).await;
+    let synthetic = profile(&pool, "Synthetic Partner", campus, Some("2025")).await;
+    let rival = profile(&pool, "Jordan Opposition", campus, Some("2025")).await;
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE WHERE id=$1")
+        .bind(synthetic)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (id, name, hidden) in [
+        (1_i64, "Real Partnership", false),
+        (2, "Mixed Team", false),
+        (3, "Synthetic Partnership", true),
+        (4, "Opposition Team", false),
+    ] {
+        sqlx::query("INSERT INTO core_team (id,name,short_name,synthetic) VALUES ($1,$2,'',$3)")
+            .bind(id)
+            .bind(name)
+            .bind(hidden)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO core_team_debaters (team_id,debater_id) VALUES
+        (1,$1),(1,$2),(2,$1),(2,$3),(3,$1),(3,$3),(4,$4)",
+    )
+    .bind(person)
+    .bind(partner)
+    .bind(synthetic)
+    .bind(rival)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let event = tournament(&pool, "Partnership Open", campus).await;
+    sqlx::query(
+        "INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,
+        import_key,import_origin,metadata,round_label,stage) VALUES
+        (1,1,1,4,$1,'','','{}','P1','prelim'),(2,1,4,1,$1,'','','{}','P2','prelim'),
+        (3,1,2,4,$1,'','','{}','P3','prelim'),(4,1,3,4,$1,'','','{}','P4','prelim')",
+    )
+    .bind(event)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let path = format!("/core/debaters/{person}?all=1");
+    let default = support::router(pool.clone());
+    let enabled = black_rod::app(support::state(pool).with_debater_profile_features(false, true));
+    let label = Selector::parse("[role='img'][aria-label='Partner rounds distribution pie chart']")
+        .unwrap();
+    for (router, visible) in [(&default, false), (&enabled, true)] {
+        let (status, _, body) = support::send(router, "GET", &path, &[], "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("Real Partner"));
+        assert!(body.contains("Real Partnership"));
+        assert!(!body.contains("Synthetic Partner"));
+        assert!(!body.contains("Synthetic Partnership"));
+        let document = Html::parse_document(&body);
+        let chart = document.select(&label).next();
+        assert_eq!(chart.is_some(), visible);
+        assert_eq!(body.contains("Partner Breakdown"), visible);
+        if let Some(chart) = chart {
+            assert!(chart.attr("style").unwrap().contains("conic-gradient("));
+            assert!(body.contains("Total partnered rounds: 2"));
+        }
+    }
+}
+
+#[tokio::test]
+async fn profile_owner_can_save_a_valid_elo_override_without_editing_linked_profiles() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let owner = support::create_user(&pool, "profile-opt-owner").await;
+    support::create_user(&pool, "profile-opt-other").await;
+    let campus = school(&pool, "Profile University").await;
+    let alternate = school(&pool, "Alternate School").await;
+    let primary = profile(&pool, "Avery Owner", campus, None).await;
+    let linked = profile(&pool, "Avery Owner", alternate, Some("2024")).await;
+    sqlx::query("INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Avery Owner')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET alias_group_id=1 WHERE id IN ($1,$2)")
+        .bind(primary)
+        .bind(linked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET user_id=$1 WHERE id=$2")
+        .bind(owner)
+        .bind(primary)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = support::router(pool.clone());
+    let path = format!("/core/debater/{primary}/edit-profile/");
+    let primary_page = format!("/core/debaters/{primary}");
+    let alias_link = format!("/core/debaters/{linked}");
+    let public = support::send(&app, "GET", &primary_page, &[], "").await;
+    assert_eq!(public.0, StatusCode::OK);
+    assert!(public.2.contains("Also Debated Under"));
+    let public_html = Html::parse_document(&public.2);
+    let selector = Selector::parse(&format!("a[href='{alias_link}']")).unwrap();
+    assert_eq!(
+        public_html
+            .select(&selector)
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>(),
+        "Avery Owner"
+    );
+    assert!(public.2.contains("(Alternate School)"));
+    assert_eq!(
+        support::send(&app, "GET", &path, &[], "").await.0,
+        StatusCode::FOUND
+    );
+    let (browser, _) = Browser::signin_as(&app, "profile-opt-owner", false, "/").await;
+    let (other, _) = Browser::signin_as(&app, "profile-opt-other", false, "/").await;
+    let fields = |setting| {
+        [
+            ("first_name", "Avery"),
+            ("last_name", "Owner"),
+            ("status", "1"),
+            ("first_season", ""),
+            ("latest_season", ""),
+            ("elo_manual_opt", setting),
+        ]
+    };
+    let saved_settings = || {
+        sqlx::query_scalar::<_, String>(
+            "SELECT elo_manual_opt FROM core_debater WHERE id IN ($1,$2) ORDER BY id",
+        )
+        .bind(primary)
+        .bind(linked)
+        .fetch_all(&pool)
+    };
+    assert_eq!(
+        other.submit(&app, &path, &fields("opt_out")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        browser
+            .get(&app, &format!("/core/debater/{linked}/edit-profile/"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        browser.submit(&app, &path, &fields("invalid")).await.0,
+        StatusCode::OK
+    );
+    assert_eq!(saved_settings().await.unwrap(), ["", ""]);
+    let (status, headers, _) = browser.submit(&app, &path, &fields("opt_out")).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(headers[header::LOCATION], primary_page);
+    assert_eq!(saved_settings().await.unwrap(), ["opt_out", ""]);
+    let edit = browser.get(&app, &path).await;
+    assert_eq!(edit.0, StatusCode::OK);
+    assert!(
+        Html::parse_document(&edit.2)
+            .select(
+                &Selector::parse("select[name='elo_manual_opt'] option[value='opt_out'][selected]")
+                    .unwrap()
+            )
+            .next()
+            .is_some()
+    );
 }
 
 #[tokio::test]
