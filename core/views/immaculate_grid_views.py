@@ -9,17 +9,18 @@ from django.db.models import Case, Q, Value, When
 from django.db.models.functions import Concat, Lower, Trim
 from django.http import Http404, HttpResponseBadRequest, HttpResponseForbidden, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
+from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_http_methods, require_POST
 
-from core.models import Debater, ImmaculateGridBoard, ImmaculateGridPlay, User
+from core.models import Debater, ImmaculateGridBoard, ImmaculateGridInfinitePlay, ImmaculateGridPlay, User
 from core.utils.debater_aliases import load_linked_debater_ids
 from core.utils.immaculate_grid.boards import (
     GRID_WIDTH, GUESS_LIMIT, NoCompatibleBoard, build_board, clues_visible, daily_board, game_date,
 )
 from core.utils.immaculate_grid.catalog import load_catalog, person_key
 from core.utils.immaculate_grid.leaderboard import (
-    all_time_rankings, player_name, rankings, score_breakdown, solved_guesses, week_start,
+    all_time_rankings, career_rankings, infinite_rankings, player_name, rankings, score_breakdown, solved_guesses, week_start,
 )
 from core.utils.immaculate_grid.near_misses import shortfall, threshold_for_clue
 from core.utils.immaculate_grid.rarities import RARITY_TIERS, rarity_tier
@@ -191,9 +192,15 @@ def infinite_grid(request):
 
     if board is None or not clues_visible(board):
         return render(request, "immaculate_grid/grid.html", {"day": day, "infinite": True})
-    return render(request, "immaculate_grid/grid.html", _grid_context(
-        board, request.session[PRACTICE_SESSION_KEY]["guesses"], infinite=True,
-    ))
+    state = request.session[PRACTICE_SESSION_KEY]
+    context = _grid_context(board, state["guesses"], infinite=True)
+    saved = _save_infinite(request.user, state)
+    if saved:
+        context["share_url"] = request.build_absolute_uri(reverse(
+            "core:immaculate_grid_infinite_result", args=[saved.share_key],
+        ))
+        context["share_results"] += "\n" + context["share_url"]
+    return render(request, "immaculate_grid/grid.html", context)
 
 
 @never_cache
@@ -205,9 +212,12 @@ def leaderboard(request):
     play = ImmaculateGridPlay.objects.filter(
         board__date=day, board__replaced_at__isnull=True, user=request.user,
     ).only("guesses").first()
+    totals, averages = career_rankings(day, request.user.pk)
     return render(request, "immaculate_grid/leaderboard.html", {
         "day": day, "today_leaders": today, "week_leaders": week, "week_days": week_days,
         "all_time_leaders": all_time_rankings(day, request.user.pk),
+        "career_total_leaders": totals, "career_average_leaders": averages,
+        "infinite_leaders": infinite_rankings(request.user.pk),
         "can_view_boards": bool(play and len(solved_guesses(play.guesses)) == GUESS_LIMIT),
     })
 
@@ -458,5 +468,32 @@ def infinite_guess(request):
     if issue:
         messages.info(request, issue)
     else:
-        request.session[PRACTICE_SESSION_KEY] = {**state, "guesses": [*state["guesses"], item]}
+        state = {**state, "guesses": [*state["guesses"], item]}
+        _save_infinite(request.user, state)
+        request.session[PRACTICE_SESSION_KEY] = state
     return redirect(INFINITE_URL)
+
+
+def _save_infinite(user, state):
+    if len(solved_guesses(state["guesses"])) != GUESS_LIMIT:
+        return None
+    saved, _ = ImmaculateGridInfinitePlay.objects.get_or_create(
+        share_key=f'{int(state["board"]["id"]):032x}',
+        defaults={"user": user, "board": state["board"], "guesses": state["guesses"]},
+    )
+    return saved
+
+
+@never_cache
+@require_GET
+def infinite_result(request, share_key):
+    play = get_object_or_404(ImmaculateGridInfinitePlay.objects.select_related("user"), share_key=share_key)
+    if len(solved_guesses(play.guesses)) != GUESS_LIMIT:
+        raise Http404("This grid is unavailable.")
+    board = ImmaculateGridBoard(**{**play.board, "date": date.fromisoformat(play.board["date"])})
+    if not clues_visible(board):
+        raise Http404("This grid is unavailable.")
+    return render(request, "immaculate_grid/player_board.html", {
+        **_grid_context(board, play.guesses, infinite=True),
+        "player_name": player_name(play.user), "read_only": True, "own_board": False,
+    })

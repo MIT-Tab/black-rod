@@ -7,7 +7,7 @@ from django.utils import timezone
 
 from core.models import (
     Debater, DebaterAliasGroup, ImmaculateGridBoard, ImmaculateGridHiddenDebater,
-    ImmaculateGridPlay, QualPoints, Round, School, SOTY, SpeakerResult, Team, TeamResult, TOTY, Tournament, User,
+    ImmaculateGridInfinitePlay, ImmaculateGridPlay, QualPoints, Round, School, SOTY, SpeakerResult, Team, TeamResult, TOTY, Tournament, User,
 )
 from core.utils.immaculate_grid.catalog import Catalog, Clue, load_catalog, person_key, rarity_score
 from core.utils.immaculate_grid.boards import daily_board
@@ -732,19 +732,30 @@ class ImmaculateGridTests(TestCase):
             response = self.client.post(grid_url, follow=True)
             board_id = response.context["board_id"]
             self.assertContains(response, f'value="{board_id}"')
-            self.assertContains(response, "Infinite mode · Unranked")
+            self.assertContains(response, "Infinite mode · Complete a grid to rank")
             review = {"day": self.day, "board": board_id, "cell": 0, "mode": "infinite"}
             assert self.client.get(self.answers_url, review).status_code == 403
             for cell, person in enumerate(people):
                 self.client.post(guess_url, {
                     "day": self.day, "board": board_id, "cell": cell, "attempts": cell, "debater": person.pk,
                 })
-            assert self.client.get(grid_url).context["score"] == 900
+            completed = self.client.get(grid_url)
+            assert completed.context["score"] == 900
+            saved = ImmaculateGridInfinitePlay.objects.get()
+            share_url = reverse("core:immaculate_grid_infinite_result", args=[saved.share_key])
+            assert share_url in completed.context["share_results"]
+            self.assertContains(completed, "Copy results and link")
+            assert saved.guesses == self.client.session["immaculate_grid_practice"]["guesses"]
+            assert self.client.get(grid_url).status_code == 200
+            assert ImmaculateGridInfinitePlay.objects.count() == 1
             assert self.client.get(self.answers_url, review).status_code == 200
             assert ImmaculateGridBoard.objects.count() == ImmaculateGridPlay.objects.count() == 1
             assert len(self._progress()) == 1
             leaderboard = self.client.get(reverse("core:immaculate_grid_leaderboard"))
             assert not leaderboard.context["all_time_leaders"]
+            assert leaderboard.context["infinite_leaders"][0]["score"] == 900
+            assert leaderboard.context["career_total_leaders"][0]["score"] == 60
+            assert leaderboard.context["career_average_leaders"][0]["score"] == 60
             assert leaderboard.context["today_leaders"][0]["score"] == 60
             assert leaderboard.context["week_leaders"][0]["score"] == 60
 
@@ -753,6 +764,16 @@ class ImmaculateGridTests(TestCase):
             assert response.context["attempts"] == 0
             assert self.client.get(self.answers_url, review).status_code == 404
             assert build.call_args_list[0].kwargs["seed"] != build.call_args_list[1].kwargs["seed"]
+            self.client.logout()
+            shared = self.client.get(share_url)
+            self.assertContains(shared, "900 total points")
+            self.assertContains(shared, "Completed infinite grid")
+            self.assertNotContains(shared, "data-review-cell")
+            self.assertNotContains(shared, "immaculate-miss-names")
+            User.objects.filter(pk=self.player.pk).update(grid_incognito_key="private-player")
+            shared = self.client.get(share_url)
+            self.assertContains(shared, "Incognito’s grid")
+            self.assertNotContains(shared, "solver")
 
     def test_all_time_leaderboard_caps_completed_daily_scores_and_excludes_replacements(self):
         self.client.force_login(self.player)
@@ -780,3 +801,50 @@ class ImmaculateGridTests(TestCase):
         leaders = response.context["all_time_leaders"]
         assert [entry["score"] for entry in leaders] == [895, *(900 - 9 * index for index in range(1, 10))]
         assert all(entry["is_viewer"] for entry in leaders)
+
+    def test_career_rankings_use_daily_attempts_and_exclude_incognito_replacements_and_future(self):
+        self.client.force_login(self.player)
+        earlier = ImmaculateGridBoard.objects.create(
+            date=self.day - timedelta(days=20), rows=[], columns=[], answers=[],
+        )
+        ImmaculateGridPlay.objects.create(board=earlier, user=self.player, guesses=[
+            {"cell": 0, "score": 75}, {"cell": 1, "score": None},
+        ])
+        ImmaculateGridPlay.objects.create(board=self.board, user=self.player, guesses=[
+            {"cell": 0, "score": 81},
+        ])
+        ImmaculateGridPlay.objects.create(board=self.board, user=self.other, guesses=[
+            {"cell": 0, "score": 80},
+        ])
+        for delta, replaced in ((-3, timezone.now()), (1, None)):
+            board = ImmaculateGridBoard.objects.create(
+                date=self.day + timedelta(days=delta), rows=[], columns=[], answers=[], replaced_at=replaced,
+            )
+            ImmaculateGridPlay.objects.create(board=board, user=self.other, guesses=[{"cell": 0, "score": 900}])
+        response = self.client.get(reverse("core:immaculate_grid_leaderboard"))
+        assert [(entry["score"], entry["games"]) for entry in response.context["career_total_leaders"]] == [(151, 2), (80, 1)]
+        assert [(entry["id"], entry["score"]) for entry in response.context["career_average_leaders"]] == [
+            (self.other.pk, 80), (self.player.pk, 75.5),
+        ]
+        User.objects.filter(pk=self.other.pk).update(grid_incognito_key="hidden")
+        response = self.client.get(reverse("core:immaculate_grid_leaderboard"))
+        assert len(response.context["career_total_leaders"]) == len(response.context["career_average_leaders"]) == 1
+        assert response.context["career_total_leaders"][0]["id"] == self.player.pk
+
+    def test_infinite_leaderboard_only_contains_completed_games_and_ranks_penalties(self):
+        self.client.force_login(self.player)
+        from core.utils.immaculate_grid.leaderboard import infinite_rankings
+        for index in range(12):
+            guesses = [{"cell": cell, "score": 100 - index} for cell in range(9)]
+            if index == 0:
+                guesses += [{"cell": 0, "score": None}] * 3
+            ImmaculateGridInfinitePlay.objects.create(
+                share_key=f"{index:032x}", user=self.other, board={}, guesses=guesses,
+            )
+        incomplete = ImmaculateGridInfinitePlay.objects.create(
+            share_key="f" * 32, user=self.player, board={"date": self.day.isoformat()}, guesses=[],
+        )
+        leaders = infinite_rankings(self.player.pk)
+        assert len(leaders) == 10
+        assert [entry["score"] for entry in leaders[:3]] == [891, 885, 882]
+        assert self.client.get(reverse("core:immaculate_grid_infinite_result", args=[incomplete.share_key])).status_code == 404

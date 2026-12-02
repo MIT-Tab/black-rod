@@ -1,6 +1,6 @@
 from .debater import Debater, QualPoints, Reaff
 from .debater_alias import DebaterAlias
-from .immaculate_grid import ImmaculateGridBoard, ImmaculateGridHiddenDebater, ImmaculateGridPlay
+from .immaculate_grid import ImmaculateGridBoard, ImmaculateGridHiddenDebater, ImmaculateGridInfinitePlay, ImmaculateGridPlay
 from .results.speaker import SpeakerResult
 from .results.team import TeamResult
 from .round import Round, RoundStats
@@ -45,6 +45,7 @@ __all__ = [
     "ImmaculateGridBoard",
     "ImmaculateGridHiddenDebater",
     "ImmaculateGridPlay",
+    "ImmaculateGridInfinitePlay",
     "Reaff",
     "QualPoints",
     "School",

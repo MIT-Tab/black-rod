@@ -1,11 +1,13 @@
 use axum::{
-    extract::{Request, State},
-    http::{Method, StatusCode},
+    extract::{OriginalUri, Path, Request, State},
+    http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
-use serde_json::json;
+use serde_json::{Value, json};
+use sqlx::{AnyConnection, AnyPool, Row};
+use tokio_stream::StreamExt;
 
 use crate::{
     AppState, flash, login,
@@ -69,6 +71,19 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
         return StatusCode::BAD_REQUEST.into_response();
     };
     let secure = origin.starts_with("https://");
+    if let Some(current) = play(&stored)
+        && scoring::breakdown(&current.guesses).finished
+        && clues_visible(&state.pool, &current.board)
+            .await
+            .unwrap_or(false)
+    {
+        let Ok(mut conn) = state.pool.acquire().await else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        if save(&mut conn, &current, user.id.unwrap()).await.is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
     let post = request.method() == Method::POST;
     let (parts, body) = request.into_parts();
     let mut status = StatusCode::OK;
@@ -125,6 +140,17 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
             .unwrap_or(false)
     {
         data = scoring::grid(&play.board, &play.guesses, true);
+        if scoring::breakdown(&play.guesses).finished {
+            let url = format!(
+                "{origin}/immaculate-grid/infinite/results/{:032x}/",
+                play.board.id
+            );
+            data["share_url"] = json!(url);
+            data["share_results"] = json!(format!(
+                "{}\n{url}",
+                data["share_results"].as_str().unwrap_or_default()
+            ));
+        }
     }
     let messages = flash::messages(&parts.headers, secret);
     let Ok((csrf, token)) = login::csrf_tokens(&parts.headers) else {
@@ -234,13 +260,217 @@ pub(crate) async fn guess(State(state): State<AppState>, request: Request) -> Re
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     stored.values.insert(SESSION_KEY.to_owned(), value);
-    match stored.refresh(&state.pool, secret).await {
+    let Ok(mut transaction) = state.pool.begin().await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    match stored.refresh_on(&mut transaction, secret).await {
         Ok(Some(session)) => {
+            if save(&mut transaction, &current, user.id.unwrap())
+                .await
+                .is_err()
+                || transaction.commit().await.is_err()
+            {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
             let mut response = redirect(None);
             session.set_cookie(&mut response, origin.starts_with("https://"));
             response
         }
         Ok(None) => redirect(Some("Your grid was updated. Choose a square to continue.")),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    }
+}
+
+async fn save(conn: &mut AnyConnection, play: &Play, user: i64) -> Result<(), crate::ApiError> {
+    if !scoring::breakdown(&play.guesses).finished {
+        return Ok(());
+    }
+    let sql = if conn.backend_name() == "SQLite" {
+        "INSERT INTO core_immaculategridinfiniteplay (share_key, user_id, board, guesses, completed_at)
+         VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP) ON CONFLICT (share_key) DO NOTHING"
+    } else {
+        "INSERT INTO core_immaculategridinfiniteplay (share_key, user_id, board, guesses, completed_at)
+         VALUES ($1, $2, CAST($3 AS JSONB), CAST($4 AS JSONB), CURRENT_TIMESTAMP) ON CONFLICT (share_key) DO NOTHING"
+    };
+    sqlx::query(sql)
+        .bind(format!("{:032x}", play.board.id))
+        .bind(user)
+        .bind(serde_json::to_string(&play.board)?)
+        .bind(serde_json::to_string(&play.guesses)?)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
+pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Vec<Value>, crate::ApiError> {
+    let mut rows = sqlx::query(
+        "SELECT CAST(p.user_id AS BIGINT) AS id, p.share_key,
+        CAST(p.guesses AS TEXT) AS guesses, SUBSTR(CAST(p.completed_at AS TEXT), 1, 10) AS day,
+        u.username, u.first_name, u.last_name, u.grid_incognito_key
+        FROM core_immaculategridinfiniteplay p JOIN core_user u ON u.id = p.user_id",
+    )
+    .fetch(pool);
+    let mut leaders = Vec::new();
+    while let Some(row) = rows.next().await {
+        let row = row?;
+        let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
+        let score = scoring::breakdown(&guesses);
+        if !score.finished {
+            continue;
+        }
+        let id = row.try_get("id")?;
+        let name = super::player_name(&row, id)?;
+        let mut entry = serde_json::to_value(score).map_err(|_| crate::ApiError::Serialization)?;
+        entry["id"] = json!(id);
+        entry["name"] = json!(name);
+        entry["share_key"] = json!(row.try_get::<&str, _>("share_key")?);
+        entry["day"] = json!(row.try_get::<&str, _>("day")?);
+        leaders.push(entry);
+        super::rank(&mut leaders, viewer);
+        leaders.truncate(10);
+    }
+    Ok(leaders)
+}
+
+pub(crate) async fn result(
+    State(state): State<AppState>,
+    Path(key): Path<String>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(user) = session::user(&state.pool, &headers, state.secret.as_deref()).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let row = sqlx::query("SELECT CAST(p.user_id AS BIGINT) AS id, CAST(p.board AS TEXT) AS board,
+        CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
+        FROM core_immaculategridinfiniteplay p JOIN core_user u ON u.id = p.user_id WHERE p.share_key = $1")
+        .bind(key).fetch_optional(&state.pool).await;
+    let row = match row {
+        Ok(Some(row)) => row,
+        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+    };
+    let (Ok(board), Ok(guesses)) = (
+        serde_json::from_str::<Board>(row.get("board")),
+        serde_json::from_str::<Vec<Guess>>(row.get("guesses")),
+    ) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if !board.valid_shape()
+        || !scoring::breakdown(&guesses).finished
+        || !clues_visible(&state.pool, &board).await.unwrap_or(false)
+    {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Ok(name) = super::player_name(&row, row.get("id")) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let mut data = scoring::grid(&board, &guesses, true);
+    data["player_name"] = json!(name);
+    data["read_only"] = json!(true);
+    data["own_board"] = json!(false);
+    data["miss_names"] = Value::Null;
+    render(
+        &state,
+        &user,
+        &uri,
+        "immaculate_grid/player_board.html",
+        data,
+        StatusCode::OK,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sqlx::any::{AnyPoolOptions, install_default_drivers};
+
+    #[tokio::test]
+    async fn completed_games_survive_sessions_and_share_only_public_results() {
+        install_default_drivers();
+        let pool = AnyPoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        for sql in [
+            "CREATE TABLE core_user (id BIGINT, username TEXT, first_name TEXT, last_name TEXT, grid_incognito_key TEXT)",
+            "INSERT INTO core_user VALUES (1, 'Private player', '', '', 'hidden')",
+            "CREATE TABLE core_immaculategridinfiniteplay (id INTEGER PRIMARY KEY, share_key TEXT UNIQUE, user_id BIGINT, board TEXT, guesses TEXT, completed_at TEXT)",
+        ] {
+            sqlx::query(sql).execute(&pool).await.unwrap();
+        }
+        let board = Board {
+            id: u128::MAX,
+            date: game_day(),
+            rows: (0..3)
+                .map(|i| super::super::scoring::Clue {
+                    key: i.to_string(),
+                    label: i.to_string(),
+                    subject: None,
+                })
+                .collect(),
+            columns: (0..3)
+                .map(|i| super::super::scoring::Clue {
+                    key: i.to_string(),
+                    label: i.to_string(),
+                    subject: None,
+                })
+                .collect(),
+            answers: vec![Default::default(); 9],
+            aliases: Default::default(),
+            clue_memberships: Default::default(),
+        };
+        let mut play = Play {
+            board,
+            guesses: Vec::new(),
+        };
+        let mut conn = pool.acquire().await.unwrap();
+        save(&mut conn, &play, 1).await.unwrap();
+        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_immaculategridinfiniteplay")
+            .fetch_one(&mut *conn)
+            .await
+            .unwrap();
+        assert_eq!(count, 0);
+        play.guesses = (0..9)
+            .map(|cell| Guess {
+                cell,
+                person: format!("d{cell}"),
+                debater_id: None,
+                name: format!("Answer {cell}"),
+                score: Some(70),
+            })
+            .collect();
+        play.guesses.push(Guess {
+            cell: 0,
+            person: "miss".into(),
+            debater_id: None,
+            name: "Private incorrect guess".into(),
+            score: None,
+        });
+        save(&mut conn, &play, 1).await.unwrap();
+        save(&mut conn, &play, 1).await.unwrap();
+        drop(conn);
+        let leaders = rankings(&pool, 1).await.unwrap();
+        assert_eq!(leaders.len(), 1);
+        assert_eq!(leaders[0]["score"], 625);
+        assert_eq!(leaders[0]["name"], "Incognito");
+        let response = result(
+            State(AppState::new(pool, 2026)),
+            Path(format!("{:032x}", u128::MAX)),
+            OriginalUri("/immaculate-grid/infinite/results/test/".parse().unwrap()),
+            HeaderMap::new(),
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
+            .await
+            .unwrap();
+        let html = String::from_utf8(bytes.to_vec()).unwrap();
+        assert!(html.contains("625 total points"));
+        assert!(html.contains("Incognito"));
+        assert!(!html.contains("Private player"));
+        assert!(!html.contains("Private incorrect guess"));
+        assert!(!html.contains("data-review-cell"));
     }
 }

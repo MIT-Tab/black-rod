@@ -287,6 +287,10 @@ pub fn app(state: AppState) -> Router {
             "/immaculate-grid/guess/",
             axum::routing::post(immaculate::guess),
         )
+        .route(
+            "/immaculate-grid/infinite/results/{share_key}/",
+            get(immaculate::practice::result),
+        )
         .route("/immaculate-grid/answers/", get(immaculate::answers))
         .route(
             "/immaculate-grid/infinite/",
