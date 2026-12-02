@@ -12,7 +12,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     response::{Html, IntoResponse, Response},
 };
-use chrono::{Datelike, Days, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Days, FixedOffset, NaiveDate, Utc};
 use minijinja::context;
 use scoring::{Board, CELLS, Guess, breakdown, person_key, solved};
 use serde_json::{Value, json};
@@ -52,8 +52,11 @@ const PERSON: &str = "
 ";
 
 pub(super) fn game_day() -> NaiveDate {
-    Utc::now()
-        .with_timezone(&FixedOffset::west_opt(5 * 3600).unwrap())
+    game_day_at(Utc::now())
+}
+
+fn game_day_at(now: DateTime<Utc>) -> NaiveDate {
+    now.with_timezone(&FixedOffset::west_opt(5 * 3600).unwrap())
         .date_naive()
 }
 
@@ -1242,6 +1245,20 @@ mod tests {
 
     use super::*;
     use scoring::Clue;
+
+    #[test]
+    fn grid_resets_at_midnight_standard_time_even_in_summer() {
+        let before = "2026-07-09T04:59:00Z".parse::<DateTime<Utc>>().unwrap();
+        let after = "2026-07-09T05:00:00Z".parse::<DateTime<Utc>>().unwrap();
+        assert_eq!(
+            game_day_at(before),
+            NaiveDate::from_ymd_opt(2026, 7, 8).unwrap()
+        );
+        assert_eq!(
+            game_day_at(after),
+            NaiveDate::from_ymd_opt(2026, 7, 9).unwrap()
+        );
+    }
 
     #[tokio::test]
     async fn replacement_daily_board_preserves_prior_guesses_and_rejects_stale_writes() {

@@ -326,10 +326,22 @@ mod tests {
 
     #[test]
     fn square_best_receives_at_least_rare_band_without_changing_its_score() {
-        assert_eq!(tier(24, None).key, "common");
         assert_eq!(tier(24, Some(24)).key, "rare");
-        assert_eq!(tier(25, None).key, "uncommon");
-        assert_eq!(tier(89, None).key, "epic");
-        assert_eq!(tier(90, None).key, "galaxy");
+    }
+
+    #[test]
+    fn rarity_bands_and_share_icons_change_at_the_same_boundaries() {
+        for (band, emoji, scores) in [
+            ("common", "🟩", [1, 24]),
+            ("uncommon", "🟦", [25, 49]),
+            ("rare", "🟪", [50, 74]),
+            ("epic", "🟧", [75, 89]),
+            ("galaxy", "🌌", [90, 100]),
+        ] {
+            for score in scores {
+                let result = tier(score, None);
+                assert_eq!((result.key, result.emoji), (band, emoji), "{score}");
+            }
+        }
     }
 }

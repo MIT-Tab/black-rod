@@ -980,3 +980,56 @@ pub(super) async fn load(
     });
     Ok(catalog)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn attendance_clues_count_qualifying_semesters_years_and_careers_separately() {
+        let dates = (1..=6)
+            .map(|day| NaiveDate::from_ymd_opt(2025, 2, day).unwrap())
+            .chain((1..=5).map(|day| NaiveDate::from_ymd_opt(2025, 9, day).unwrap()));
+        let attended = dates.zip(0_i64..).map(|(date, id)| (id, date)).collect();
+        let mut catalog = Catalog::default();
+        attendance_clues(&mut catalog, "d1", &attended);
+
+        assert_eq!(catalog.clues["attendance_semester:3"].frequency("d1"), 2.0);
+        assert_eq!(catalog.clues["attendance_semester:5"].frequency("d1"), 1.0);
+        for key in ["attendance_year:10", "attendance_career:10"] {
+            assert_eq!(catalog.clues[key].people, HashSet::from(["d1".to_owned()]));
+        }
+        for key in [
+            "attendance_semester:8",
+            "attendance_year:15",
+            "attendance_career:20",
+        ] {
+            assert!(!catalog.clues.contains_key(key), "{key}");
+        }
+    }
+
+    #[test]
+    fn rarity_rises_with_time_away_and_drops_with_achievements_and_attendance() {
+        let reference = rarity(4, 20.0, 10, 0, 0);
+        assert!(rarity(5, 20.0, 10, 0, 0) > reference);
+        assert!(rarity(4, 10.0, 10, 0, 0) > reference);
+        assert!(rarity(4, 20.0, 5, 0, 0) > reference);
+        assert!(rarity(2, 100.0, 10, 8, 0) < rarity(2, 100.0, 10, 4, 0));
+        assert!(rarity(2, 100.0, 10, 4, 0) < rarity(2, 100.0, 10, 1, 0));
+        assert!(rarity(2, 300.0, 20, 4, 0) < rarity(0, 100.0, 10, 3, 0));
+        assert!(rarity(0, 100.0, 10, 3, 0) < rarity(10, 300.0, 20, 4, 0));
+
+        let scores: Vec<_> = (0..=16).map(|age| rarity(age, 100.0, 10, 0, 0)).collect();
+        assert!((scores[2] - scores[0] - 1.0).abs() < 1e-9);
+        assert!(scores[4] - scores[0] > 25.0);
+        assert!(scores[6] - scores[4] > 15.0);
+        assert!(scores[13] - scores[6] > 30.0);
+        assert!(scores.windows(2).all(|pair| pair[0] <= pair[1]));
+
+        let recent_discount = rarity(2, 0.0, 0, 0, 0) - rarity(2, 0.0, 0, 0, 20);
+        let historical_discount = rarity(15, 0.0, 0, 0, 0) - rarity(15, 0.0, 0, 0, 20);
+        assert!(recent_discount > 15.0);
+        assert!(historical_discount > 0.0);
+        assert!(historical_discount < recent_discount / 2.0);
+    }
+}
