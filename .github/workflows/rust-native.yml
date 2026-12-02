@@ -2,9 +2,14 @@ name: Rust tests
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [master]
+  workflow_dispatch: {}
 
 jobs:
   native:
+    name: Rust tests and coverage
     runs-on: ubuntu-24.04
     services:
       memcached:
@@ -33,7 +38,8 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
-      - run: rustup toolchain install 1.94.0 --profile minimal --component rustfmt,clippy
+      - run: rustup toolchain install 1.94.0 --profile minimal --component rustfmt,clippy,llvm-tools-preview
+      - run: cargo +1.94.0 install cargo-llvm-cov --version 0.9.2 --locked
       - run: cargo +1.94.0 fmt --manifest-path rust/Cargo.toml --check
       - run: cargo +1.94.0 clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings
       - name: Run native tests on SQLite, PostgreSQL, and Chrome
@@ -45,4 +51,23 @@ jobs:
           if [ -n "${CHROMEWEBDRIVER:-}" ]; then
             export CHROMEDRIVER_BIN="$CHROMEWEBDRIVER/chromedriver"
           fi
-          cargo +1.94.0 test --manifest-path rust/Cargo.toml --locked
+          cargo +1.94.0 llvm-cov --manifest-path rust/Cargo.toml --locked --no-report
+      - name: Report Rust coverage
+        run: |
+          cargo +1.94.0 llvm-cov report --manifest-path rust/Cargo.toml --lcov --output-path rust-coverage.lcov
+          cargo +1.94.0 llvm-cov report --manifest-path rust/Cargo.toml | tee rust-coverage.txt
+          {
+            echo '### Rust source coverage'
+            echo
+            awk '/^(Filename|TOTAL)/ { print "    " $0 }' rust-coverage.txt
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rust-coverage
+          path: |
+            rust-coverage.lcov
+            rust-coverage.txt
+          if-no-files-found: error
+      - name: Enforce the Rust line coverage floor
+        # The first measured coverage of the native Rust suite was 48.46%.
+        run: cargo +1.94.0 llvm-cov report --manifest-path rust/Cargo.toml --fail-under-lines 48 > /dev/null

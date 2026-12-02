@@ -1,7 +1,11 @@
-name: PR Checks
+name: Frontend and shell checks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [master]
+  workflow_dispatch: {}
 
 jobs:
   frontend:
