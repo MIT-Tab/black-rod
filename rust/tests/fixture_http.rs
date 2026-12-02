@@ -417,6 +417,7 @@ async fn postgres_http_responses_match_the_reference_fixture() {
     tx.commit().await.unwrap();
     black_rod::migrations::migrate(&pool).await.unwrap();
     compare(&support::router(pool.clone()), "http-postgres.json.gz").await;
+    grid::exercise_postgres_saved_daily_preview(&pool).await;
     agent::exercise(pool.clone()).await;
     let memcached = std::env::var("BLACK_ROD_TEST_MEMCACHED_ADDR")
         .ok()

@@ -457,15 +457,81 @@ async fn save_daily_board(conn: &mut AnyConnection, mut next: Board) -> Result<B
     Ok(next)
 }
 
+async fn stored_daily_view(
+    pool: &AnyPool,
+    day: NaiveDate,
+    user: i64,
+) -> Result<Option<(Board, Vec<Guess>)>, ApiError> {
+    let mut conn = pool.acquire().await?;
+    let answer_shape = if conn.backend_name() == "SQLite" {
+        "json_array_length(b.answers) = 9"
+    } else {
+        "CASE WHEN jsonb_typeof(b.answers) = 'array' THEN jsonb_array_length(b.answers) = 9 ELSE FALSE END"
+    };
+    let query = format!(
+        "SELECT CAST(b.id AS BIGINT) AS id, CAST(b.rows AS TEXT) AS rows,
+         CAST(b.columns AS TEXT) AS columns, CAST(p.guesses AS TEXT) AS guesses
+         FROM core_immaculategridboard b
+         LEFT JOIN core_immaculategridplay p ON p.board_id=b.id AND p.user_id=$2
+         WHERE CAST(b.date AS TEXT)=$1 AND b.replaced_at IS NULL AND ({answer_shape})"
+    );
+    let Some(row) = sqlx::query(AssertSqlSafe(query))
+        .bind(day.to_string())
+        .bind(user)
+        .fetch_optional(&mut *conn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let id: i64 = row.try_get("id")?;
+    let mut board = Board {
+        id: id as u128,
+        date: day,
+        rows: serde_json::from_str(row.try_get("rows")?)?,
+        columns: serde_json::from_str(row.try_get("columns")?)?,
+        answers: vec![Default::default(); CELLS],
+        aliases: Default::default(),
+        clue_memberships: Default::default(),
+    };
+    if !board.valid_shape() || !visible_on(&mut conn, &board).await? {
+        return Ok(None);
+    }
+    let guesses: Vec<Guess> = row
+        .try_get::<Option<&str>, _>("guesses")?
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
+    if guesses.iter().any(|guess| guess.score.is_some()) {
+        // The saved scores determine progress. Only rarity display needs the published answer maps.
+        let Some(answers) = sqlx::query_scalar::<_, String>(
+            "SELECT CAST(answers AS TEXT) FROM core_immaculategridboard WHERE id=$1 AND replaced_at IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        else {
+            return Ok(None);
+        };
+        board.answers = serde_json::from_str(&answers)?;
+    }
+    Ok(board.valid_shape().then_some((board, guesses)))
+}
+
 async fn daily_data(
     state: &AppState,
     day: NaiveDate,
     user: i64,
 ) -> Result<Option<Value>, ApiError> {
-    let Some(board) = generate_daily(state, day).await? else {
-        return Ok(None);
+    let (board, guesses) = match stored_daily_view(&state.pool, day, user).await? {
+        Some(view) => view,
+        None => {
+            let Some(board) = generate_daily(state, day).await? else {
+                return Ok(None);
+            };
+            let guesses = guesses(&state.pool, board.id, user).await?;
+            (board, guesses)
+        }
     };
-    let guesses = guesses(&state.pool, board.id, user).await?;
     let ranks = rankings(&state.pool, day, user, false).await?;
     let mut result = scoring::grid(&board, &guesses, false);
     result["today_leaders"] = json!(ranks.today.into_iter().take(3).collect::<Vec<_>>());
@@ -1409,6 +1475,90 @@ mod tests {
                 .unwrap()
                 .is_err()
         );
+    }
+
+    #[tokio::test]
+    async fn saved_daily_preview_defers_answer_maps_until_a_square_has_a_score() {
+        sqlx::any::install_default_drivers();
+        let pool = sqlx::any::AnyPoolOptions::new()
+            .max_connections(1)
+            .connect("sqlite::memory:")
+            .await
+            .unwrap();
+        crate::migrations::migrate(&pool).await.unwrap();
+        sqlx::query(
+            "INSERT INTO core_user (id,username,password,email,first_name,last_name,date_joined,
+            is_active,is_staff,is_superuser,can_view_private_videos)
+            VALUES (1,'Viewer','','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE)",
+        )
+        .execute(&pool)
+        .await
+        .unwrap();
+        let day: NaiveDate = "2026-11-18".parse().unwrap();
+        let clues = |axis: &str| {
+            (0..3).map(|index| json!({"key":format!("{axis}-{index}"),"label":format!("{axis} clue {index}")})).collect::<Vec<_>>()
+        };
+        let answers = json!(vec![json!({"d1":24,"d2":10}); CELLS]).to_string();
+        let aliases = json!({"1":"d1","2":"d2"}).to_string();
+        let memberships = json!({"Row-0":["d1","d2"],"Column-0":["d1"]}).to_string();
+        let id: i64 = sqlx::query_scalar("INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
+            VALUES ($1,$2,$3,$4,$5,$6) RETURNING CAST(id AS BIGINT)")
+            .bind(day.to_string()).bind(json!(clues("Row")).to_string()).bind(json!(clues("Column")).to_string())
+            .bind(&answers).bind(&aliases).bind(&memberships).fetch_one(&pool).await.unwrap();
+
+        let state = AppState::new(pool.clone(), 2026);
+        for _ in 0..2 {
+            let (preview, guesses) = stored_daily_view(&pool, day, 1).await.unwrap().unwrap();
+            assert_eq!(preview.id, id as u128);
+            assert_eq!(preview.rows[0].label, "Row clue 0");
+            assert!(preview.answers.iter().all(HashMap::is_empty));
+            assert!(preview.aliases.is_empty());
+            assert!(preview.clue_memberships.is_empty());
+            assert!(guesses.is_empty());
+            let page = daily_data(&state, day, 1).await.unwrap().unwrap();
+            assert_eq!(page["board_id"], id.to_string());
+            assert_eq!(page["solved"], 0);
+        }
+        let misses = json!([{"cell":0,"person":"d3","name":"Wrong answer","score":null}]);
+        sqlx::query(
+            "INSERT INTO core_immaculategridplay (board_id,user_id,guesses) VALUES ($1,1,$2)",
+        )
+        .bind(id)
+        .bind(misses.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+        let (preview, guesses) = stored_daily_view(&pool, day, 1).await.unwrap().unwrap();
+        assert!(preview.answers.iter().all(HashMap::is_empty));
+        assert_eq!(guesses.len(), 1);
+        let correct =
+            json!([misses[0],{"cell":0,"person":"d1","name":"Correct answer","score":24}]);
+        sqlx::query(
+            "UPDATE core_immaculategridplay SET guesses=$1 WHERE board_id=$2 AND user_id=1",
+        )
+        .bind(correct.to_string())
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let page = daily_data(&state, day, 1).await.unwrap().unwrap();
+        assert_eq!(page["solved"], 1);
+        assert_eq!(page["rows"][0]["cells"][0]["answer"]["tier"]["key"], "rare");
+        let stored: (String, String, String) = sqlx::query_as(
+            "SELECT answers,aliases,clue_memberships FROM core_immaculategridboard WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, (answers, aliases, memberships));
+        let generation_writes: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM core_sitesetting WHERE key='immaculate_grid_generation'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(generation_writes, 0);
     }
 
     #[tokio::test]

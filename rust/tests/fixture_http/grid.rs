@@ -63,7 +63,7 @@ impl Board {
 
     async fn moves(&self, pool: &AnyPool, player: i64) -> Vec<Value> {
         let input = sqlx::query_scalar::<_, String>(
-            "SELECT guesses FROM core_immaculategridplay WHERE user_id=$1 AND board_id=$2",
+            "SELECT CAST(guesses AS TEXT) FROM core_immaculategridplay WHERE user_id=$1 AND board_id=$2",
         )
         .bind(player)
         .bind(self.id)
@@ -74,6 +74,47 @@ impl Board {
             .map(|source| serde_json::from_str(&source).unwrap())
             .unwrap_or_default()
     }
+}
+
+pub(super) async fn exercise_postgres_saved_daily_preview(pool: &AnyPool) {
+    let owner = support::create_user(pool, "postgres-grid-preview").await;
+    let campus = school(pool, "PostgreSQL Grid Campus").await;
+    let candidate = profile(pool, "PostgreSQL Answer", campus, None).await;
+    let identity = format!("d{candidate}");
+    let day = grid_day().to_string();
+    sqlx::query(
+        "UPDATE core_immaculategridboard SET replaced_at=CURRENT_TIMESTAMP
+        WHERE CAST(date AS TEXT)=$1 AND replaced_at IS NULL",
+    )
+    .bind(&day)
+    .execute(pool)
+    .await
+    .unwrap();
+    let id: i64 = sqlx::query_scalar("INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
+        VALUES (CAST(CAST($1 AS TEXT) AS DATE), CAST(CAST($2 AS TEXT) AS JSONB), CAST(CAST($3 AS TEXT) AS JSONB),
+            CAST(CAST($4 AS TEXT) AS JSONB), CAST(CAST($5 AS TEXT) AS JSONB), '{}') RETURNING CAST(id AS BIGINT)")
+        .bind(&day).bind(json!(clues("Row")).to_string()).bind(json!(clues("Column")).to_string())
+        .bind(json!(vec![json!({(&identity):24});9]).to_string()).bind(json!({(candidate.to_string()):identity}).to_string())
+        .fetch_one(pool).await.unwrap();
+    let app = support::router(pool.clone());
+    let (browser, _) = Browser::signin_as(&app, "postgres-grid-preview", false, "/").await;
+    let share = async || {
+        let (status, _, body) = browser.get(&app, GRID).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        Html::parse_document(&body)
+            .select(&Selector::parse("#immaculate-share-results").unwrap())
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>()
+    };
+    assert!(share().await.contains("0/9 solved · 0 points"));
+    let board = Board { date: day, id };
+    board.guess(&app, &browser, 0, 0, Some(candidate)).await;
+    assert_eq!(board.moves(pool, owner).await[0]["score"], 24);
+    let solved = share().await;
+    assert!(solved.contains("🟪 24"));
+    assert!(solved.contains("1/9 solved · 24 points"));
 }
 
 #[tokio::test]
@@ -570,6 +611,37 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
         StatusCode::FORBIDDEN
     );
     assert_eq!(browser.get(&app, &player_path).await.0, StatusCode::OK);
+    let observed = json!([
+        {"cell":0,"person":"d100","name":"Public correct answer","score":60},
+        {"cell":1,"person":"d101","name":"Private missed guess","score":null},
+    ]);
+    sqlx::query("INSERT INTO core_immaculategridplay (board_id,user_id,guesses) VALUES ($1,$2,$3)")
+        .bind(board.id)
+        .bind(observer)
+        .bind(observed.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let observed_path = format!("{GRID}leaderboard/{observer}/");
+    assert_eq!(
+        support::send(&app, "GET", &observed_path, &[], "").await.0,
+        StatusCode::FOUND
+    );
+    let observed_board = browser
+        .get(&app, &format!("{observed_path}?day={}", board.date))
+        .await;
+    assert_eq!(observed_board.0, StatusCode::OK);
+    let doc = Html::parse_document(&observed_board.2);
+    let text = doc.root_element().text().collect::<String>();
+    assert!(text.contains("Public correct answer"));
+    assert!(text.contains("1 incorrect"));
+    assert!(!text.contains("Private missed guess"));
+    assert!(
+        doc.select(&Selector::parse("#immaculate-miss-names,[data-review-cell]").unwrap())
+            .next()
+            .is_none()
+    );
+
     let setting = "/immaculate-grid/incognito/";
     assert_eq!(
         browser
@@ -584,6 +656,20 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
             .fetch_one(&pool)
             .await
             .unwrap();
+    assert_eq!(
+        browser
+            .submit(&app, setting, &[("incognito", "on")])
+            .await
+            .0,
+        StatusCode::FOUND
+    );
+    let same_key: String =
+        sqlx::query_scalar("SELECT grid_incognito_key FROM core_user WHERE id=$1")
+            .bind(player)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(same_key, key);
     let referenced = browser
         .get(&app, &format!("{GRID}leaderboard/{key}/"))
         .await;
@@ -594,5 +680,20 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
         browser.get(&app, &player_path).await.0,
         StatusCode::NOT_FOUND
     );
+    assert_eq!(
+        browser
+            .submit(&app, setting, &[("incognito", "off")])
+            .await
+            .0,
+        StatusCode::FOUND
+    );
+    assert_eq!(
+        browser
+            .get(&app, &format!("{GRID}leaderboard/{key}/"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(browser.get(&app, &player_path).await.0, StatusCode::OK);
     assert_eq!(board.moves(&pool, player).await, moves);
 }
