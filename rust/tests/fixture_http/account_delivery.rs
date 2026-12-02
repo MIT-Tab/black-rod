@@ -266,5 +266,27 @@ async fn signup_email_confirmation_and_password_recovery_use_real_delivery() {
     let reused = client.get(link).send().await.unwrap();
     assert_eq!(reused.status(), StatusCode::OK);
     assert!(cookie(&reused, "sessionid").is_none());
+    #[cfg(unix)]
+    {
+        drop(reused);
+        drop(client);
+        let termination = Command::new("kill")
+            .args(["-TERM", &service.0.id().to_string()])
+            .status()
+            .unwrap();
+        assert!(termination.success());
+        // Let the real server finish so LLVM can flush its subprocess profile.
+        let result = timeout(Duration::from_secs(5), async {
+            loop {
+                if let Some(status) = service.0.try_wait().unwrap() {
+                    break status;
+                }
+                sleep(Duration::from_millis(25)).await;
+            }
+        })
+        .await
+        .expect("Rust server must shut down after SIGTERM");
+        assert!(result.success(), "{result}");
+    }
     publisher.abort();
 }

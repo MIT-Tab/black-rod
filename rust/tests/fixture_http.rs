@@ -4,6 +4,14 @@ mod account_delivery;
 mod agent;
 #[path = "fixture_http/browser.rs"]
 mod browser;
+#[path = "fixture_http/live.rs"]
+mod live;
+#[path = "fixture_http/maintenance.rs"]
+mod maintenance;
+#[path = "fixture_http/people.rs"]
+mod people;
+#[path = "fixture_http/site_admin.rs"]
+mod site_admin;
 mod support;
 #[path = "fixture_http/workflows.rs"]
 mod workflows;

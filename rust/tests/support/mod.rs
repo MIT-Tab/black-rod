@@ -1,3 +1,6 @@
+mod browser;
+pub use browser::{Browser, cookie};
+
 use std::{fs::File, io::BufReader, path::PathBuf};
 
 use axum::{
