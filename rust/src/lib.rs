@@ -25,6 +25,7 @@ mod live;
 mod login;
 mod memberships;
 mod merge_requests;
+pub mod migrations;
 mod motion;
 pub use live::Live;
 mod doty;

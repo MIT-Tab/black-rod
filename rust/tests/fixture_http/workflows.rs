@@ -1,0 +1,1517 @@
+use axum::{
+    Router,
+    http::{HeaderMap, StatusCode, header},
+};
+use serde_json::Value;
+use sqlx::AnyPool;
+
+use crate::support;
+
+fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<(&'a str, &'a str)> {
+    headers
+        .get_all(header::SET_COOKIE)
+        .iter()
+        .find_map(|header| {
+            let value = header.to_str().unwrap();
+            let (pair, _) = value.split_once(';')?;
+            let (key, contents) = pair.split_once('=')?;
+            (key == name).then_some((contents, value))
+        })
+}
+
+#[derive(Clone)]
+struct Browser {
+    cookie: String,
+    csrf: String,
+}
+
+impl Browser {
+    async fn signin(router: &Router, remember: bool, next: &str) -> (Self, HeaderMap) {
+        Self::signin_as(router, "tab", remember, next).await
+    }
+
+    async fn signin_as(
+        router: &Router,
+        username: &str,
+        remember: bool,
+        next: &str,
+    ) -> (Self, HeaderMap) {
+        let (status, headers, markup) = support::send(router, "GET", "/auth/login/", &[], "").await;
+        assert_eq!(status, StatusCode::OK, "{markup}");
+        assert!(cookie(&headers, "sessionid").is_none());
+        let (token, _) = cookie(&headers, "csrftoken").unwrap();
+        let returned = Self {
+            cookie: format!("csrftoken={token}"),
+            csrf: token.to_owned(),
+        };
+        let (status, headers, markup) = returned
+            .submit(
+                router,
+                "/auth/login/",
+                &[
+                    ("username", username),
+                    ("password", "password"),
+                    ("remember", if remember { "on" } else { "" }),
+                    ("next", next),
+                ],
+            )
+            .await;
+        assert_eq!(status, StatusCode::FOUND, "{markup}");
+        let (session, _) = cookie(&headers, "sessionid").unwrap();
+        let updated = cookie(&headers, "csrftoken").map_or(token, |token| token.0);
+        let client = Self {
+            cookie: format!("csrftoken={updated}; sessionid={session}"),
+            csrf: updated.to_owned(),
+        };
+        (client, headers)
+    }
+
+    async fn get(&self, router: &Router, url: &str) -> (StatusCode, HeaderMap, String) {
+        support::send(router, "GET", url, &[("cookie", &self.cookie)], "").await
+    }
+
+    async fn submit(
+        &self,
+        router: &Router,
+        url: &str,
+        fields: &[(&str, &str)],
+    ) -> (StatusCode, HeaderMap, String) {
+        let body = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("csrfmiddlewaretoken", &self.csrf)
+            .extend_pairs(fields)
+            .finish();
+        support::send(
+            router,
+            "POST",
+            url,
+            &[
+                ("cookie", &self.cookie),
+                ("content-type", "application/x-www-form-urlencoded"),
+                ("origin", "http://127.0.0.1"),
+            ],
+            &body,
+        )
+        .await
+    }
+}
+
+#[tokio::test]
+async fn login_continuation_expiry_and_logout_follow_the_http_contract() {
+    let (_directory, pool) = support::sqlite_fixture().await;
+    support::create_staff(&pool).await;
+    let current = support::router(pool.clone());
+    let denied = support::send(
+        &current,
+        "POST",
+        "/auth/login/",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        "username=tab&password=password",
+    )
+    .await;
+    assert_eq!(denied.0, StatusCode::FORBIDDEN);
+
+    let (browser, persistent) = Browser::signin(&current, true, "/core/debaters/5270").await;
+    assert_eq!(persistent[header::LOCATION], "/core/debaters/5270");
+    assert!(
+        cookie(&persistent, "sessionid")
+            .unwrap()
+            .1
+            .contains("Max-Age=2592000")
+    );
+    let (_, browser_only) = Browser::signin(&current, false, "https://elsewhere.example/").await;
+    assert_eq!(browser_only[header::LOCATION], "/");
+    assert!(
+        !cookie(&browser_only, "sessionid")
+            .unwrap()
+            .1
+            .contains("Max-Age")
+    );
+
+    let fresh_worker = support::router(pool);
+    assert_eq!(
+        browser.get(&fresh_worker, "/admin/").await.0,
+        StatusCode::OK
+    );
+    let (status, logout_headers, _) = browser.submit(&fresh_worker, "/auth/logout/", &[]).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert!(
+        cookie(&logout_headers, "sessionid")
+            .unwrap()
+            .1
+            .contains("Max-Age=0")
+    );
+    let (status, headers, _) = browser.get(&current, "/admin/").await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert!(
+        headers[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .contains("/admin/login/")
+    );
+}
+
+async fn fixture_members(pool: &AnyPool) -> [(i64, i64); 2] {
+    sqlx::query_as::<_, (i64, i64)>(
+        "SELECT CAST(MIN(d.id) AS BIGINT),CAST(d.school_id AS BIGINT) FROM core_debater d
+         JOIN core_school s ON s.id=d.school_id WHERE NOT (d.temporary OR d.synthetic OR s.temporary)
+         AND d.latest_season='2025' AND s.included_in_oty
+         GROUP BY d.school_id ORDER BY d.school_id LIMIT 2",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+    .try_into()
+    .unwrap()
+}
+
+#[tokio::test]
+async fn school_admin_permissions_are_scoped_to_current_school_membership() {
+    let (_directory, pool) = support::sqlite_fixture().await;
+    let actor = support::create_staff(&pool).await;
+    let router = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&router, false, "/").await;
+    let [(own_id, own_school), (other_id, other_school)] = fixture_members(&pool).await;
+    let edit = format!("/core/school-admin/debater/{own_id}/edit/");
+    let other_edit = format!("/core/school-admin/debater/{other_id}/edit/");
+    let other_create = format!("/core/school-admin/{other_school}/debater/create/");
+
+    assert_eq!(
+        support::send(&router, "GET", &edit, &[], "").await.0,
+        StatusCode::FOUND
+    );
+    assert_eq!(browser.get(&router, &edit).await.0, StatusCode::FORBIDDEN);
+    sqlx::query(
+        "INSERT INTO core_schooladmin (created_at,school_id,user_id,\"primary\")
+         VALUES(CURRENT_TIMESTAMP,$1,$2,FALSE)",
+    )
+    .bind(own_school)
+    .bind(actor)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(browser.get(&router, &edit).await.0, StatusCode::OK);
+    assert_eq!(
+        browser.get(&router, &other_edit).await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        browser
+            .submit(&router, &other_create, &[("first_name", "Unauthorized")])
+            .await
+            .0,
+        StatusCode::FORBIDDEN,
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM core_debater WHERE first_name='Unauthorized'"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        0,
+    );
+    sqlx::query("DELETE FROM core_schooladmin WHERE user_id=$1")
+        .bind(actor)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(browser.get(&router, &edit).await.0, StatusCode::FORBIDDEN);
+}
+
+fn award_present(payload: &Value, tournament: i64) -> bool {
+    payload["season_summaries"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .any(|season| {
+            season["tournaments"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .any(|row| {
+                    row["tournament"]["id"] == tournament
+                        && row["team_results"]
+                            .as_array()
+                            .is_some_and(|rows| !rows.is_empty())
+                })
+        })
+}
+
+#[tokio::test]
+async fn hidden_team_results_do_not_reveal_the_other_member_or_remove_public_standings() {
+    let (_directory, pool) = support::sqlite_fixture().await;
+    let router = support::router(pool.clone());
+    let (result, event) = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT CAST(r.id AS BIGINT),CAST(r.tournament_id AS BIGINT) FROM core_teamresult r
+         JOIN core_tournament t ON t.id=r.tournament_id
+         WHERE r.team_id=6719 AND r.place>0 AND t.season='2025' ORDER BY t.date DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let detail = |id| format!("/api/debaters/{id}/detail/");
+    let before = support::send(
+        &router,
+        "GET",
+        &detail(5270),
+        &[("accept", "application/json")],
+        "",
+    )
+    .await;
+    assert_eq!(before.0, StatusCode::OK);
+    let before: Value = serde_json::from_str(&before.2).unwrap();
+    assert!(award_present(&before, event));
+
+    sqlx::query("INSERT INTO core_teamresult_hidden_from_debaters (teamresult_id,debater_id) VALUES($1,5270)")
+        .bind(result).execute(&pool).await.unwrap();
+    let protected = support::send(
+        &router,
+        "GET",
+        &detail(5270),
+        &[("accept", "application/json")],
+        "",
+    )
+    .await;
+    let partner = support::send(
+        &router,
+        "GET",
+        &detail(5829),
+        &[("accept", "application/json")],
+        "",
+    )
+    .await;
+    assert_eq!(protected.0, StatusCode::OK);
+    assert_eq!(partner.0, StatusCode::OK);
+    let protected: Value = serde_json::from_str(&protected.2).unwrap();
+    let partner: Value = serde_json::from_str(&partner.2).unwrap();
+    assert!(!award_present(&protected, event));
+    assert!(award_present(&partner, event));
+    let matches = partner["season_summaries"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|season| season["tournaments"].as_array().unwrap())
+        .filter(|row| row["tournament"]["id"] == event);
+    assert!(
+        !matches
+            .map(|row| row["team"]["id"].as_i64())
+            .any(|id| id == Some(6719))
+    );
+
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM core_teamresult WHERE id=$1 AND counts_for_points"
+        )
+        .bind(result)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        1
+    );
+}
+
+pub(super) async fn exercise_results_and_rankings(
+    pool: AnyPool,
+    memcached: Option<std::net::SocketAddr>,
+) {
+    let existing = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(id AS BIGINT) FROM core_user WHERE username='tab'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    if existing.is_none() {
+        support::create_staff(&pool).await;
+    }
+    let [(first, school), _] = fixture_members(&pool).await;
+    let second = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(id AS BIGINT) FROM core_debater
+         WHERE school_id=$1 AND id<>$2 AND NOT (temporary OR synthetic)
+         ORDER BY id LIMIT 1",
+    )
+    .bind(school)
+    .bind(first)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let tournament = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_tournament (name,manual_name,short_name,date,season,host_id,num_rounds,
+         num_teams,num_novice_teams,num_debaters,num_novice_debaters,qual,noty,soty,toty,
+         qual_type,autoqual_bar,name_suffix,online_qual_points)
+         VALUES ('Native fixture tournament','Native fixture tournament','','2026-10-15','2026',$1,
+         5,60,0,120,0,TRUE,FALSE,TRUE,TRUE,0,1,0,FALSE) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(school)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let id = tournament.to_string();
+    let debater_one = first.to_string();
+    let debater_two = second.to_string();
+    let worker = || {
+        let mut state = support::state(pool.clone());
+        if let Some(address) = memcached {
+            assert!(address.ip().is_loopback());
+            state = state.with_memcached(address);
+        }
+        black_rod::app(state)
+    };
+    let reader = worker();
+    let url = "/api/standings/?season=2026&board=toty";
+    let standings = || async {
+        let (status, _, body) =
+            support::send(&reader, "GET", url, &[("accept", "application/json")], "").await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    assert_eq!(
+        standings().await["standings"]["toty"],
+        serde_json::json!([])
+    );
+    let router = worker();
+    let (browser, _) = Browser::signin(&router, false, "/").await;
+    let path = "/core/tournaments/data_entry";
+    let mut result = std::collections::BTreeMap::from([
+        ("tournament", id.as_str()),
+        ("varsity_teams-TOTAL_FORMS", "1"),
+        ("varsity_teams-INITIAL_FORMS", "0"),
+        ("varsity_teams-0-debater_one", &debater_one),
+        ("varsity_teams-0-debater_two", &debater_two),
+        ("varsity_teams-0-ORDER", "1"),
+        ("varsity_teams-0-counts_for_points", "on"),
+        ("varsity_speakers-TOTAL_FORMS", "1"),
+        ("varsity_speakers-INITIAL_FORMS", "0"),
+        ("varsity_speakers-0-speaker", &debater_one),
+        ("varsity_speakers-0-ORDER", "1"),
+        ("varsity_speakers-0-counts_for_points", "on"),
+        ("novice_teams-TOTAL_FORMS", "0"),
+        ("novice_teams-INITIAL_FORMS", "0"),
+        ("novice_speakers-TOTAL_FORMS", "0"),
+        ("novice_speakers-INITIAL_FORMS", "0"),
+        ("unplaced_teams-TOTAL_FORMS", "0"),
+        ("unplaced_teams-INITIAL_FORMS", "0"),
+    ]);
+    let submitted = browser
+        .submit(
+            &router,
+            path,
+            &result
+                .iter()
+                .map(|(&key, &val)| (key, val))
+                .collect::<Vec<_>>(),
+        )
+        .await;
+    assert_eq!(
+        submitted.0,
+        StatusCode::FOUND,
+        "{}",
+        submitted.2.chars().take(400).collect::<String>()
+    );
+
+    let (saved, team) = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT CAST(id AS BIGINT), CAST(team_id AS BIGINT) FROM core_teamresult
+         WHERE tournament_id=$1 AND place=1 AND counts_for_points",
+    )
+    .bind(tournament)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_toty WHERE season='2026' AND team_id=$1 AND points>0 AND tournament_one_id=$2",
+    ).bind(team).bind(tournament).fetch_one(&pool).await.unwrap(), 1);
+    assert_eq!(sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_soty WHERE season='2026' AND debater_id=$1 AND points>0 AND tournament_one_id=$2",
+    ).bind(first).bind(tournament).fetch_one(&pool).await.unwrap(), 1);
+
+    if memcached.is_some() {
+        let published = standings().await;
+        assert_eq!(published["standings"]["toty"][0]["team"]["id"], team);
+    }
+
+    sqlx::query("INSERT INTO core_teamresult_hidden_from_debaters (teamresult_id,debater_id) VALUES ($1,$2)")
+        .bind(saved).bind(first).execute(&pool).await.unwrap();
+    result.insert("varsity_teams-TOTAL_FORMS", "2");
+    result.extend([
+        ("varsity_teams-1-debater_one", debater_one.as_str()),
+        ("varsity_teams-1-debater_two", debater_two.as_str()),
+        ("varsity_teams-1-ORDER", "1"),
+        ("varsity_teams-1-counts_for_points", "on"),
+    ]);
+    let invalid = browser
+        .submit(&router, path, &result.into_iter().collect::<Vec<_>>())
+        .await;
+    assert_eq!(
+        invalid.0,
+        StatusCode::BAD_REQUEST,
+        "{}",
+        invalid.2.chars().take(400).collect::<String>()
+    );
+    assert_eq!(sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_teamresult_hidden_from_debaters WHERE teamresult_id=$1 AND debater_id=$2",
+    ).bind(saved).bind(first).fetch_one(&pool).await.unwrap(), 1);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM core_teamresult WHERE tournament_id=$1 AND id=$2"
+        )
+        .bind(tournament)
+        .bind(saved)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        1
+    );
+}
+
+#[tokio::test]
+async fn sqlite_result_entry_rebuilds_awards_and_preserves_results_on_rollback() {
+    let (_directory, pool) = support::sqlite_fixture().await;
+    exercise_results_and_rankings(pool, None).await;
+}
+
+#[tokio::test]
+async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access() {
+    use axum::{
+        Form, Json,
+        routing::{get, post},
+    };
+    use serde_json::json;
+
+    let (_directory, pool) = support::sqlite_fixture().await;
+    let user = support::create_staff(&pool).await;
+    sqlx::query("INSERT INTO socialaccount_socialaccount (provider,uid,last_login,date_joined,user_id,extra_data)
+        VALUES ('apdaonline','77777',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,$1,'{}')")
+        .bind(user).execute(&pool).await.unwrap();
+
+    let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .unwrap();
+    let base = format!("http://{}/", listener.local_addr().unwrap());
+    let provider = Router::new().route("/oauth/token", post(
+        |Form(fields): Form<std::collections::HashMap<String,String>>| async move {
+            assert_eq!(fields["code"], "fixture-code");
+            assert_eq!(fields["grant_type"], "authorization_code");
+            assert_eq!(fields["redirect_uri"], "http://127.0.0.1/accounts/apdaonline/login/callback/");
+            Json(json!({"access_token":"fixture-token","refresh_token":"fixture-refresh","expires_in":60}))
+        }
+    )).route("/oauth/me/", get(|headers: HeaderMap| async move {
+        assert_eq!(headers[header::AUTHORIZATION], "Bearer fixture-token");
+        Json(json!({"ID":77777,"user_nicename":"tab","user_email":"tab@example.invalid",
+                    "display_name":"Fixture Staff","user_roles":["private_side_viewer"]}))
+    }));
+    let server = tokio::spawn(async move { axum::serve(listener, provider).await.unwrap() });
+    let oauth = black_rod::OAuth::new(
+        "fixture-client".to_owned(),
+        "fixture-secret".to_owned(),
+        Some(base.clone()),
+    )
+    .unwrap();
+    let router = black_rod::app(support::state(pool.clone()).with_oauth(oauth));
+
+    let (status, headers, _) = support::send(&router, "GET", "/auth/login/", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let (token, _) = cookie(&headers, "csrftoken").unwrap();
+    let client = Browser {
+        cookie: format!("csrftoken={token}"),
+        csrf: token.to_owned(),
+    };
+    let (status, headers, _) = client
+        .submit(
+            &router,
+            "/auth/login/",
+            &[
+                ("provider", "apdaonline"),
+                ("remember", ""),
+                ("next", "/admin/"),
+            ],
+        )
+        .await;
+    assert_eq!(status, StatusCode::FOUND);
+    let authorization = url::Url::parse(headers[header::LOCATION].to_str().unwrap()).unwrap();
+    assert_eq!(authorization.path(), "/oauth/authorize");
+    assert!(authorization.as_str().starts_with(&base));
+    let state = authorization
+        .query_pairs()
+        .find(|(name, _)| name == "state")
+        .unwrap()
+        .1;
+    let session = cookie(&headers, "sessionid").unwrap().0;
+    let callback = format!("/accounts/apdaonline/login/callback/?code=fixture-code&state={state}");
+    let anonymous = support::send(&router, "GET", &callback, &[], "").await;
+    assert_eq!(anonymous.0, StatusCode::UNAUTHORIZED);
+    assert!(cookie(&anonymous.1, "sessionid").is_none());
+
+    let (status, headers, _) = support::send(
+        &router,
+        "GET",
+        &callback,
+        &[("cookie", &format!("csrftoken={token}; sessionid={session}"))],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(headers[header::LOCATION], "/admin/");
+    let (session, details) = cookie(&headers, "sessionid").unwrap();
+    assert!(!details.contains("Max-Age"));
+    let (status, _, _) = support::send(
+        &router,
+        "GET",
+        "/admin/",
+        &[("cookie", &format!("sessionid={session}"))],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let access = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_user WHERE id=$1 AND can_view_private_videos",
+    )
+    .bind(user)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(access, 1);
+    server.abort();
+}
+
+#[tokio::test]
+async fn scheduling_workspace_uploads_versioned_inputs_and_retains_browser_output() {
+    use serde_json::json;
+    use std::fmt::Write;
+
+    let (_directory, pool) = support::sqlite_fixture().await;
+    support::create_staff(&pool).await;
+    let router = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&router, false, "/").await;
+    let dashboard = "/core/admin/scheduling/";
+    let data_url = "/core/admin/scheduling/workspace-data/";
+    let save_url = "/core/admin/scheduling/save-browser-run/";
+    assert_eq!(
+        support::send(&router, "GET", data_url, &[], "").await.0,
+        StatusCode::FOUND
+    );
+    assert_eq!(browser.get(&router, dashboard).await.0, StatusCode::OK);
+    let previous = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(version AS BIGINT) FROM core_schedulerworkspace WHERE name='default'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    let mut form = String::new();
+    for (name, value) in [
+        ("csrfmiddlewaretoken", browser.csrf.clone()),
+        ("action", "upload_csv".to_owned()),
+        ("workspace_version", previous.to_string()),
+    ] {
+        write!(
+            form,
+            "--fixture\r\nContent-Disposition: form-data; name=\"{name}\"\r\n\r\n{value}\r\n"
+        )
+        .unwrap();
+    }
+    let schools = ",,,,,9/19-9/20,9/26-9/27\n,,,,# of Tournaments,1,1\nSchool Name,Region,Desired Tournaments,Priority,Tags,,\nAlpha,North,1,1,,Rank 1,Rank 2\nBeta,South,1,1,Unopposed,Rank 2,Rank 1\n";
+    let dates = ",# of Tournaments,Tags\n9/19-9/20,1,\n9/26-9/27,1,Unopposed\n";
+    for (name, file, contents) in [
+        ("schools_csv", "schools.csv", schools),
+        ("dates_csv", "dates.csv", dates),
+    ] {
+        write!(form, "--fixture\r\nContent-Disposition: form-data; name=\"{name}\"; filename=\"{file}\"\r\nContent-Type: text/csv\r\n\r\n{contents}\r\n").unwrap();
+    }
+    form.push_str("--fixture--\r\n");
+    let (status, _, _) = support::send(
+        &router,
+        "POST",
+        dashboard,
+        &[
+            ("cookie", &browser.cookie),
+            ("content-type", "multipart/form-data; boundary=fixture"),
+            ("origin", "http://127.0.0.1"),
+        ],
+        &form,
+    )
+    .await;
+    assert_eq!(status, StatusCode::FOUND);
+    let (status, _, body) = browser.get(&router, data_url).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let snapshot: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(snapshot["workspace"]["version"], previous + 1);
+    assert_eq!(snapshot["workspace"]["summary"]["school_count"], 2);
+    assert_eq!(snapshot["workspace"]["summary"]["scenario_count"], 1);
+    assert_eq!(snapshot["workspace"]["schools_filename"], "schools.csv");
+
+    let mut run = json!({"workspace_version":previous,"status":"completed",
+        "settings_snapshot":{"max_workers":1},"result":{"best_seed":7,"best_penalty":123},
+        "output_text":"Total Penalty: 123 Seed: 7"});
+    let save = |payload: String| {
+        let router = router.clone();
+        let session = browser.cookie.clone();
+        let csrf = browser.csrf.clone();
+        async move {
+            support::send(
+                &router,
+                "POST",
+                save_url,
+                &[
+                    ("cookie", &session),
+                    ("x-csrftoken", &csrf),
+                    ("content-type", "application/json"),
+                    ("origin", "http://127.0.0.1"),
+                ],
+                &payload,
+            )
+            .await
+        }
+    };
+    assert_eq!(save(run.to_string()).await.0, StatusCode::CONFLICT);
+    run["workspace_version"] = json!(previous + 1);
+    let (status, _, body) = save(run.to_string()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let saved: Value = serde_json::from_str(&body).unwrap();
+    let id = saved["run_id"].as_i64().unwrap();
+    let (status, headers, body) = browser
+        .get(
+            &router,
+            &format!("/core/admin/scheduling/runs/{id}/output/"),
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers[header::CONTENT_DISPOSITION]
+            .to_str()
+            .unwrap()
+            .starts_with("attachment")
+    );
+    assert_eq!(body, "Total Penalty: 123 Seed: 7");
+}
+
+#[tokio::test]
+async fn mittab_bundle_upload_reuses_solo_rosters_and_preserves_valid_rounds_on_partial_reimport() {
+    use serde_json::json;
+
+    let (_directory, pool) = support::sqlite_fixture().await;
+    support::create_staff(&pool).await;
+    let event = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(t.id AS BIGINT) FROM core_tournament t
+         WHERE EXISTS (SELECT 1 FROM core_teamresult r WHERE r.tournament_id=t.id)
+         AND NOT EXISTS (SELECT 1 FROM core_round r WHERE r.tournament_id=t.id)
+         ORDER BY t.id DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let [(first, _), (second, _)] = fixture_members(&pool).await;
+    let router = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&router, false, "/").await;
+    let url = "/core/tournaments/mittab_bundle/upload";
+    let round = |name: &str, number| {
+        json!({
+            "import_key":name,"round_number":number,"stage":"prelim","victor":1,
+            "gov":{"debater_ids":[1],"source_names":["First source name"]},
+            "opp":{"debater_ids":[2],"source_names":["Second source name"]}
+        })
+    };
+    let mut bundle = json!({
+        "source":"mit_tab_black_rod_bundle", "schema_version":1, "schools":[],
+        "debaters":[{"id":1,"apda_id":first,"name":"First source name"},
+                    {"id":2,"apda_id":second,"name":"Second source name"}],
+        "rounds":[round("fixture:1", 1),round("fixture:2", 2),round("fixture:3", 3)]
+    });
+
+    let upload = |bundle: &Value| {
+        let body = format!(
+            "--fixture\r\nContent-Disposition: form-data; name=\"csrfmiddlewaretoken\"\r\n\r\n{}\r\n\
+             --fixture\r\nContent-Disposition: form-data; name=\"tournament\"\r\n\r\n{event}\r\n\
+             --fixture\r\nContent-Disposition: form-data; name=\"bundle_file\"; filename=\"results.json\"\r\n\
+             Content-Type: application/json\r\n\r\n{bundle}\r\n--fixture--\r\n",
+            browser.csrf,
+        );
+        let router = router.clone();
+        let session = browser.cookie.clone();
+        async move {
+            support::send(
+                &router,
+                "POST",
+                url,
+                &[
+                    ("cookie", &session),
+                    ("content-type", "multipart/form-data; boundary=fixture"),
+                    ("origin", "http://127.0.0.1"),
+                ],
+                &body,
+            )
+            .await
+        }
+    };
+    let rows = || {
+        sqlx::query_as::<_, (String, i64, i64)>(
+            "SELECT import_key,CAST(gov_id AS BIGINT),CAST(opp_id AS BIGINT) FROM core_round
+             WHERE tournament_id=$1 ORDER BY import_key",
+        )
+        .bind(event)
+        .fetch_all(&pool)
+    };
+    assert_eq!(upload(&bundle).await.0, StatusCode::FOUND);
+    let original = rows().await.unwrap();
+    assert_eq!(original.len(), 3);
+    assert_eq!(original[0].1, original[1].1);
+    assert_eq!(original[0].2, original[1].2);
+
+    let mut incomplete = round("fixture:2", 2);
+    incomplete["opp"]["debater_ids"] = json!([]);
+    bundle["rounds"] = json!([round("fixture:1", 1), incomplete]);
+    assert_eq!(upload(&bundle).await.0, StatusCode::FOUND);
+    assert_eq!(rows().await.unwrap(), original[..2]);
+
+    let duplicate = upload(&bundle).await;
+    assert_eq!(duplicate.0, StatusCode::OK);
+    assert!(
+        duplicate
+            .2
+            .contains("This exact Mit-Tab bundle was already uploaded")
+    );
+    assert_eq!(rows().await.unwrap(), original[..2]);
+}
+
+#[tokio::test]
+async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
+    let (_directory, pool) = support::sqlite_fixture().await;
+    support::create_staff(&pool).await;
+    let event = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_tournament (name,manual_name,short_name,date,season,host_id,num_rounds,
+         num_teams,num_novice_teams,num_debaters,num_novice_debaters,qual,noty,soty,toty,
+         qual_type,autoqual_bar,name_suffix,online_qual_points)
+         SELECT 'Native ELO fixture','Native ELO fixture','','2026-10-17','2026',host_id,5,
+         16,0,32,0,FALSE,FALSE,FALSE,FALSE,0,1,0,FALSE
+         FROM core_tournament ORDER BY id LIMIT 1 RETURNING CAST(id AS BIGINT)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE core_debater SET first_season='2024',latest_season='2026',elo_manual_opt='opt_in'
+         WHERE id IN (SELECT debater_id FROM core_team_debaters WHERE team_id IN (6719,6641))",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,
+        import_key,import_origin,metadata,round_label,stage)
+        VALUES (1,1,6719,6641,$1,'','','{}','R1','prelim'),
+               (2,3,6719,6641,$1,'','','{}','Forfeit','prelim')",
+    )
+    .bind(event)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let router = support::router(pool);
+    let (browser, _) = Browser::signin(&router, false, "/").await;
+    let path = "/core/elo/";
+    assert_eq!(
+        support::send(&router, "GET", path, &[], "").await.0,
+        StatusCode::FOUND
+    );
+    let controls = [
+        ("elo-season_start", "2026"),
+        ("elo-season_end", "2026"),
+        ("elo-active_season_start", "2026"),
+        ("elo-active_season_end", "2026"),
+        ("elo-min_rounds", "1"),
+        ("elo-min_outrounds", "0"),
+        ("elo-k_max", "40"),
+        ("elo-k_min", "10"),
+        ("elo-k_decay_scale", "75"),
+        ("elo-initial_rating", "1500"),
+        ("elo-higher_elo_win_share", "50"),
+        ("elo-higher_elo_loss_share", "50"),
+    ];
+    let rankings = |body: &str| {
+        let page = scraper::Html::parse_document(body);
+        let selector = scraper::Selector::parse("#elo-rankings-table tbody tr").unwrap();
+        let cell = scraper::Selector::parse("td").unwrap();
+        page.select(&selector)
+            .map(|row| {
+                let data: Vec<_> = row.select(&cell).collect();
+                let rounds: i64 = data[3].text().collect::<String>().trim().parse().unwrap();
+                let elo: f64 = data[6].text().collect::<String>().trim().parse().unwrap();
+                (rounds, elo)
+            })
+            .collect::<Vec<_>>()
+    };
+    let (status, _, body) = browser.submit(&router, path, &controls).await;
+    assert_eq!(status, StatusCode::OK);
+    let computed = rankings(&body);
+    assert_eq!(computed.len(), 4);
+    assert!(computed.iter().all(|(rounds, _)| *rounds == 1));
+    assert!(computed[..2].iter().all(|(_, rating)| *rating > 1500.0));
+    assert!(computed[2..].iter().all(|(_, rating)| *rating < 1500.0));
+    let (status, _, body) = browser.get(&router, path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(rankings(&body), computed);
+}
+
+async fn preview_school_import(
+    router: &Router,
+    browser: &Browser,
+    csv: &str,
+) -> (String, Vec<(String, String)>) {
+    let import = "/admin/core/school/import/";
+    let upload = format!(
+        "--fixture\r\nContent-Disposition: form-data; name=\"csrfmiddlewaretoken\"\r\n\r\n{}\r\n\
+         --fixture\r\nContent-Disposition: form-data; name=\"input_format\"\r\n\r\n0\r\n\
+         --fixture\r\nContent-Disposition: form-data; name=\"import_file\"; filename=\"fixture.csv\"\r\n\
+         Content-Type: text/csv\r\n\r\n{csv}\r\n--fixture--\r\n",
+        browser.csrf,
+    );
+    let (status, _, body) = support::send(
+        router,
+        "POST",
+        import,
+        &[
+            ("cookie", &browser.cookie),
+            ("content-type", "multipart/form-data; boundary=fixture"),
+            ("origin", "http://127.0.0.1"),
+        ],
+        &upload,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    {
+        let markup = scraper::Html::parse_document(&body);
+        let forms = scraper::Selector::parse("form:has(input[name=confirm])").unwrap();
+        let inputs = scraper::Selector::parse("input[name]").unwrap();
+        let preview = markup
+            .select(&forms)
+            .next()
+            .expect("valid CSV import should have a confirmation");
+        let endpoint = preview.attr("action").unwrap().to_owned();
+        let fields = preview
+            .select(&inputs)
+            .filter(|field| field.attr("name") != Some("csrfmiddlewaretoken"))
+            .map(|field| {
+                (
+                    field.attr("name").unwrap().to_owned(),
+                    field.attr("value").unwrap_or_default().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>();
+        (endpoint, fields)
+    }
+}
+
+pub(super) async fn exercise_admin_import(pool: AnyPool) {
+    let existing = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(id AS BIGINT) FROM core_user WHERE username='tab'",
+    )
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    if existing.is_none() {
+        support::create_staff(&pool).await;
+    }
+    let router = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&router, false, "/").await;
+    let import = "/admin/core/school/import/";
+    assert_eq!(browser.get(&router, import).await.0, StatusCode::OK);
+
+    let csv = "id,name,short_name,included_in_oty,temporary,synthetic\n               ,Native fixture automatic school,Fixture,1,0,0\n               900001,Native fixture explicit school,Fixture,1,0,0\n";
+    let before = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_school")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let confirmation = preview_school_import(&router, &browser, csv).await;
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_school")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        before
+    );
+    let fields = confirmation
+        .1
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect::<Vec<_>>();
+    let outcome = browser.submit(&router, &confirmation.0, &fields).await;
+    assert_eq!(
+        outcome.0,
+        StatusCode::FOUND,
+        "{}",
+        outcome.2.chars().take(250).collect::<String>()
+    );
+
+    let allocated = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(id AS BIGINT) FROM core_school WHERE name LIKE 'Native fixture % school' ORDER BY id",
+    ).fetch_all(&pool).await.unwrap();
+    assert_eq!(allocated.len(), 2);
+    assert!(allocated.contains(&900001));
+    let next = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_school (name,short_name,included_in_oty,temporary,synthetic)
+         VALUES ('Native school following the import','',TRUE,FALSE,FALSE) RETURNING CAST(id AS BIGINT)",
+    ).fetch_one(&pool).await.unwrap();
+    assert!(next > allocated[1]);
+    if pool.connect_options().database_url.scheme() == "postgres" {
+        postgres_admin_import_waits_for_other_writers(&pool, router, browser).await;
+    }
+}
+
+#[tokio::test]
+async fn sqlite_admin_import_preview_is_read_only_and_confirmation_allocates_ids() {
+    let (_directory, pool) = support::sqlite_fixture().await;
+    exercise_admin_import(pool).await;
+}
+
+async fn postgres_admin_import_waits_for_other_writers(
+    pool: &AnyPool,
+    router: Router,
+    browser: Browser,
+) {
+    let csv = "id,name,short_name,included_in_oty,temporary,synthetic\n               900100,Native school requiring an explicit key,Fixture,1,0,0\n";
+    let (path, fields) = preview_school_import(&router, &browser, csv).await;
+    let database = pool.connect_options();
+    let writer = black_rod::migrations::connect_for_migration(database.database_url.as_str())
+        .await
+        .unwrap();
+    let observer = black_rod::migrations::connect_for_migration(database.database_url.as_str())
+        .await
+        .unwrap();
+    let mut transaction = writer.begin().await.unwrap();
+    let insert = "INSERT INTO core_school (name,short_name,included_in_oty,temporary,synthetic)
+        VALUES ($1,'',TRUE,FALSE,FALSE) RETURNING CAST(id AS BIGINT)";
+    let ordinary = sqlx::query_scalar::<_, i64>(insert)
+        .bind("Native simultaneous ordinary school")
+        .fetch_one(&mut *transaction)
+        .await
+        .unwrap();
+
+    let confirmation = tokio::spawn(async move {
+        let fields = fields
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect::<Vec<_>>();
+        browser.submit(&router, &path, &fields).await
+    });
+    let mut waiting = false;
+    for _ in 0..200 {
+        waiting = sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM pg_locks
+             WHERE relation='core_school'::regclass AND mode='ShareRowExclusiveLock' AND NOT granted",
+        ).fetch_one(&observer).await.unwrap() > 0;
+        if waiting || confirmation.is_finished() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(25)).await;
+    }
+    transaction.commit().await.unwrap();
+    assert!(
+        waiting,
+        "explicit-key import should await the existing school writer"
+    );
+    assert_eq!(confirmation.await.unwrap().0, StatusCode::FOUND);
+
+    let latest = sqlx::query_scalar::<_, i64>(insert)
+        .bind("Native school written after the explicit update")
+        .fetch_one(&observer)
+        .await
+        .unwrap();
+    assert!(ordinary < 900100 && latest > 900100);
+}
+
+#[tokio::test]
+async fn motion_import_commits_only_valid_rows_from_an_untampered_preview() {
+    let (_directory, pool) = support::sqlite_fixture().await;
+    support::create_staff(&pool).await;
+    let router = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&router, false, "/").await;
+    let path = "/core/motions/import";
+    assert_eq!(
+        support::send(&router, "GET", path, &[], "").await.0,
+        StatusCode::FOUND
+    );
+    let csv = "Motion,Date,Tournament,Topics\n               Native fixture motion,2/14/26,269,Ethics; Finance; Ethics\n               Invalid native fixture motion,not-a-date,999999,\n";
+    let upload = format!(
+        "--fixture\r\nContent-Disposition: form-data; name=\"csrfmiddlewaretoken\"\r\n\r\n{}\r\n\
+         --fixture\r\nContent-Disposition: form-data; name=\"spreadsheet\"; filename=\"motions.csv\"\r\n\
+         Content-Type: text/csv\r\n\r\n{csv}\r\n--fixture--\r\n",
+        browser.csrf,
+    );
+    let (status, _, markup) = support::send(
+        &router,
+        "POST",
+        path,
+        &[
+            ("cookie", &browser.cookie),
+            ("content-type", "multipart/form-data; boundary=fixture"),
+            ("origin", "http://127.0.0.1"),
+        ],
+        &upload,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(markup.contains("2026-02-14"));
+    let token = {
+        let page = scraper::Html::parse_document(&markup);
+        page.select(&scraper::Selector::parse("input[name=rows]").unwrap())
+            .next()
+            .unwrap()
+            .attr("value")
+            .unwrap()
+            .to_owned()
+    };
+
+    let count = || {
+        sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_motion WHERE text IN ('Native fixture motion','Invalid native fixture motion')",
+    ).fetch_one(&pool)
+    };
+    assert_eq!(count().await.unwrap(), 0);
+    assert_eq!(
+        browser
+            .submit(
+                &router,
+                path,
+                &[("confirm", "1"), ("rows", &format!("{token}altered"))]
+            )
+            .await
+            .0,
+        StatusCode::BAD_REQUEST,
+    );
+    assert_eq!(count().await.unwrap(), 0);
+    assert_eq!(
+        browser
+            .submit(&router, path, &[("confirm", "1"), ("rows", &token)])
+            .await
+            .0,
+        StatusCode::FOUND
+    );
+    assert_eq!(count().await.unwrap(), 1);
+    let tags = sqlx::query_scalar::<_, String>(
+        "SELECT t.name FROM core_taggedmotion tm JOIN core_motiontopic t ON t.id=tm.tag_id
+         JOIN core_motion m ON m.id=tm.content_object_id WHERE m.text='Native fixture motion' ORDER BY t.name",
+    ).fetch_all(&pool).await.unwrap();
+    assert_eq!(tags, ["Ethics", "Finance"]);
+    assert_eq!(
+        browser
+            .submit(&router, path, &[("confirm", "1"), ("rows", &token)])
+            .await
+            .0,
+        StatusCode::FOUND
+    );
+    assert_eq!(count().await.unwrap(), 1);
+}
+
+pub(super) async fn exercise_write_quotas(pool: AnyPool, cache: std::net::SocketAddr) {
+    assert!(cache.ip().is_loopback());
+    let peer =
+        black_rod::migrations::connect_for_migration(pool.connect_options().database_url.as_str())
+            .await
+            .unwrap();
+    let workers = [
+        black_rod::app(support::state(pool.clone()).with_memcached(cache)),
+        black_rod::app(support::state(peer).with_memcached(cache)),
+    ];
+    let actor = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(id AS BIGINT) FROM core_user WHERE username='tab'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let [(_, school), _] = fixture_members(&pool).await;
+    sqlx::query(
+        "INSERT INTO core_schooladmin (created_at,school_id,user_id,\"primary\")
+         VALUES(CURRENT_TIMESTAMP,$1,$2,FALSE)",
+    )
+    .bind(school)
+    .bind(actor)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (browser, _) = Browser::signin(&workers[0], false, "/").await;
+    let url = format!("/core/school-admin/{school}/debater/create/");
+    let mut submissions = tokio::task::JoinSet::new();
+    for index in 0..6 {
+        let (browser, path) = (browser.clone(), url.clone());
+        let worker = workers[index % 2].clone();
+        submissions.spawn(async move {
+            let name = format!("Native quota {index}");
+            browser
+                .submit(
+                    &worker,
+                    &path,
+                    &[
+                        ("first_name", "Native quota fixture"),
+                        ("last_name", &name),
+                        ("status", "1"),
+                        ("first_season", "2025"),
+                        ("latest_season", "2026"),
+                    ],
+                )
+                .await
+                .0
+        });
+    }
+    let mut outcomes = Vec::new();
+    while let Some(result) = submissions.join_next().await {
+        outcomes.push(result.unwrap().as_u16());
+    }
+    outcomes.sort_unstable();
+    assert_eq!(outcomes, [302, 302, 302, 302, 302, 403]);
+    let stored = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_debater WHERE first_name='Native quota fixture' AND school_id=$1",
+    ).bind(school).fetch_one(&pool).await.unwrap();
+    assert_eq!(stored, 5);
+
+    let mut limited = 0;
+    for index in 0..6 {
+        let worker = &workers[index % 2];
+        let path = "/accounts/login/";
+        let (status, headers, _) = support::send(worker, "GET", path, &[], "").await;
+        assert_eq!(status, StatusCode::OK);
+        let (csrf, _) = cookie(&headers, "csrftoken").unwrap();
+        let anonymous = Browser {
+            cookie: format!("csrftoken={csrf}"),
+            csrf: csrf.to_owned(),
+        };
+        let (status, _, markup) = anonymous
+            .submit(
+                worker,
+                path,
+                &[
+                    ("login", "native-unknown-quota-user"),
+                    ("password", "an incorrect fixture password"),
+                ],
+            )
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        if markup.contains("Too many failed login attempts") {
+            limited += 1;
+        }
+    }
+    assert_eq!(limited, 1);
+}
+
+#[tokio::test]
+async fn profile_claims_require_the_matching_school_and_a_privileged_review() {
+    let (_directory, pool) = support::sqlite_fixture().await;
+    let claimant = support::create_staff(&pool).await;
+    let reviewer = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_user (username,password,email,first_name,last_name,date_joined,is_active,
+            is_staff,is_superuser,can_view_private_videos)
+         SELECT 'fixture-reviewer',password,'reviewer@example.invalid','','',CURRENT_TIMESTAMP,
+                TRUE,TRUE,TRUE,FALSE FROM core_user WHERE id=$1
+         RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(claimant)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE core_user SET is_staff=FALSE,is_superuser=FALSE WHERE id=$1")
+        .bind(claimant)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let [(subject, school), (_, other)] = fixture_members(&pool).await;
+    sqlx::query("UPDATE core_debater SET user_id=NULL WHERE id=$1")
+        .bind(subject)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let router = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&router, false, "/").await;
+    let claim = "/core/claim-debater/request/";
+    let review = "/core/claim-debater/review/";
+    let subject_id = subject.to_string();
+    let school_id = school.to_string();
+    let invalid = browser
+        .submit(
+            &router,
+            claim,
+            &[("school", &other.to_string()), ("debater", &subject_id)],
+        )
+        .await;
+    assert_eq!(invalid.0, StatusCode::OK);
+    assert!(invalid.2.contains("does not belong to the selected school"));
+    assert_eq!(
+        browser
+            .submit(
+                &router,
+                claim,
+                &[("school", &school_id), ("debater", &subject_id)]
+            )
+            .await
+            .0,
+        StatusCode::FOUND
+    );
+    let request = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(id AS BIGINT) FROM core_claimdebaterrequest
+         WHERE requested_by_id=$1 AND debater_id=$2 AND status='pending'",
+    )
+    .bind(claimant)
+    .bind(subject)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let request_id = request.to_string();
+    let fields = [("action", "approve"), ("request_id", request_id.as_str())];
+    assert_eq!(
+        browser.submit(&router, review, &fields).await.0,
+        StatusCode::FORBIDDEN
+    );
+    let (reviewer_browser, _) = Browser::signin_as(&router, "fixture-reviewer", false, "/").await;
+    assert_eq!(
+        reviewer_browser.submit(&router, review, &fields).await.0,
+        StatusCode::FOUND
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM core_claimdebaterrequest
+         WHERE id=$1 AND status='approved' AND processed_by_id=$2",
+        )
+        .bind(request)
+        .bind(reviewer)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        1
+    );
+    let profile = browser.get(&router, "/core/my-profile/").await;
+    assert_eq!(profile.0, StatusCode::OK);
+    let profile_html = scraper::Html::parse_document(&profile.2);
+    let links = scraper::Selector::parse("a[href]").unwrap();
+    let public_profile = format!("/core/debaters/{subject}");
+    assert!(
+        profile_html
+            .select(&links)
+            .any(|link| link.value().attr("href") == Some(public_profile.as_str()))
+    );
+    assert_eq!(
+        browser
+            .get(&router, &format!("/core/debater/{subject}/edit-profile/"))
+            .await
+            .0,
+        StatusCode::OK
+    );
+}
+
+#[tokio::test]
+async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
+    use serde_json::json;
+
+    let (_directory, pool) = support::sqlite_fixture().await;
+    support::create_staff(&pool).await;
+    let (tournament, gov, opp, speaker) = sqlx::query_as::<_, (i64, i64, i64, i64)>(
+        "SELECT CAST(r.tournament_id AS BIGINT), CAST(r.gov_id AS BIGINT),
+                CAST(r.opp_id AS BIGINT), CAST(d.debater_id AS BIGINT)
+         FROM core_round r JOIN core_team_debaters d ON d.team_id=r.gov_id
+         WHERE r.stage='prelim' ORDER BY r.id,d.debater_id LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let router = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&router, false, "/").await;
+    let path = "/core/admin/round-amendments/";
+    assert_eq!(
+        support::send(&router, "GET", path, &[], "").await.0,
+        StatusCode::FOUND
+    );
+    let upload = |document: Value| {
+        let browser = browser.clone();
+        let router = router.clone();
+        async move {
+            let form = format!(
+                "--fixture\r\nContent-Disposition: form-data; name=\"csrfmiddlewaretoken\"\r\n\r\n{}\r\n\
+                 --fixture\r\nContent-Disposition: form-data; name=\"amendment_file\"; filename=\"rounds.json\"\r\n\
+                 Content-Type: application/json\r\n\r\n{document}\r\n--fixture--\r\n",
+                browser.csrf
+            );
+            support::send(
+                &router,
+                "POST",
+                path,
+                &[
+                    ("cookie", &browser.cookie),
+                    ("content-type", "multipart/form-data; boundary=fixture"),
+                    ("origin", "http://127.0.0.1"),
+                ],
+                &form,
+            )
+            .await
+        }
+    };
+    let key = "native-fixture-round-amendment";
+    let created = upload(json!({"rounds":{"create":[{
+            "tournament_id":tournament, "gov_team_id":gov, "opp_team_id":opp, "round_number":4,
+        "round_label":"Fixture Prelim 4", "division":"varsity", "victor":1, "import_key":key,
+        "stats":[{"debater_id":speaker,"debater_role":"PM","speaks":"28.5","ranks":"1"}],
+        "imported_metadata":{"raw_result_code":"3-0",
+            "judges":[{"original_name":"Fixture Chair","is_chair":true}]}
+    }]}}))
+    .await;
+    assert_eq!(
+        created.0,
+        StatusCode::FOUND,
+        "{:?}",
+        created
+            .2
+            .lines()
+            .find(|line| line.contains("upload failed"))
+    );
+    let (round, meta) = sqlx::query_as::<_, (i64, i64)>(
+        "SELECT CAST(r.id AS BIGINT), CAST(m.id AS BIGINT) FROM core_round r
+         JOIN core_importedroundmetadata m ON m.round_id=r.id WHERE r.import_key=$1",
+    )
+    .bind(key)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let audit = browser
+        .get(
+            &router,
+            &format!("/core/admin/tournament-audit/{tournament}/"),
+        )
+        .await;
+    assert_eq!(audit.0, StatusCode::OK);
+    assert!(audit.2.contains("Fixture Prelim 4"));
+
+    let update = json!({"type":"update_round", "tournament_id":tournament, "import_key":key,
+        "round_label":"Fixture Revised",
+        "stats":[{"debater_id":speaker,"debater_role":"PM","speaks":"29.0","ranks":"1"}],
+        "imported_metadata":{"judges":[{"original_name":"Replacement Chair","is_chair":true}]}
+    });
+    let rejected = upload(json!({"actions":[update.clone(),{
+        "type":"delete_round","tournament_id":tournament,"import_key":"missing-fixture-round"
+    }]}))
+    .await;
+    assert_eq!(rejected.0, StatusCode::OK);
+    assert!(rejected.2.contains("Round amendment upload failed"));
+    let ballots = || {
+        sqlx::query_as::<_, (String, f64, String, String)>(
+            "SELECT r.round_label, CAST(s.speaks AS DOUBLE PRECISION), m.raw_result_code,
+                j.original_name FROM core_round r JOIN core_roundstats s ON s.round_id=r.id
+             JOIN core_importedroundmetadata m ON m.round_id=r.id
+             JOIN core_importedroundjudge j ON j.round_metadata_id=m.id WHERE r.id=$1",
+        )
+        .bind(round)
+        .fetch_all(&pool)
+    };
+    let original = ballots().await.unwrap();
+    assert_eq!(
+        original,
+        [(
+            "Fixture Prelim 4".into(),
+            28.5,
+            "3-0".into(),
+            "Fixture Chair".into()
+        )]
+    );
+
+    assert_eq!(
+        upload(json!({"actions":[update]})).await.0,
+        StatusCode::FOUND
+    );
+    let edited = ballots().await.unwrap();
+    assert_eq!(
+        edited,
+        [(
+            "Fixture Revised".into(),
+            29.0,
+            "3-0".into(),
+            "Replacement Chair".into()
+        )]
+    );
+
+    assert_eq!(
+        upload(json!({"rounds":{"delete":[{"tournament_id":tournament,"import_key":key}]}}))
+            .await
+            .0,
+        StatusCode::FOUND
+    );
+    let remaining: i64 = sqlx::query_scalar(
+        "SELECT (SELECT COUNT(*) FROM core_round WHERE id=$1)
+              + (SELECT COUNT(*) FROM core_roundstats WHERE round_id=$1)
+              + (SELECT COUNT(*) FROM core_importedroundmetadata WHERE round_id=$1)
+              + (SELECT COUNT(*) FROM core_importedroundjudge WHERE round_metadata_id=$2)",
+    )
+    .bind(round)
+    .bind(meta)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, 0);
+}
+
+#[tokio::test]
+async fn current_bp_autoqualification_saves_without_a_coty_bonus_and_can_be_removed() {
+    let (_directory, pool) = support::sqlite_fixture().await;
+    support::create_staff(&pool).await;
+    let [(debater, school), _] = fixture_members(&pool).await;
+    let event = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_tournament (name,manual_name,short_name,date,season,host_id,num_rounds,
+         num_teams,num_novice_teams,num_debaters,num_novice_debaters,qual,noty,soty,toty,
+         qual_type,autoqual_bar,name_suffix,online_qual_points)
+         VALUES ('Fixture Yale IV','Fixture Yale IV','','2026-10-15','2026',$1,
+         5,0,0,0,0,FALSE,FALSE,FALSE,FALSE,2,1,0,FALSE) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(school)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let router = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&router, false, "/").await;
+    let id = event.to_string();
+    let recipient = debater.to_string();
+    let mut values = vec![
+        ("tournament", id.as_str()),
+        ("varsity_teams-TOTAL_FORMS", "0"),
+        ("varsity_teams-INITIAL_FORMS", "0"),
+        ("varsity_speakers-TOTAL_FORMS", "0"),
+        ("varsity_speakers-INITIAL_FORMS", "0"),
+        ("novice_teams-TOTAL_FORMS", "0"),
+        ("novice_teams-INITIAL_FORMS", "0"),
+        ("novice_speakers-TOTAL_FORMS", "0"),
+        ("novice_speakers-INITIAL_FORMS", "0"),
+        ("unplaced_teams-TOTAL_FORMS", "0"),
+        ("unplaced_teams-INITIAL_FORMS", "0"),
+        ("autoqual_debaters", recipient.as_str()),
+    ];
+    let entry = "/core/tournaments/data_entry";
+    assert_eq!(
+        browser.submit(&router, entry, &values).await.0,
+        StatusCode::FOUND
+    );
+    let qualifications = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM core_qual
+             WHERE debater_id=$1 AND tournament_id=$2 AND season='2026' AND qual_type=2",
+        )
+        .bind(debater)
+        .bind(event)
+        .fetch_one(&pool)
+    };
+    assert_eq!(qualifications().await.unwrap(), 1);
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM core_coty WHERE school_id=$1 AND season='2026' AND points>0"
+        )
+        .bind(school)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        0
+    );
+    assert_eq!(
+        browser.submit(&router, entry, &values).await.0,
+        StatusCode::FOUND
+    );
+    assert_eq!(qualifications().await.unwrap(), 1);
+    values.pop();
+    assert_eq!(
+        browser.submit(&router, entry, &values).await.0,
+        StatusCode::FOUND
+    );
+    assert_eq!(qualifications().await.unwrap(), 0);
+}

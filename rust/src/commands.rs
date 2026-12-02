@@ -21,6 +21,7 @@ const PARTICIPATION: &str = "SELECT td.debater_id,t.season FROM core_teamresult 
 pub const HELP: &str = "Usage: black-rod [serve | COMMAND]
 
 Commands:
+  migrate                         Initialize or adopt the Black Rod database schema
   agent_credential                Issue or revoke a correction API credential
   clean_duplicate_debaters        Delete result-free duplicates with a matching populated identity
   cache_mittab_results            Retain complete MIT-Tab tournament snapshots

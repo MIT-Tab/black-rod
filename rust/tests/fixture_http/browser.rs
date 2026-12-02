@@ -1,0 +1,266 @@
+use std::{
+    net::TcpListener as StdListener,
+    process::{Child, Command, Stdio},
+    time::Duration,
+};
+
+use reqwest::{Client, Method};
+use serde_json::{Value, json};
+use tokio::{net::TcpListener, time::sleep};
+
+use crate::support;
+
+struct Driver {
+    process: Child,
+    client: Client,
+    origin: String,
+    session: String,
+}
+
+impl Drop for Driver {
+    fn drop(&mut self) {
+        let _ = self.process.kill();
+        let _ = self.process.wait();
+    }
+}
+
+impl Driver {
+    async fn start(mobile: bool) -> Self {
+        let port = StdListener::bind(("127.0.0.1", 0))
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        let driver =
+            std::env::var("CHROMEDRIVER_BIN").unwrap_or_else(|_| "chromedriver".to_owned());
+        let process = Command::new(driver)
+            .arg(format!("--port={port}"))
+            .stdout(Stdio::null())
+            .spawn()
+            .expect("Start ChromeDriver");
+        let mut driver = Self {
+            process,
+            client: Client::builder()
+                .timeout(Duration::from_secs(90))
+                .build()
+                .unwrap(),
+            origin: format!("http://127.0.0.1:{port}"),
+            session: String::new(),
+        };
+        for _ in 0..100 {
+            if driver
+                .client
+                .get(format!("{}/status", driver.origin))
+                .send()
+                .await
+                .is_ok()
+            {
+                break;
+            }
+            assert!(
+                driver.process.try_wait().unwrap().is_none(),
+                "ChromeDriver exited"
+            );
+            sleep(Duration::from_millis(50)).await;
+        }
+        let mut chrome = json!({
+            "args": ["--headless=new", "--no-sandbox", "--disable-dev-shm-usage", "--window-size=1440,1000"],
+        });
+        if let Ok(binary) = std::env::var("CHROME_BIN") {
+            chrome["binary"] = json!(binary);
+        }
+        if mobile {
+            chrome["mobileEmulation"] = json!({"deviceName": "iPhone 14 Pro Max"});
+        }
+        let session = driver.call(Method::POST, "/session", json!({
+            "capabilities": {"alwaysMatch": {"browserName": "chrome", "goog:chromeOptions": chrome}}
+        })).await;
+        driver.session = session["sessionId"].as_str().unwrap().to_owned();
+        if mobile {
+            driver
+                .session_call(
+                    "/goog/cdp/execute",
+                    json!({
+                        "cmd": "Emulation.setEmulatedMedia",
+                        "params": {"features": [{"name": "prefers-color-scheme", "value": "dark"}]}
+                    }),
+                )
+                .await;
+        }
+        driver
+    }
+
+    async fn call(&self, method: Method, path: &str, payload: Value) -> Value {
+        let response = self
+            .client
+            .request(method, format!("{}{path}", self.origin))
+            .json(&payload)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let result: Value = response.json().await.unwrap();
+        assert!(status.is_success(), "{path}: {status}, {result}");
+        result["value"].clone()
+    }
+
+    async fn session_call(&self, path: &str, payload: Value) -> Value {
+        self.call(
+            Method::POST,
+            &format!("/session/{}{path}", self.session),
+            payload,
+        )
+        .await
+    }
+
+    async fn visit(&self, url: &str) {
+        self.session_call("/url", json!({"url": url})).await;
+    }
+
+    async fn evaluate(&self, script: &str, args: Value) -> Value {
+        self.session_call("/execute/sync", json!({"script":script, "args":args}))
+            .await
+    }
+
+    async fn audit(&self, base: &str, axe: &str, pages: &[(&str, &str)]) {
+        for (path, selector) in pages {
+            self.visit(&format!("{base}{path}")).await;
+            for _ in 0..80 {
+                if self
+                    .evaluate(
+                        "return !!document.querySelector(arguments[0])",
+                        json!([selector]),
+                    )
+                    .await
+                    == true
+                {
+                    break;
+                }
+                sleep(Duration::from_millis(125)).await;
+            }
+            let found = self.evaluate(
+                "return [getComputedStyle(document.documentElement).colorScheme, !!document.querySelector(arguments[0])]",
+                json!([selector])
+            ).await;
+            assert_eq!(found, json!(["dark", true]), "{path}, missing {selector}");
+            self.evaluate(axe, json!([])).await;
+            let audit = self
+                .session_call(
+                    "/execute/async",
+                    json!({
+                        "script": r#"
+                    const done = arguments[0];
+                    axe.run({runOnly: ["color-contrast"], resultTypes: ["violations"]})
+                       .then(({violations, passes}) => done({
+                           checked: passes.length,
+                           failures: violations.flatMap(rule => rule.nodes.map(node =>
+                               `${node.target.join(" ")}: ${node.failureSummary}`
+                           )),
+                       }), error => done({error: String(error)}));
+                "#, "args": []
+                    }),
+                )
+                .await;
+            assert_eq!(audit["failures"], json!([]), "{path}: {audit}");
+            assert!(
+                audit["checked"].as_u64().unwrap_or_default() > 0,
+                "{path}: no text checked"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
+    if std::env::var("BLACK_ROD_BROWSER_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    let (_directory, pool) = support::sqlite_fixture().await;
+    support::create_staff(&pool).await;
+    let root = support::root();
+    let state = support::state(pool)
+        .with_webpack_stats(&root.join("webpack-stats.json"))
+        .unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server =
+        tokio::spawn(async { axum::serve(listener, black_rod::app(state)).await.unwrap() });
+    let axe = std::fs::read_to_string(root.join("node_modules/axe-core/axe.min.js")).unwrap();
+
+    let desktop = Driver::start(false).await;
+    desktop.visit(&base).await;
+    desktop
+        .evaluate("localStorage.setItem('theme', 'dark');", json!([]))
+        .await;
+    desktop.audit(&base, &axe, PUBLIC).await;
+    desktop.visit(&format!("{base}/accounts/login/")).await;
+    desktop
+        .evaluate(
+            "document.querySelector('[name=login]').value = 'tab';
+         document.querySelector('[name=password]').value = 'password';
+         document.querySelector('[name=login]').form.requestSubmit();",
+            json!([]),
+        )
+        .await;
+    desktop.audit(&base, &axe, STAFF).await;
+    drop(desktop);
+
+    let mobile = Driver::start(true).await;
+    mobile.audit(&base, &axe, MOBILE).await;
+    server.abort();
+}
+
+const PUBLIC: &[(&str, &str)] = &[
+    ("/?season=2025", "#toty"),
+    ("/?season=2025&default=soty", "#soty.active"),
+    ("/?season=2025&default=coty", "#coty.active"),
+    ("/live", "#oty_pills"),
+    (
+        "/standings/replay/?season=2025",
+        "#replay-slider:not([disabled])",
+    ),
+    ("/core/toty?season=2025", ".table"),
+    ("/core/soty?season=2025", ".table"),
+    ("/core/coty?season=2025", ".table"),
+    ("/core/noty?season=2024", ".table"),
+    ("/stats/", "#debatersChart"),
+    ("/games/", "a[href='/immaculate-grid/'].btn"),
+    ("/core/schools/", ".table"),
+    ("/core/debaters/", ".table"),
+    ("/core/teams/", ".table"),
+    ("/core/tournaments/", ".table"),
+    ("/core/motions/", "form"),
+    ("/core/resources/", ".card"),
+    ("/core/videos/", "form"),
+    ("/auth/login/", "input[name='username']"),
+    ("/accounts/login/", "input[name='login']"),
+    ("/search/?q=smith", ".card"),
+    ("/core/widgets/recent-results/", ".widget"),
+    ("/admin/login/", "#login-form"),
+    ("/api/standings/", ".breadcrumb"),
+    ("/llm/?endpoint=/api/schools/", ".standalone-page pre"),
+    ("/llm/", ".standalone-page h1"),
+];
+
+const STAFF: &[(&str, &str)] = &[
+    ("/immaculate-grid/", ".immaculate-grid"),
+    ("/immaculate-grid/leaderboard/", ".immaculate-grid"),
+    ("/DOTY", "caption"),
+    ("/core/admin-tools/", ".card"),
+    ("/core/admin/scheduling/", ".card"),
+    ("/core/schools/176/edit", ".card"),
+    ("/core/debaters/1", ".card"),
+    ("/core/tournaments/269", ".card"),
+    ("/core/tournaments/import/", ".card"),
+    ("/core/motions/create", "input[type='submit']"),
+    ("/admin/", "#content-main"),
+];
+
+const MOBILE: &[(&str, &str)] = &[
+    ("/?season=2025", "#toty"),
+    ("/live", "#oty_pills"),
+    (
+        "/standings/replay/?season=2025",
+        "#replay-slider:not([disabled])",
+    ),
+];

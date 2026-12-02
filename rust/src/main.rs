@@ -67,6 +67,14 @@ async fn run(root: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     }
     install_default_drivers();
     let production = env::var("ENV").is_ok_and(|mode| mode == "production");
+    if command == "migrate" {
+        if !args.is_empty() {
+            return Err("Usage: black-rod migrate".into());
+        }
+        let pool = black_rod::migrations::connect_for_migration(&database_url(production)?).await?;
+        black_rod::migrations::migrate(&pool).await?;
+        return Ok(());
+    }
     let production_web = production && command == "serve";
     let secret = env::var("SECRET_KEY")
         .ok()
