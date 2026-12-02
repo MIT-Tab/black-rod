@@ -4,6 +4,8 @@ mod account_delivery;
 mod agent;
 #[path = "fixture_http/browser.rs"]
 mod browser;
+#[path = "fixture_http/editorial.rs"]
+mod editorial;
 #[path = "fixture_http/live.rs"]
 mod live;
 #[path = "fixture_http/maintenance.rs"]
@@ -12,11 +14,15 @@ mod maintenance;
 mod partnership;
 #[path = "fixture_http/people.rs"]
 mod people;
+#[path = "fixture_http/results_review.rs"]
+mod results_review;
 #[path = "fixture_http/school_roles.rs"]
 mod school_roles;
 #[path = "fixture_http/site_admin.rs"]
 mod site_admin;
 mod support;
+#[path = "fixture_http/tournament_audit.rs"]
+mod tournament_audit;
 #[path = "fixture_http/videos.rs"]
 mod videos;
 #[path = "fixture_http/workflows.rs"]

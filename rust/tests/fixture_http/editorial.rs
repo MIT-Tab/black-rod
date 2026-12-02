@@ -1,0 +1,323 @@
+use std::collections::BTreeMap;
+
+use axum::http::{StatusCode, header};
+use scraper::{Html, Selector};
+use sqlx::AnyPool;
+
+use super::people::{profile, school};
+use crate::support::{self, Browser};
+
+async fn grant(pool: &AnyPool, user: i64, permissions: [&str; 2]) {
+    sqlx::query(
+        "INSERT INTO core_user_user_permissions (user_id,permission_id)
+        SELECT $1,id FROM auth_permission WHERE codename IN ($2,$3)",
+    )
+    .bind(user)
+    .bind(permissions[0])
+    .bind(permissions[1])
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn resources_require_a_claimed_author_and_enforce_edit_and_view_permissions() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let author = support::create_user(&pool, "resource-author").await;
+    let reader = support::create_user(&pool, "resource-reader").await;
+    let campus = school(&pool, "Resource Campus").await;
+    let own_profile = profile(&pool, "Resource Author", campus, Some("2026")).await;
+    let other_profile = profile(&pool, "Resource Coauthor", campus, Some("2026")).await;
+    let app = support::router(pool.clone());
+    let (writer, _) = Browser::signin_as(&app, "resource-author", false, "/").await;
+    let (viewer, _) = Browser::signin_as(&app, "resource-reader", false, "/").await;
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let create = "/core/resources/create";
+    let unclaimed = writer.get(&app, create).await;
+    assert_eq!(unclaimed.0, StatusCode::FOUND);
+    assert_eq!(
+        unclaimed.1[header::LOCATION],
+        "/core/claim-debater/request/"
+    );
+    assert_eq!(
+        support::send(&app, "GET", create, &[], "").await.0,
+        StatusCode::FOUND
+    );
+
+    sqlx::query("UPDATE core_debater SET user_id=$1 WHERE id=$2")
+        .bind(author)
+        .bind(own_profile)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(writer.get(&app, create).await.0, StatusCode::OK);
+    let invalid = writer
+        .submit(
+            &app,
+            create,
+            &[
+                ("content_link", "bad address"),
+                ("resource_type", "unknown"),
+                ("viewing_permission", "0"),
+            ],
+        )
+        .await;
+    assert_eq!(invalid.0, StatusCode::OK);
+    for error in [
+        "Enter a valid URL.",
+        "This field is required.",
+        "Select a valid choice.",
+    ] {
+        assert!(invalid.2.contains(error), "Missing {error}");
+    }
+    let own_id = own_profile.to_string();
+    let coauthor_id = other_profile.to_string();
+    let mut fields = vec![
+        ("title", "Evidence and Argument Workshop"),
+        ("resource_type", "lecture"),
+        ("content_link", "example.invalid/handbook"),
+        ("description", "Private workshop material"),
+        ("viewing_permission", "1"),
+        ("usage_permissions", "Practice use"),
+        ("tags", "\"cross examination\", delivery, delivery"),
+        ("authors", coauthor_id.as_str()),
+    ];
+    let no_author = writer.submit(&app, create, &fields).await;
+    assert_eq!(no_author.0, StatusCode::OK);
+    assert!(
+        no_author
+            .2
+            .contains("You must include yourself as an author.")
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_resource")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+
+    fields.push(("authors", &own_id));
+    let created = writer.submit(&app, create, &fields).await;
+    assert_eq!(created.0, StatusCode::FOUND);
+    let detail = created.1[header::LOCATION].to_str().unwrap();
+    let anonymous = support::send(&app, "GET", detail, &[], "").await;
+    assert_eq!(anonymous.0, StatusCode::FOUND);
+    assert!(!anonymous.2.contains("Private workshop material"));
+    assert_eq!(viewer.get(&app, detail).await.0, StatusCode::FORBIDDEN);
+    let material = writer.get(&app, detail).await;
+    assert_eq!(material.0, StatusCode::OK);
+    assert_eq!(material.1[header::VARY], "Cookie");
+    assert!(material.2.contains("Private workshop material"));
+    assert!(material.2.contains("Resource Coauthor"));
+    let page = Html::parse_document(&material.2);
+    assert!(
+        page.select(&Selector::parse("a[href='http://example.invalid/handbook']").unwrap())
+            .next()
+            .is_some()
+    );
+    let tags = sqlx::query_scalar::<_, String>("SELECT name FROM core_resourcetag ORDER BY name")
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tags, ["cross examination", "delivery"]);
+
+    sqlx::query("UPDATE core_user SET can_view_private_videos=TRUE WHERE id=$1")
+        .bind(reader)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(viewer.get(&app, detail).await.0, StatusCode::OK);
+    let edit = format!("{detail}/edit");
+    let delete = format!("{detail}/delete");
+    assert_eq!(writer.get(&app, &edit).await.0, StatusCode::FORBIDDEN);
+    grant(&pool, reader, ["change_resource", "delete_resource"]).await;
+    assert_eq!(viewer.get(&app, &edit).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        viewer.submit(&app, &delete, &[]).await.0,
+        StatusCode::FORBIDDEN
+    );
+    grant(&pool, author, ["change_resource", "delete_resource"]).await;
+    assert_eq!(writer.get(&app, &edit).await.0, StatusCode::OK);
+
+    let updated = writer
+        .submit(
+            &app,
+            &edit,
+            &[
+                ("title", "Revised Debate Workshop"),
+                ("resource_type", "writeup"),
+                ("content_link", "https://example.invalid/notes"),
+                ("viewing_permission", "0"),
+                ("authors", &own_id),
+                ("tags", "practice"),
+            ],
+        )
+        .await;
+    assert_eq!(updated.0, StatusCode::FOUND);
+    let public = support::send(&app, "GET", detail, &[], "").await;
+    assert_eq!(public.0, StatusCode::OK);
+    assert!(public.2.contains("Revised Debate Workshop"));
+    assert!(!public.2.contains("Resource Coauthor"));
+    let tags = sqlx::query_scalar::<_, String>(
+        "SELECT t.name FROM core_resourcetag t JOIN core_taggedresource r ON r.tag_id=t.id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(tags, ["practice"]);
+    assert_eq!(admin.get(&app, &delete).await.0, StatusCode::OK);
+    assert_eq!(
+        support::send(&app, "DELETE", &delete, &[("cookie", &writer.cookie)], "")
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    let deleted = writer.submit(&app, &delete, &[]).await;
+    assert_eq!(deleted.0, StatusCode::FOUND);
+    assert_eq!(deleted.1[header::LOCATION], "/core/resources/");
+    assert_eq!(admin.get(&app, detail).await.0, StatusCode::NOT_FOUND);
+    let relations: (i64,i64) = sqlx::query_as("SELECT (SELECT COUNT(*) FROM core_resource_authors), (SELECT COUNT(*) FROM core_taggedresource)").fetch_one(&pool).await.unwrap();
+    assert_eq!(relations, (0, 0));
+}
+
+#[tokio::test]
+async fn tournament_forms_validate_and_apply_host_naming_and_scoring_rules() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let user = support::create_user(&pool, "tournament-manager").await;
+    let host = school(&pool, "Fixture College (Main Campus)").await;
+    sqlx::query("UPDATE core_school SET short_name='Fixture (FC)' WHERE id=$1")
+        .bind(host)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = support::router(pool.clone());
+    let (browser, _) = Browser::signin_as(&app, "tournament-manager", false, "/").await;
+    let create = "/core/tournaments/create";
+    assert_eq!(
+        support::send(&app, "GET", create, &[], "").await.0,
+        StatusCode::FOUND
+    );
+    assert_eq!(browser.get(&app, create).await.0, StatusCode::FORBIDDEN);
+    grant(&pool, user, ["add_tournament", "change_tournament"]).await;
+    assert_eq!(browser.get(&app, create).await.0, StatusCode::OK);
+    let invalid = browser
+        .submit(
+            &app,
+            create,
+            &[
+                ("host", "9999"),
+                ("season", "2040"),
+                ("date", "2026-02-30"),
+                ("num_teams", "8.75"),
+                ("num_novice_debaters", "2147483648"),
+                ("qual_type", "999"),
+                ("name_suffix", "0"),
+            ],
+        )
+        .await;
+    assert_eq!(invalid.0, StatusCode::OK);
+    for error in [
+        "Select a valid choice.",
+        "Enter a valid date.",
+        "Enter a whole number.",
+        "2147483647",
+    ] {
+        assert!(invalid.2.contains(error), "Missing {error}");
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_tournament")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+
+    let id = host.to_string();
+    let mut fields = BTreeMap::from([
+        ("host", id.as_str()),
+        ("season", "2026"),
+        ("date", "10/15/2026"),
+        ("num_teams", "32.0"),
+        ("num_novice_debaters", "16"),
+        ("qual_type", "0"),
+        ("name_suffix", "1"),
+    ]);
+    let first = browser
+        .submit(
+            &app,
+            create,
+            &fields.iter().map(|(&k, &v)| (k, v)).collect::<Vec<_>>(),
+        )
+        .await;
+    assert_eq!(first.0, StatusCode::FOUND);
+    let first_detail = first.1[header::LOCATION].to_str().unwrap();
+    fields.extend([("date", "2026-11-16"), ("name_suffix", "0")]);
+    let second = browser
+        .submit(
+            &app,
+            create,
+            &fields.iter().map(|(&k, &v)| (k, v)).collect::<Vec<_>>(),
+        )
+        .await;
+    assert_eq!(second.0, StatusCode::FOUND);
+    let second_detail = second.1[header::LOCATION].to_str().unwrap();
+    let tournaments = sqlx::query_as::<_, (String, String, String)>(
+        "SELECT name,short_name,CAST(date AS TEXT) FROM core_tournament ORDER BY date",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        tournaments,
+        [
+            (
+                "Fixture College (Main Campus) (Elections)".into(),
+                "Fixture".into(),
+                "2026-10-15".into()
+            ),
+            (
+                "Fixture College (Main Campus) II".into(),
+                "Fixture II".into(),
+                "2026-11-16".into()
+            ),
+        ]
+    );
+
+    let edit = format!("{second_detail}/edit");
+    let form = browser.get(&app, &edit).await;
+    assert_eq!(form.0, StatusCode::OK);
+    assert!(form.2.contains("Fixture College (Main Campus) II"));
+    fields.extend([
+        ("qual_type", "15"),
+        ("manual_name", "Debate Invitational"),
+        ("short_name", "Debate Invite"),
+    ]);
+    let edited = browser
+        .submit(&app, &edit, &fields.into_iter().collect::<Vec<_>>())
+        .await;
+    assert_eq!(edited.0, StatusCode::FOUND);
+    assert_eq!(edited.1[header::LOCATION], second_detail);
+    let scoring = sqlx::query_as::<_, (String, String, i64, i64)>(
+        "SELECT name,short_name,CAST(autoqual_bar AS BIGINT),
+         CAST(CASE WHEN qual AND NOT (toty OR soty OR noty OR online_qual_points) THEN 1 ELSE 0 END AS BIGINT)
+         FROM core_tournament WHERE manual_name='Debate Invitational'",
+    ).fetch_one(&pool).await.unwrap();
+    assert_eq!(
+        scoring,
+        ("Debate Invitational".into(), "Debate Invite".into(), 2, 1)
+    );
+    assert_eq!(
+        browser.get(&app, "/core/tournaments/9999/edit").await.0,
+        StatusCode::NOT_FOUND
+    );
+    assert!(
+        browser
+            .get(&app, first_detail)
+            .await
+            .2
+            .contains("Fixture College (Main Campus) (Elections)")
+    );
+}

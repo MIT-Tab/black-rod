@@ -15,6 +15,8 @@ use sqlx::{AnyPool, any::install_default_drivers};
 use tower::ServiceExt;
 
 pub const SECRET: &str = "disposable-local-parity-key";
+const PASSWORD_HASH: &str =
+    "pbkdf2_sha256$260000$local-fixture$32rSUmNHKRcomGnp0mHL7NRZV+mVKwdvZycy7GN4G44=";
 
 pub fn data(name: &str) -> GzDecoder<BufReader<File>> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -107,7 +109,21 @@ pub async fn create_staff(pool: &AnyPool) -> i64 {
          VALUES ('tab', $1, 'tab@example.invalid', 'Fixture', 'Staff',
             '2026-01-01 00:00:00', TRUE, TRUE, TRUE, FALSE) RETURNING CAST(id AS BIGINT)",
     )
-    .bind("pbkdf2_sha256$260000$local-fixture$32rSUmNHKRcomGnp0mHL7NRZV+mVKwdvZycy7GN4G44=")
+    .bind(PASSWORD_HASH)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+pub async fn create_user(pool: &AnyPool, username: &str) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO core_user (username,password,email,first_name,last_name,date_joined,
+            is_active,is_staff,is_superuser,can_view_private_videos)
+         VALUES ($1,$2,$3,'','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(username)
+    .bind(PASSWORD_HASH)
+    .bind(format!("{username}@example.invalid"))
     .fetch_one(pool)
     .await
     .unwrap()
