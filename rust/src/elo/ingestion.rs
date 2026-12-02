@@ -803,10 +803,14 @@ mod tests {
             let mut reader = writer.clone();
             if let Some(address) = shared {
                 assert!(address.ip().is_loopback());
-                writer = writer.with_memcached(address);
-                reader = AppState::new(pool.clone(), 2025).with_memcached(address);
+                let cache = crate::cache::Memcached::for_loopback_test(address);
+                writer.memcached = Some(cache.clone());
+                reader = AppState::new(pool.clone(), 2025);
+                reader.memcached = Some(cache);
             }
-            let generation = version(&writer).await.unwrap();
+            let generation = version(&writer)
+                .await
+                .expect("read the writer's ELO cache namespace");
             assert_eq!(version(&reader).await, Some(generation));
             let config = Compute {
                 seasons: (2025, 2025),
