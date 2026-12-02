@@ -476,8 +476,16 @@ async fn html(
         );
     }
     let archive_available = editing.is_none() && crate::tab_cards::available(&mut tx, id).await?;
+    let forum_linked = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_tournament WHERE id=$1 AND forum_publication_id IS NOT NULL",
+    )
+    .bind(id)
+    .fetch_one(&mut *tx)
+    .await?
+        != 0;
+    let tab_cards_search_enabled = state.tournament_tab_card_search || forum_linked;
     let mut teams = Vec::new();
-    if state.tournament_tab_card_search && editing.is_none() {
+    if tab_cards_search_enabled && user.is_authenticated && editing.is_none() {
         for row in sqlx::query(TEAMS_WITH_ROUNDS)
             .bind(id)
             .fetch_all(&mut *tx)
@@ -508,7 +516,7 @@ async fn html(
     let specific = minijinja::context! {
         object => tournament, perms, buttons, recipients, varsity_team_results, novice_team_results,
         varsity_speaker_results, novice_speaker_results, videos => metadata,
-        archive_available, tab_cards_search_enabled => state.tournament_tab_card_search, tab_cards_available => !teams.is_empty(), teams, messages,
+        archive_available, tab_cards_search_enabled, tab_cards_available => !teams.is_empty(), teams, messages,
     };
     let (template, bindings) = match editing {
         Some(form) => (

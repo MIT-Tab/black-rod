@@ -5,7 +5,7 @@ use std::{
     time::Duration,
 };
 
-use black_rod::{AppState, COMMAND_HELP, Live, OAuth, PrivateTokens, app};
+use black_rod::{AppState, COMMAND_HELP, ForumPublication, Live, OAuth, PrivateTokens, app};
 use sqlx::any::{AnyPoolOptions, install_default_drivers};
 use tokio::net::TcpListener;
 
@@ -182,6 +182,16 @@ async fn run(root: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
         } else if stats.is_file() {
             state = state.with_webpack_stats(&stats)?;
         }
+    }
+    if let (Ok(url), Ok(token)) = (
+        env::var("APDA_FORUM_URL"),
+        env::var("APDA_BLACK_ROD_FORUM_TOKEN"),
+    ) && !url.is_empty()
+        && !token.is_empty()
+    {
+        let origin = env::var("APDA_RESULTS_ORIGIN")
+            .unwrap_or_else(|_| "https://results.apda.online".to_owned());
+        state = state.with_forum_publication(ForumPublication::new(&url, &origin, token)?);
     }
     state = state.with_private_tokens(PrivateTokens::new(
         &env::var("FORUM_PROFILE_API_TOKEN").unwrap_or_default(),
