@@ -340,7 +340,7 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
         }
     }
     support::create_staff(&pool).await;
-    support::create_user(&pool, "tab-card-reader").await;
+    let reader_id = support::create_user(&pool, "tab-card-reader").await;
     let app = support::router(pool.clone());
     let response = support::send(
         &app,
@@ -380,7 +380,7 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
     assert_eq!(performance(unrecorded)["tab_card"], json!([]));
 
     let features = black_rod::app(
-        support::state(pool)
+        support::state(pool.clone())
             .with_tournament_tab_card_search(true)
             .with_debater_profile_features(true, true),
     );
@@ -418,6 +418,43 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
         reader.get(&features, &export).await.0,
         StatusCode::NOT_FOUND
     );
+
+    let linked = profile(&pool, "Archived Alias", host, Some("2022")).await;
+    sqlx::query("INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Career Link')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET alias_group_id=1 WHERE id IN ($1,$2)")
+        .bind(first)
+        .bind(linked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET user_id=$1 WHERE id=$2")
+        .bind(reader_id)
+        .bind(linked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(reader.get(&features, &export).await.0, StatusCode::OK);
+    sqlx::query("UPDATE core_debater SET user_id=NULL WHERE id=$1")
+        .bind(linked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        reader.get(&features, &export).await.0,
+        StatusCode::NOT_FOUND
+    );
+    sqlx::query(
+        "INSERT INTO core_user_user_permissions (user_id,permission_id)
+        SELECT $1,id FROM auth_permission WHERE codename='can_view_debug_tab_cards'",
+    )
+    .bind(reader_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(reader.get(&features, &export).await.0, StatusCode::OK);
 
     let (admin, _) = Browser::signin(&features, false, "/").await;
     let (status, headers, csv) = admin.get(&features, &export).await;

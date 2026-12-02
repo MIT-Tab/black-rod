@@ -2,7 +2,7 @@ use axum::http::{StatusCode, header};
 use scraper::{Html, Selector};
 use sqlx::AnyPool;
 
-use crate::support::{self, Browser};
+use crate::support::{self, Browser, profile, school, tournament};
 
 async fn school_id(pool: &AnyPool, name: &str) -> Option<i64> {
     sqlx::query_scalar("SELECT CAST(id AS BIGINT) FROM core_school WHERE name=$1")
@@ -10,6 +10,119 @@ async fn school_id(pool: &AnyPool, name: &str) -> Option<i64> {
         .fetch_optional(pool)
         .await
         .unwrap()
+}
+
+#[tokio::test]
+async fn result_visibility_edits_require_change_permission_and_a_team_member() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let viewer = support::create_user(&pool, "results-viewer").await;
+    support::create_user(&pool, "ordinary-viewer").await;
+    sqlx::query("UPDATE core_user SET is_staff=TRUE WHERE id=$1")
+        .bind(viewer)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_user_user_permissions (user_id,permission_id)
+        SELECT $1,id FROM auth_permission WHERE codename='view_teamresult'",
+    )
+    .bind(viewer)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let campus = school(&pool, "Visibility University").await;
+    let first = profile(&pool, "Casey Member", campus, Some("2025")).await;
+    let second = profile(&pool, "Morgan Member", campus, Some("2025")).await;
+    let outsider = profile(&pool, "Unrelated Entrant", campus, Some("2025")).await;
+    let event = tournament(&pool, "Visibility Open", campus).await;
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (1,'Visible Team','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(1,$2)")
+        .bind(first)
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let award = sqlx::query_scalar::<_, i64>("INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
+        VALUES ($1,1,1,1,TRUE,FALSE) RETURNING CAST(id AS BIGINT)").bind(event).fetch_one(&pool).await.unwrap();
+    let speaker = sqlx::query_scalar::<_, i64>("INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+        VALUES ($1,$2,1,1,FALSE,TRUE,FALSE) RETURNING CAST(id AS BIGINT)").bind(event).bind(first).fetch_one(&pool).await.unwrap();
+    let app = support::router(pool.clone());
+    let path = format!("/admin/core/teamresult/{award}/change/");
+    let event_id = event.to_string();
+    let first_id = first.to_string();
+    let fields = [
+        ("team", "1"),
+        ("tournament", event_id.as_str()),
+        ("type_of_place", "1"),
+        ("place", "1"),
+        ("counts_for_points", "on"),
+        ("_save", "Save"),
+    ];
+    let edit = async |browser: &Browser, hidden: Option<&str>| {
+        let mut input = fields.to_vec();
+        input.extend(hidden.into_iter().map(|id| ("hidden_from_debaters", id)));
+        browser.submit(&app, &path, &input).await
+    };
+    let stored = || {
+        sqlx::query_scalar::<_, i64>("SELECT CAST(debater_id AS BIGINT) FROM core_teamresult_hidden_from_debaters WHERE teamresult_id=$1 ORDER BY debater_id")
+        .bind(award).fetch_all(&pool)
+    };
+    let (regular, _) = Browser::signin_as(&app, "ordinary-viewer", false, "/").await;
+    assert_eq!(edit(&regular, Some(&first_id)).await.0, StatusCode::FOUND);
+    let (read_only, _) = Browser::signin_as(&app, "results-viewer", false, "/").await;
+    assert_eq!(read_only.get(&app, &path).await.0, StatusCode::OK);
+    assert_eq!(
+        edit(&read_only, Some(&first_id)).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert!(stored().await.unwrap().is_empty());
+
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let form = admin.get(&app, &path).await;
+    assert_eq!(form.0, StatusCode::OK);
+    assert!(form.2.contains("Casey Member") && form.2.contains("Morgan Member"));
+    assert!(!form.2.contains("Unrelated Entrant"));
+    let invalid = edit(&admin, Some(&outsider.to_string())).await;
+    assert_eq!(invalid.0, StatusCode::OK);
+    assert!(invalid.2.contains("is not one of the available choices"));
+    assert!(stored().await.unwrap().is_empty());
+    for hidden in [Some(first), Some(second), None] {
+        let input = hidden.map(|id| id.to_string());
+        assert_eq!(edit(&admin, input.as_deref()).await.0, StatusCode::FOUND);
+        assert_eq!(
+            stored().await.unwrap(),
+            hidden.into_iter().collect::<Vec<_>>()
+        );
+    }
+
+    let path = format!("/admin/core/speakerresult/{speaker}/change/");
+    for hidden in [true, false] {
+        let mut input = vec![
+            ("debater", first_id.as_str()),
+            ("tournament", event_id.as_str()),
+            ("type_of_place", "1"),
+            ("place", "1"),
+            ("counts_for_points", "on"),
+        ];
+        if hidden {
+            input.push(("hidden_from_profile", "on"));
+        }
+        assert_eq!(admin.submit(&app, &path, &input).await.0, StatusCode::FOUND);
+        let actual = sqlx::query_scalar::<_, i64>(
+            "SELECT CAST(hidden_from_profile AS BIGINT) FROM core_speakerresult WHERE id=$1",
+        )
+        .bind(speaker)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(actual, i64::from(hidden));
+    }
 }
 
 #[tokio::test]
