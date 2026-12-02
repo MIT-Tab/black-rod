@@ -7,6 +7,51 @@ use serde_json::{Value, json};
 use crate::support::{self, Browser, profile, school, tournament};
 
 #[tokio::test]
+async fn team_edit_requires_two_distinct_debaters_and_updates_the_public_roster() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = school(&pool, "Team Form University").await;
+    let first = profile(&pool, "Avery One", campus, Some("2026")).await;
+    let second = profile(&pool, "Casey Two", campus, Some("2026")).await;
+    let alternate = profile(&pool, "Morgan Three", campus, Some("2026")).await;
+    sqlx::query("INSERT INTO core_team (id,name,short_name,synthetic) VALUES (1,'Form Team','Original',FALSE)")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(1,$2)")
+        .bind(first)
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let path = "/core/teams/1/edit";
+    let submit = async |members: &[i64]| {
+        let ids: Vec<_> = members.iter().map(i64::to_string).collect();
+        let mut fields = vec![("short_name", "Updated")];
+        fields.extend(ids.iter().map(|id| ("debaters", id.as_str())));
+        admin.submit(&app, path, &fields).await
+    };
+    let roster = || {
+        sqlx::query_scalar::<_, i64>("SELECT CAST(debater_id AS BIGINT) FROM core_team_debaters WHERE team_id=1 ORDER BY debater_id")
+        .fetch_all(&pool)
+    };
+    for invalid in [&[first][..], &[first, first], &[first, second, alternate]] {
+        let (status, _, body) = submit(invalid).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("All teams must have 2 debaters"));
+        assert_eq!(roster().await.unwrap(), [first, second]);
+    }
+    let (status, headers, _) = submit(&[first, alternate]).await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_eq!(headers[header::LOCATION], "/core/teams/1");
+    assert_eq!(roster().await.unwrap(), [first, alternate]);
+    let (status, _, detail) = support::send(&app, "GET", "/core/teams/1", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(detail.contains("Avery One") && detail.contains("Morgan Three"));
+    assert!(!detail.contains("Casey Two"));
+}
+
+#[tokio::test]
 async fn forum_lookup_requires_the_linked_oauth_identity_and_returns_only_public_fields() {
     let (_directory, pool) = support::empty_sqlite().await;
     let user = support::create_user(&pool, "linked-profile").await;
