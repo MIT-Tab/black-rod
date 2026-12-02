@@ -27,16 +27,17 @@ fn cooldown_boundaries_include_the_last_day_and_ignore_pair_order() {
     assert_eq!(pair("school", "partner"), pair("partner", "school"));
 }
 
-fn catalog(overlap: usize, recent: usize, scores: [f64; 2]) -> Catalog {
+const CLUES: [&str; 6] = [
+    "host:1:8",
+    "event:Nationals:9",
+    "SOTY:10",
+    "school:9",
+    "partner:d1",
+    "attendance_career:10",
+];
+
+fn catalog(keys: [&str; 6], overlap: usize, recent: usize, scores: [f64; 2]) -> Catalog {
     let mut catalog = Catalog::default();
-    let keys = [
-        "host:1:8",
-        "event:Nationals:9",
-        "SOTY:10",
-        "school:9",
-        "partner:d1",
-        "attendance_career:10",
-    ];
     for index in 0..overlap {
         let id = format!("d{}", index + 10);
         catalog
@@ -69,12 +70,26 @@ fn generation_rejects_incomplete_intersections_and_sets_floors_for_top_answers()
         (15, 10, [30., 14.9]),
     ] {
         assert!(
-            build(date, catalog(overlap, recent, scores), &[], None).is_none(),
+            build(date, catalog(CLUES, overlap, recent, scores), &[], None).is_none(),
             "overlap {overlap}, recent {recent}, scores {scores:?}"
         );
     }
-    let board = build(date, catalog(15, 10, [20., 15.]), &[], None).unwrap();
-    let repeat = build(date, catalog(15, 10, [20., 15.]), &[], None).unwrap();
+    let mut tied = catalog(CLUES, 15, 10, [50., 50.]);
+    tied.rarity.values_mut().for_each(|score| *score = 50.0);
+    assert!(build(date, tied, &[], None).is_none());
+    let mut broad = catalog(CLUES, 15, 10, [20., 15.]);
+    broad
+        .clues
+        .get_mut(CLUES[0])
+        .unwrap()
+        .people
+        .extend((0..500).map(|index| format!("extra-{index}")));
+    assert!(build(date, broad, &[], None).is_none());
+
+    let board = build(date, catalog(CLUES, 15, 10, [20., 15.]), &[], None).unwrap();
+    let mut reversed = CLUES;
+    reversed.reverse();
+    let repeat = build(date, catalog(reversed, 15, 10, [20., 15.]), &[], None).unwrap();
     assert_eq!(board.answers, repeat.answers);
     assert_eq!(
         board
@@ -90,9 +105,17 @@ fn generation_rejects_incomplete_intersections_and_sets_floors_for_top_answers()
             .map(|clue| &clue.key)
             .collect::<Vec<_>>(),
     );
+    let recent_people: HashSet<_> = (10..20).map(|number| format!("d{number}")).collect();
     for cell in &board.answers {
         assert_eq!(cell.len(), 15);
         assert_eq!((cell["d10"], cell["d11"], cell["d12"]), (35, 25, 1));
+        assert!(cell.values().all(|&score| (1..100).contains(&score)));
+        assert_eq!(
+            cell.keys()
+                .filter(|key| recent_people.contains(*key))
+                .count(),
+            10
+        );
     }
     let history = [HistoryBoard {
         date,
@@ -102,7 +125,7 @@ fn generation_rejects_incomplete_intersections_and_sets_floors_for_top_answers()
     assert!(
         build(
             date + chrono::Days::new(100),
-            catalog(15, 10, [20., 15.]),
+            catalog(CLUES, 15, 10, [20., 15.]),
             &history,
             None
         )
@@ -111,7 +134,7 @@ fn generation_rejects_incomplete_intersections_and_sets_floors_for_top_answers()
     assert!(
         build(
             date + chrono::Days::new(101),
-            catalog(15, 10, [20., 15.]),
+            catalog(CLUES, 15, 10, [20., 15.]),
             &history,
             None
         )
@@ -121,47 +144,104 @@ fn generation_rejects_incomplete_intersections_and_sets_floors_for_top_answers()
 
 #[test]
 fn board_allows_two_partnerships_and_a_repeated_type() {
-    let keys = [
-        "partner:d1",
-        "partner:d2",
+    let date = "2026-12-02".parse().unwrap();
+    for second_partner in ["partner:d2", "partner_school:2"] {
+        let keys = [
+            "host:1:8",
+            "event:Nationals:8",
+            "SOTY:10",
+            "school:9",
+            "partner:d1",
+            second_partner,
+        ];
+        let board = build(date, catalog(keys, 15, 15, [35., 30.]), &[], Some(0)).unwrap();
+        assert!([&board.rows, &board.columns].iter().any(|axis| {
+            axis.iter()
+                .filter(|clue| clue.key == "host:1:8" || clue.key == "event:Nationals:8")
+                .count()
+                == 2
+        }));
+        for axis in [&board.rows, &board.columns] {
+            assert_eq!(
+                axis.iter()
+                    .filter(|clue| clue.key == "partner:d1" || clue.key == second_partner)
+                    .count(),
+                1
+            );
+        }
+        assert!(board.answers.iter().all(|square| square.len() == 15));
+    }
+    let too_few_types = [
         "host:1:8",
         "event:Nationals:8",
+        "host:3:8",
+        "host:4:8",
         "SOTY:10",
-        "school:9",
+        "partner:d1",
     ];
-    let mut catalog = Catalog::default();
-    for index in 0..15 {
-        let person = format!("d{}", index + 10);
-        catalog.recent.insert(person.clone());
+    assert!(build(date, catalog(too_few_types, 15, 15, [35., 30.]), &[], None).is_none());
+}
+
+#[test]
+fn partner_intersections_need_five_answers_and_three_recent_debaters() {
+    let day = "2026-11-18".parse().unwrap();
+    let fixture = |size: usize, recent: bool| {
+        let mut catalog = catalog(CLUES, 15, 11, [30., 25.]);
+        let partner_people = ["d10", "d11", "d12", "d23", "d24"];
+        catalog.clues.get_mut("partner:d1").unwrap().people = partner_people[..size]
+            .iter()
+            .map(|person| (*person).to_owned())
+            .collect();
+        catalog.rarity.insert("d23".into(), 20.0);
+        catalog.rarity.insert("d24".into(), 21.0);
+        if !recent {
+            catalog.recent.remove("d12");
+        }
         catalog
-            .rarity
-            .insert(person.clone(), 30.0 + f64::from(index));
-        for key in keys {
-            catalog.plain(key.into(), key.into(), None, &person, []);
+    };
+    let board = build(day, fixture(5, true), &[], None).unwrap();
+    let mut sizes: Vec<_> = board.answers.iter().map(HashMap::len).collect();
+    sizes.sort_unstable();
+    assert_eq!(sizes, [5, 5, 5, 15, 15, 15, 15, 15, 15]);
+    assert!(build(day, fixture(4, true), &[], None).is_none());
+    assert!(build(day, fixture(5, false), &[], None).is_none());
+}
+
+#[test]
+fn score_curve_preserves_the_archived_range_and_discounts_frequent_answers() {
+    let mut catalog = Catalog::default();
+    let values = [0.0, 25.0, 35.0, 50.0, 65.0, 75.0, 99.9, 100.0];
+    for (index, raw) in values.iter().copied().enumerate() {
+        let name = index.to_string();
+        catalog.rarity.insert(name.clone(), raw);
+        for key in ["row", "column"] {
+            catalog.plain(key.into(), key.into(), None, &name, []);
         }
     }
-    for (index, key) in keys.into_iter().enumerate() {
-        let person = format!("d{}", index + 50);
-        catalog.rarity.insert(person.clone(), 20.0);
-        catalog.plain(key.into(), key.into(), None, &person, []);
+    let scores = answer_scores(&catalog, &catalog.clues["row"], &catalog.clues["column"]);
+    assert_eq!(
+        (0..values.len())
+            .map(|index| scores[&index.to_string()])
+            .collect::<Vec<_>>(),
+        [1, 30, 45, 65, 85, 95, 99, 100]
+    );
+
+    for (name, count) in [("frequent", 20), ("once", 1)] {
+        catalog.rarity.insert(name.into(), 50.0);
+        catalog.plain("partner:d1".into(), "Partner".into(), None, name, 0..count);
+        catalog.plain("column".into(), "Column".into(), None, name, []);
     }
-    let date = "2026-12-02".parse().unwrap();
-    let board = build(date, catalog, &[], Some(0)).unwrap();
-    assert!([&board.rows, &board.columns].iter().any(|axis| {
-        axis.iter()
-            .filter(|clue| clue.key == "host:1:8" || clue.key == "event:Nationals:8")
-            .count()
-            == 2
-    }));
-    for axis in [&board.rows, &board.columns] {
-        assert_eq!(
-            axis.iter()
-                .filter(|clue| clue.key.starts_with("partner:"))
-                .count(),
-            1
-        );
-    }
-    assert!(board.answers.iter().all(|square| square.len() == 15));
+    let scores = answer_scores(
+        &catalog,
+        &catalog.clues["partner:d1"],
+        &catalog.clues["column"],
+    );
+    assert_eq!(scores["once"], 65);
+    assert!(scores["frequent"] < scores["once"]);
+
+    let returning_career = super::super::catalog::rarity(4, 150.0, 10, 4, 36) - 2.0;
+    let score = curve(returning_career).round_ties_even() as i64;
+    assert!((25..=35).contains(&score));
 }
 
 #[test]
