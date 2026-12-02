@@ -922,6 +922,239 @@ async fn elo_paginates_rankings_for_users_with_exclusive_access() {
 }
 
 #[tokio::test]
+async fn elo_season_sliders_clamp_early_records_and_default_to_2018_when_available() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = support::school(&pool, "Season Range School").await;
+    let archived = support::tournament(&pool, "Archived Open", campus).await;
+    sqlx::query("UPDATE core_tournament SET season='2003',date='2003-10-12' WHERE id=$1")
+        .bind(archived)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let expect_sliders = async |last, active_start| {
+        let (status, _, body) = admin.get(&app, "/core/elo/").await;
+        assert_eq!(status, StatusCode::OK);
+        let markup = scraper::Html::parse_document(&body);
+        for (field, value) in [
+            ("season_start", "2017"),
+            ("season_end", last),
+            ("active_season_start", active_start),
+            ("active_season_end", last),
+        ] {
+            let selector = scraper::Selector::parse(&format!("input[name='elo-{field}']")).unwrap();
+            let input = markup.select(&selector).next().unwrap();
+            assert_eq!(input.attr("min"), Some("2017"), "{field}");
+            assert_eq!(input.attr("max"), Some(last), "{field}");
+            assert_eq!(input.attr("value"), Some(value), "{field}");
+        }
+    };
+    expect_sliders("2017", "2017").await;
+    support::tournament(&pool, "Recent Open", campus).await;
+    expect_sliders("2025", "2018").await;
+}
+
+#[tokio::test]
+async fn elo_uses_linked_affiliations_for_school_display_season_filters_and_snapshots() {
+    #[derive(Debug, PartialEq)]
+    struct Ranking {
+        rank: i64,
+        name: String,
+        schools: Vec<(String, String)>,
+        rounds: i64,
+        prelims: i64,
+        outrounds: i64,
+        elo: f64,
+    }
+
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let alpha = support::school(&pool, "Alpha College").await;
+    let beta = support::school(&pool, "Beta University").await;
+    let unaffiliated = support::school(&pool, "Unaffiliated").await;
+    let debater = support::profile(&pool, "Casey Debater", beta, Some("2024")).await;
+    let earlier = support::profile(&pool, "Casey Debater", alpha, Some("2023")).await;
+    let later = support::profile(&pool, "Casey Debater", unaffiliated, Some("2025")).await;
+    let opponent = support::profile(&pool, "Jordan Opponent", beta, Some("2025")).await;
+    sqlx::query("UPDATE core_debater SET first_season='2021' WHERE id=$1")
+        .bind(opponent)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let group: i64 = sqlx::query_scalar(
+        "INSERT INTO core_debateraliasgroup (label) VALUES ('Casey Debater') RETURNING CAST(id AS BIGINT)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE core_debater SET alias_group_id=$1 WHERE id IN ($2,$3,$4)")
+        .bind(group)
+        .bind(debater)
+        .bind(earlier)
+        .bind(later)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let mut teams = Vec::new();
+    for (name, member) in [
+        ("Affiliated", debater),
+        ("Unaffiliated", later),
+        ("Opposition", opponent),
+    ] {
+        let team: i64 = sqlx::query_scalar(
+            "INSERT INTO core_team (name,short_name,synthetic) VALUES ($1,'',FALSE) RETURNING CAST(id AS BIGINT)",
+        )
+        .bind(name)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+            .bind(team)
+            .bind(member)
+            .execute(&pool)
+            .await
+            .unwrap();
+        teams.push(team);
+    }
+    for (name, season, stage, gov) in [
+        ("Affiliated Open", "2024", "outround", teams[0]),
+        ("Later Open", "2025", "prelim", teams[1]),
+    ] {
+        let event = support::tournament(&pool, name, beta).await;
+        sqlx::query("UPDATE core_tournament SET season=$1,date=$2 WHERE id=$3")
+            .bind(season)
+            .bind(format!("{season}-10-12"))
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,
+             import_key,import_origin,metadata,round_label,stage)
+             VALUES (1,1,$1,$2,$3,'','','{}','R1',$4)",
+        )
+        .bind(gov)
+        .bind(teams[2])
+        .bind(event)
+        .bind(stage)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let path = "/core/elo/";
+    let rankings = async |active, exclude_dino| {
+        let mut form = elo_controls("2025");
+        for (key, value) in &mut form {
+            match *key {
+                "elo-season_start" => *value = "2024",
+                "elo-active_season_start" => *value = active,
+                _ => (),
+            }
+        }
+        let mut form = form.to_vec();
+        if exclude_dino {
+            form.push(("elo-exclude_dino_rounds", "on"));
+        }
+        let (status, _, body) = admin.submit(&app, path, &form).await;
+        assert_eq!(status, StatusCode::OK);
+        let document = scraper::Html::parse_document(&body);
+        let rows = scraper::Selector::parse("#elo-rankings-table tbody tr").unwrap();
+        let cell = scraper::Selector::parse("td").unwrap();
+        let link = scraper::Selector::parse("a").unwrap();
+        document
+            .select(&rows)
+            .map(|row| {
+                let cells: Vec<_> = row.select(&cell).collect();
+                let schools: Vec<_> = cells[2]
+                    .select(&link)
+                    .map(|link| {
+                        (
+                            link.text().collect::<String>(),
+                            link.attr("href").unwrap().to_owned(),
+                        )
+                    })
+                    .collect();
+                let number = |index: usize| cells[index].attr("data-sort-value").unwrap();
+                Ranking {
+                    rank: number(0).parse().unwrap(),
+                    name: cells[1].text().collect::<String>().trim().to_owned(),
+                    schools,
+                    rounds: number(3).parse().unwrap(),
+                    prelims: number(4).parse().unwrap(),
+                    outrounds: number(5).parse().unwrap(),
+                    elo: cells[6].text().collect::<String>().trim().parse().unwrap(),
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    let all = rankings("2024", false).await;
+    assert_eq!(all.len(), 2);
+    let casey = &all[0];
+    assert_eq!((casey.rank, casey.name.as_str()), (1, "Casey Debater"));
+    assert_eq!((casey.rounds, casey.prelims, casey.outrounds), (2, 1, 1));
+    assert!(casey.elo > 1520.0);
+    assert_eq!(
+        casey.schools,
+        [
+            ("Alpha College".to_owned(), format!("/core/schools/{alpha}")),
+            (
+                "Beta University".to_owned(),
+                format!("/core/schools/{beta}")
+            ),
+        ]
+    );
+    assert_eq!((all[1].rank, all[1].name.as_str()), (2, "Jordan Opponent"));
+
+    let affiliated_only = rankings("2024", true).await;
+    assert_eq!(
+        affiliated_only[0],
+        Ranking {
+            rank: 1,
+            name: casey.name.clone(),
+            schools: casey.schools.clone(),
+            rounds: 1,
+            prelims: 0,
+            outrounds: 1,
+            elo: 1520.0,
+        }
+    );
+    assert_eq!(affiliated_only[1], all[1]);
+    let active_in_2025 = rankings("2025", false).await;
+    assert_eq!(active_in_2025.len(), 1);
+    assert_eq!(
+        (active_in_2025[0].rank, active_in_2025[0].name.as_str()),
+        (1, "Jordan Opponent")
+    );
+
+    sqlx::query("INSERT INTO core_qual (season,qual_type,debater_id,points,place,tied) VALUES ('2025',0,$1,12,1,FALSE)")
+        .bind(opponent).execute(&pool).await.unwrap();
+    for (setting, expected) in [("", 1), ("opt_in", 2), ("opt_out", 1)] {
+        sqlx::query("UPDATE core_debater SET elo_manual_opt=$1 WHERE id=$2")
+            .bind(setting)
+            .bind(later)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            admin
+                .submit(&app, "/core/admin/elo-cache/invalidate/", &[])
+                .await
+                .0,
+            StatusCode::FOUND
+        );
+        let rows = rankings("2024", false).await;
+        assert_eq!(rows.len(), expected, "alias preference {setting:?}");
+        assert_eq!(rows.last().unwrap().name, "Jordan Opponent");
+    }
+}
+
+#[tokio::test]
 async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
     let (_directory, pool) = support::sqlite_fixture().await;
     support::create_staff(&pool).await;
