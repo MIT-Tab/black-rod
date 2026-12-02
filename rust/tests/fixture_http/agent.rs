@@ -106,6 +106,61 @@ pub(super) async fn exercise(pool: AnyPool) {
     request(&router, &undo, Some(&payload), StatusCode::OK).await;
     assert_eq!(read().await, original);
     exercise_merge(&pool, &router, school).await;
+    if matches!(
+        pool.connect_options().database_url.scheme(),
+        "postgres" | "postgresql"
+    ) {
+        correction_waits_for_postgres_writer(&pool, &router, school).await;
+    }
+}
+
+async fn correction_waits_for_postgres_writer(pool: &AnyPool, router: &Router, school: i64) {
+    use std::time::Duration;
+
+    let path = format!("records/schools/{school}/");
+    let before = request(router, &path, None, StatusCode::OK).await;
+    let options = pool.connect_options();
+    let url = options.database_url.as_str();
+    let writer = black_rod::migrations::connect_for_migration(url)
+        .await
+        .unwrap();
+    let observer = black_rod::migrations::connect_for_migration(url)
+        .await
+        .unwrap();
+    let mut ordinary = writer.begin().await.unwrap();
+    sqlx::query("UPDATE core_school SET short_name='Ordinary writer' WHERE id=$1")
+        .bind(school)
+        .execute(&mut *ordinary)
+        .await
+        .unwrap();
+
+    let change = batch(vec![json!({"op":"update","resource":"schools","id":school,
+        "revision":before["revision"],"data":{"short_name":"Correction writer"}})]);
+    let app = router.clone();
+    let correction = tokio::spawn(async move {
+        request(&app, "batches/", Some(&change), StatusCode::CONFLICT).await
+    });
+    let blocked = tokio::time::timeout(Duration::from_secs(5), async {
+        while !correction.is_finished() {
+            let waiting = sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM pg_locks
+                WHERE relation='core_school'::regclass AND mode='ShareRowExclusiveLock' AND NOT granted")
+                .fetch_one(&observer).await.unwrap();
+            if waiting > 0 { return true; }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+        false
+    }).await;
+    ordinary.commit().await.unwrap();
+    assert_eq!(
+        blocked.ok(),
+        Some(true),
+        "correction should await the ordinary writer"
+    );
+    correction.await.unwrap();
+    assert_eq!(
+        request(router, &path, None, StatusCode::OK).await["short_name"],
+        "Ordinary writer"
+    );
 }
 
 async fn exercise_merge(pool: &AnyPool, router: &Router, school: i64) {

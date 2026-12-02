@@ -311,6 +311,7 @@ dependencies = [
  "tokio-stream",
  "tower",
  "tower-http",
+ "tracing",
  "unicode-casefold",
  "unicode-normalization",
  "url",
