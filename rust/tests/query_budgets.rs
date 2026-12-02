@@ -20,8 +20,8 @@ use tracing::{
     span::{Attributes, Id, Record},
 };
 
-#[path = "support/fixtures.rs"]
-mod fixtures;
+#[allow(dead_code, unused_imports)]
+mod support;
 
 struct StatementCounter(Arc<AtomicUsize>);
 
@@ -48,12 +48,12 @@ impl Subscriber for StatementCounter {
 
 async fn seed_standings(pool: &AnyPool, index: usize) -> i64 {
     let name = format!("Query Fixture School {index}");
-    let campus = fixtures::school(pool, &name).await;
+    let campus = support::school(pool, &name).await;
     let event =
-        fixtures::tournament(pool, &format!("Query Fixture Tournament {index}"), campus).await;
+        support::tournament(pool, &format!("Query Fixture Tournament {index}"), campus).await;
     let first =
-        fixtures::profile(pool, &format!("First Speaker{index}"), campus, Some("2026")).await;
-    let second = fixtures::profile(
+        support::profile(pool, &format!("First Speaker{index}"), campus, Some("2026")).await;
+    let second = support::profile(
         pool,
         &format!("Second Speaker{index}"),
         campus,
@@ -97,10 +97,20 @@ async fn seed_standings(pool: &AnyPool, index: usize) -> i64 {
     campus
 }
 
-async fn measure(pool: &AnyPool, statements: &AtomicUsize, path: &str) -> (usize, String) {
+async fn measure<T>(
+    pool: &AnyPool,
+    statements: &AtomicUsize,
+    request: impl Future<Output = T>,
+) -> (usize, T) {
     // Drain the single SQLite connection's worker before reading its completed query events.
     pool.acquire().await.unwrap().ping().await.unwrap();
     let first = statements.load(Ordering::Relaxed);
+    let result = request.await;
+    pool.acquire().await.unwrap().ping().await.unwrap();
+    (statements.load(Ordering::Relaxed) - first, result)
+}
+
+async fn get(pool: &AnyPool, path: &str) -> String {
     let state = AppState::new(pool.clone(), 2026)
         .with_release_root(Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap())
         .with_live(Live::new(None, Vec::new()).unwrap());
@@ -111,14 +121,173 @@ async fn measure(pool: &AnyPool, statements: &AtomicUsize, path: &str) -> (usize
     let result = app(state).oneshot(request).await.unwrap();
     assert_eq!(result.status(), StatusCode::OK, "{path}");
     let bytes = result.into_body().collect().await.unwrap().to_bytes();
-    pool.acquire().await.unwrap().ping().await.unwrap();
-    let count = statements.load(Ordering::Relaxed) - first;
-    let body = std::str::from_utf8(&bytes).unwrap().to_owned();
-    (count, body)
+    std::str::from_utf8(&bytes).unwrap().to_owned()
+}
+
+async fn import_results_within_the_query_budget(statements: &AtomicUsize) {
+    let (directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = support::school(&pool, "Bulk Import University").await;
+    let manual = support::profile(&pool, "Standalone Qualifier", campus, Some("2026")).await;
+    sqlx::query(
+        "INSERT INTO core_qual (season,debater_id,qual_type,points,place,tied)
+        VALUES ('2026',$1,4,-1,-1,FALSE)",
+    )
+    .bind(manual)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let event = support::tournament(&pool, "Bulk Results Open", campus).await;
+    sqlx::query("UPDATE core_tournament SET season='2026',date='2026-10-24',qual=TRUE WHERE id=$1")
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let mut fields = vec![("tournament".to_owned(), event.to_string())];
+    for tab in [
+        "varsity_teams",
+        "novice_teams",
+        "unplaced_teams",
+        "varsity_speakers",
+        "novice_speakers",
+    ] {
+        let total = if tab == "varsity_teams" { "32" } else { "0" };
+        fields.push((format!("{tab}-TOTAL_FORMS"), total.to_owned()));
+        fields.push((format!("{tab}-INITIAL_FORMS"), "0".to_owned()));
+    }
+    for index in 0..32 {
+        let first = support::profile(
+            &pool,
+            &format!("Partner First{index}"),
+            campus,
+            Some("2026"),
+        )
+        .await;
+        let second = support::profile(
+            &pool,
+            &format!("Partner Second{index}"),
+            campus,
+            Some("2026"),
+        )
+        .await;
+        let prefix = format!("varsity_teams-{index}");
+        fields.extend([
+            (format!("{prefix}-debater_one"), first.to_string()),
+            (format!("{prefix}-debater_two"), second.to_string()),
+            (format!("{prefix}-ORDER"), (index + 1).to_string()),
+            (format!("{prefix}-counts_for_points"), "on".to_owned()),
+        ]);
+    }
+    let input: Vec<_> = fields
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect();
+    let router = app(support::state(pool.clone()).with_release_root(directory.path()));
+    let (admin, _) = support::Browser::signin(&router, false, "/").await;
+    let (queries, (status, _, response)) = measure(
+        &pool,
+        statements,
+        admin.submit(&router, "/core/tournaments/data_entry", &input),
+    )
+    .await;
+    assert_eq!(
+        status,
+        StatusCode::FOUND,
+        "{}",
+        response.chars().take(500).collect::<String>()
+    );
+    assert!(
+        (1..=1_200).contains(&queries),
+        "32-team result entry used {queries} SQL statements"
+    );
+    let team_results: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM core_teamresult WHERE tournament_id=$1")
+            .bind(event)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(team_results, 32);
+    let qualification_count: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM core_qual WHERE season='2026'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(qualification_count, 3);
+    let eligible = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_qual WHERE season='2026' AND debater_id=$1 AND qual_type=4",
+    )
+    .bind(manual)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(eligible, 1);
+    let club_points: f64 =
+        sqlx::query_scalar("SELECT points FROM core_coty WHERE season='2026' AND school_id=$1")
+            .bind(campus)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(club_points, 92.0);
+}
+
+async fn rank_tied_awards_in_a_fixed_number_of_queries(statements: &AtomicUsize) {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let state = AppState::new(pool.clone(), 2026);
+    let add = async |name: &str, points: i64| {
+        let school = support::school(&pool, name).await;
+        sqlx::query(
+            "INSERT INTO core_coty (season,school_id,points,place,tied)
+            VALUES ('2026',$1,$2,-1,FALSE)",
+        )
+        .bind(school)
+        .bind(points)
+        .execute(&pool)
+        .await
+        .unwrap();
+    };
+    for (name, points) in [
+        ("First Tie", 10),
+        ("Second Tie", 10),
+        ("Separate Place", 4),
+        ("Zero Points", 0),
+    ] {
+        add(name, points).await;
+    }
+    let recalculate = async || {
+        state
+            .run_command("rerank_current_awards", &[])
+            .await
+            .unwrap()
+    };
+    let (small, _) = measure(&pool, statements, recalculate()).await;
+    let placements =
+        "SELECT CAST(place AS BIGINT),CAST(CASE WHEN tied THEN 1 ELSE 0 END AS BIGINT),COUNT(*)
+         FROM core_coty WHERE season='2026' GROUP BY place,tied ORDER BY place";
+    let ranks = sqlx::query_as::<_, (i64, i64, i64)>(placements)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ranks, [(1, 1, 2), (3, 0, 1)]);
+    assert!(small > 0);
+
+    for index in 3..=100 {
+        add(&format!("Tie School {index}"), 10).await;
+    }
+    let (large, _) = measure(&pool, statements, recalculate()).await;
+    let ranks = sqlx::query_as::<_, (i64, i64, i64)>(placements)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(ranks, [(1, 1, 100), (101, 0, 1)]);
+    assert_eq!(
+        large, small,
+        "ranking all ties should use the same number of statements"
+    );
 }
 
 #[tokio::test]
-async fn standings_and_public_directories_keep_queries_batched_as_results_grow() {
+async fn standings_directories_and_result_entry_keep_database_queries_bounded() {
     // This integration test has its own process so unrelated SQLx events cannot affect the count.
     let statements = Arc::new(AtomicUsize::new(0));
     tracing::subscriber::set_global_default(StatementCounter(Arc::clone(&statements))).unwrap();
@@ -132,11 +301,11 @@ async fn standings_and_public_directories_keep_queries_batched_as_results_grow()
     migrations::migrate(&pool).await.unwrap();
     let campus = seed_standings(&pool, 0).await;
     let roster = format!("/api/debaters/{campus}/");
-    let (small, board) = measure(&pool, &statements, "/live").await;
+    let (small, board) = measure(&pool, &statements, get(&pool, "/live")).await;
     assert!(small > 0, "expect SQLx to report the standings queries");
     assert!(board.contains("Query Fixture School 0"));
     for (path, queries, count) in [("/api/schools/all/", 1, 1), (&roster, 2, 2)] {
-        let (actual, body) = measure(&pool, &statements, path).await;
+        let (actual, body) = measure(&pool, &statements, get(&pool, path)).await;
         assert_eq!(actual, queries, "{path}");
         assert_eq!(
             serde_json::from_str::<Value>(&body).unwrap()["count"],
@@ -145,7 +314,7 @@ async fn standings_and_public_directories_keep_queries_batched_as_results_grow()
     }
     for index in 1..8 {
         let rival = seed_standings(&pool, index).await;
-        fixtures::profile(
+        support::profile(
             &pool,
             &format!("Additional Member{index}"),
             campus,
@@ -154,15 +323,17 @@ async fn standings_and_public_directories_keep_queries_batched_as_results_grow()
         .await;
         assert_ne!(campus, rival);
     }
-    let (large, board) = measure(&pool, &statements, "/live").await;
+    let (large, board) = measure(&pool, &statements, get(&pool, "/live")).await;
     assert!(board.contains("Query Fixture School 7"));
     assert_eq!(large, small, "standings reads should stay batched");
     for (path, queries, count) in [("/api/schools/all/", 1, 8), (&roster, 2, 9)] {
-        let (actual, body) = measure(&pool, &statements, path).await;
+        let (actual, body) = measure(&pool, &statements, get(&pool, path)).await;
         assert_eq!(actual, queries, "{path}");
         assert_eq!(
             serde_json::from_str::<Value>(&body).unwrap()["count"],
             count
         );
     }
+    import_results_within_the_query_budget(&statements).await;
+    rank_tied_awards_in_a_fixed_number_of_queries(&statements).await;
 }

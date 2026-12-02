@@ -2,9 +2,10 @@ use std::collections::BTreeMap;
 
 use axum::http::{StatusCode, header};
 use scraper::{Html, Selector};
+use serde_json::Value;
 use sqlx::AnyPool;
 
-use crate::support::{self, Browser, profile, school};
+use crate::support::{self, Browser, profile, school, tournament};
 
 async fn grant(pool: &AnyPool, user: i64, permissions: [&str; 2]) {
     sqlx::query(
@@ -17,6 +18,99 @@ async fn grant(pool: &AnyPool, user: i64, permissions: [&str; 2]) {
     .execute(pool)
     .await
     .unwrap();
+}
+
+#[tokio::test]
+async fn tournament_directory_filters_reviewed_results_and_sorts_by_field_size() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Directory University").await;
+    let first = profile(&pool, "Ada Alpha", campus, Some("2026")).await;
+    let second = profile(&pool, "Bea Beta", campus, Some("2026")).await;
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (1,'Directory Team','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(1,$2)")
+        .bind(first)
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (name, season, size, published) in [
+        ("Directory Small Open", "2026", 32_i64, true),
+        ("Directory Large Open", "2026", 64, true),
+        ("Directory Prior Open", "2025", 48, true),
+        ("Directory Unreviewed Open", "2026", 40, false),
+    ] {
+        let event = tournament(&pool, name, campus).await;
+        sqlx::query("UPDATE core_tournament SET season=$1,num_teams=$2,qual=TRUE WHERE id=$3")
+            .bind(season)
+            .bind(size)
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        if published {
+            sqlx::query("INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
+                VALUES ($1,1,1,1,TRUE,FALSE)").bind(event).execute(&pool).await.unwrap();
+            sqlx::query("INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+                VALUES ($1,$2,1,1,FALSE,TRUE,FALSE)").bind(event).bind(second).execute(&pool).await.unwrap();
+        }
+    }
+    let app = support::router(pool);
+    let get = async |path: &str| {
+        let (status, _, body) = support::send(&app, "GET", path, &[], "").await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        body
+    };
+    let rows = Selector::parse("table tbody tr").unwrap();
+    let cells = Selector::parse("td").unwrap();
+    let data = |markup: &str| {
+        Html::parse_document(markup)
+            .select(&rows)
+            .map(|row| {
+                row.select(&cells)
+                    .map(|cell| cell.text().collect::<String>().trim().to_owned())
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>()
+    };
+
+    let default = data(&get("/core/tournaments/").await);
+    let mut names: Vec<_> = default.iter().map(|row| row[1].as_str()).collect();
+    names.sort_unstable();
+    assert_eq!(names, ["Directory Large Open", "Directory Small Open"]);
+    let recent = data(&get("/core/tournaments/?season=2026&sort=-num_teams").await);
+    assert_eq!(recent.len(), 2);
+    assert_eq!(recent[0][1], "Directory Large Open");
+    assert_eq!(recent[1][1], "Directory Small Open");
+    let older = data(&get("/core/tournaments/?season=2025").await);
+    assert_eq!(older.len(), 1);
+    assert_eq!(older[0][1], "Directory Prior Open");
+    let restricted = get("/core/tournaments/?num_teams_min=30&points_max=14").await;
+    assert!(restricted.contains("Minimum number of teams"));
+    assert!(restricted.contains("Maximum points"));
+    let selected = data(&restricted);
+    assert_eq!(selected.len(), 1);
+    let row = &selected[0];
+    assert_eq!(row[1], "Directory Small Open");
+    assert_eq!(&row[4..6], ["32", "14"]);
+    assert!(row[6].contains("Ada Alpha") && row[6].contains("Bea Beta"));
+    assert_eq!(row[7], "Bea Beta");
+
+    let unreviewed =
+        serde_json::from_str::<Value>(&get("/core/tournaments/autocomplete?q=Directory").await)
+            .unwrap();
+    let results = unreviewed["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    assert!(
+        results[0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Directory Unreviewed Open")
+    );
 }
 
 #[tokio::test]

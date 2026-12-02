@@ -322,7 +322,7 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
         .await
         .unwrap();
     sqlx::query("INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
-        VALUES ($1,1,1,1,TRUE,FALSE)").bind(unrecorded).execute(&pool).await.unwrap();
+        VALUES ($1,1,1,1,TRUE,FALSE),($2,1,1,1,TRUE,FALSE)").bind(played).bind(unrecorded).execute(&pool).await.unwrap();
 
     for (number, gov, opp, victor) in [
         (1_i64, 1_i64, 2_i64, 1_i64),
@@ -339,7 +339,9 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
                 .bind(first).bind(second).bind(round).execute(&pool).await.unwrap();
         }
     }
-    let app = support::router(pool);
+    support::create_staff(&pool).await;
+    support::create_user(&pool, "tab-card-reader").await;
+    let app = support::router(pool.clone());
     let response = support::send(
         &app,
         "GET",
@@ -376,4 +378,51 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
     assert!(card[0]["stats"][1]["speaks"].is_null());
     assert_eq!(performance(unrecorded)["record"], "");
     assert_eq!(performance(unrecorded)["tab_card"], json!([]));
+
+    let features = black_rod::app(
+        support::state(pool)
+            .with_tournament_tab_card_search(true)
+            .with_debater_profile_features(true, true),
+    );
+    let tournament_path = format!("/core/tournaments/{played}");
+    let profile_path = format!("/core/debaters/{first}?all=1");
+    let export = format!("/core/debaters/{first}/tab-cards-csv");
+    let table = Selector::parse("#tab-cards #team_list button[data-ui-dialog]").unwrap();
+    let dialogs = Selector::parse(&format!("dialog#tournament_{played}")).unwrap();
+    let compare =
+        |markup: &str, selector: &Selector| Html::parse_document(markup).select(selector).count();
+
+    let anonymous_tournament = support::send(&features, "GET", &tournament_path, &[], "").await;
+    let anonymous_profile = support::send(&features, "GET", &profile_path, &[], "").await;
+    assert_eq!(anonymous_tournament.0, StatusCode::OK);
+    assert_eq!(anonymous_profile.0, StatusCode::OK);
+    assert_eq!(compare(&anonymous_tournament.2, &table), 0);
+    assert_eq!(compare(&anonymous_profile.2, &dialogs), 0);
+    assert_eq!(
+        support::send(&features, "GET", &export, &[], "").await.0,
+        StatusCode::FOUND
+    );
+
+    let (reader, _) = Browser::signin_as(&features, "tab-card-reader", false, "/").await;
+    let disabled = reader.get(&app, &tournament_path).await;
+    assert_eq!(disabled.0, StatusCode::OK);
+    assert_eq!(compare(&disabled.2, &table), 0);
+    let enabled = reader.get(&features, &tournament_path).await;
+    assert_eq!(enabled.0, StatusCode::OK);
+    assert_eq!(compare(&enabled.2, &table), 2);
+    let profile_page = reader.get(&features, &profile_path).await;
+    assert_eq!(profile_page.0, StatusCode::OK);
+    assert_eq!(compare(&profile_page.2, &dialogs), 1);
+    assert!(profile_page.2.contains("Total partnered rounds: 4"));
+    assert_eq!(
+        reader.get(&features, &export).await.0,
+        StatusCode::NOT_FOUND
+    );
+
+    let (admin, _) = Browser::signin(&features, false, "/").await;
+    let (status, headers, csv) = admin.get(&features, &export).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_TYPE], "text/csv");
+    assert!(csv.contains("Played Tournament"));
+    assert!(csv.contains("27.5"));
 }
