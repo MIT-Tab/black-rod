@@ -582,10 +582,6 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/core/stats.html"),
     ),
     (
-        "core/stats/_kpi_card.html",
-        include_str!("../templates/core/stats/_kpi_card.html"),
-    ),
-    (
         "core/stats/_chart_section.html",
         include_str!("../templates/core/stats/_chart_section.html"),
     ),
