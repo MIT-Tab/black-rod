@@ -334,6 +334,7 @@ pub(super) async fn ingest(
     conn: &mut AnyConnection,
     people: &People,
     allowed: &BTreeSet<String>,
+    include_novice: bool,
 ) -> Result<Ingested, ApiError> {
     let rows=sqlx::query("SELECT CAST(r.id AS BIGINT) AS id,CAST(t.id AS BIGINT) AS tournament_id, t.name, t.short_name, t.manual_name,
         CAST(t.date AS TEXT) AS date,t.season,CAST(t.qual_type AS BIGINT) AS type,
@@ -350,8 +351,9 @@ pub(super) async fn ingest(
         LEFT JOIN core_importedroundmetadata m ON m.round_id=r.id
         LEFT JOIN core_debateralias g1 ON g1.id=m.gov_1_alias_id LEFT JOIN core_debateralias g2 ON g2.id=m.gov_2_alias_id
         LEFT JOIN core_debateralias o1 ON o1.id=m.opp_1_alias_id LEFT JOIN core_debateralias o2 ON o2.id=m.opp_2_alias_id
-        WHERE t.qual_type NOT IN (7,9,13) ORDER BY t.date,t.id,r.round_number,r.id")
-        .fetch_all(&mut *conn).await?;
+        WHERE t.qual_type NOT IN (7,13) AND (t.qual_type <> 9 OR $1)
+        ORDER BY t.date,t.id,r.round_number,r.id")
+        .bind(include_novice).fetch_all(&mut *conn).await?;
     let mut raw = Vec::new();
     let mut team_ids = BTreeSet::new();
     let mut manual_rounds = BTreeSet::new();
@@ -364,7 +366,7 @@ pub(super) async fn ingest(
         let mut ignored = false;
         for column in ["name", "short_name", "manual_name"] {
             let name = row.try_get::<&str, _>(column)?;
-            if PRO_AM.is_match(name) || NOVICE.is_match(name) {
+            if PRO_AM.is_match(name) || (!include_novice && NOVICE.is_match(name)) {
                 ignored = true;
                 break;
             }
@@ -567,7 +569,8 @@ mod tests {
                 qual_type,autoqual_bar,name_suffix,online_qual_points)
             VALUES (1,'ELO Open','','ELO Open','2025','2025-10-01',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,0,0,0,FALSE),
                    (2,'Newcomer Cup','','Newcomer Cup','2025','2025-10-08',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,9,0,0,FALSE),
-                   (3,'Prior Open','','Prior Open','2024','2024-10-01',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,0,0,0,FALSE);
+                   (3,'Prior Open','','Prior Open','2024','2024-10-01',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,0,0,0,FALSE),
+                   (4,'Invitational','','Invitational (Novice)','2025','2025-10-15',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,0,0,0,FALSE);
             INSERT INTO core_round (id,round_number,victor,gov_id,opp_id,tournament_id,
                 import_key,import_origin,metadata,round_label,stage)
             VALUES (1,1,1,1,2,1,'','','{}','P1','prelim'),
@@ -576,7 +579,8 @@ mod tests {
                    (4,4,3,1,2,1,'','','{"winner":"a"}','Forfeit','prelim'),
                    (5,5,7,1,2,1,'','','{"winner":"a"}','Bye','prelim'),
                    (6,1,1,1,2,2,'','','{}','P1','prelim'),
-                   (7,1,1,1,2,3,'','','{}','P1','prelim');
+                   (7,1,1,1,2,3,'','','{}','P1','prelim'),
+                   (8,1,1,1,2,4,'','','{}','P1','prelim');
             INSERT INTO core_roundstats (round_id,debater_id,speaks,ranks,metadata,score_index,source_status,stage)
             VALUES (1,2,28,1,'{}',0,'','prelim'),(1,5,27,2,'{}',0,'','prelim');
             INSERT INTO core_debateralias (id,debater_id,source_name,normalized_name,created_at,updated_at)
@@ -613,9 +617,14 @@ mod tests {
         let pool = round_fixtures().await;
         let mut conn = pool.acquire().await.unwrap();
         let people = People::load(&mut conn).await.unwrap();
-        let rounds = ingest(&mut conn, &people, &BTreeSet::from(["2025".to_owned()]))
-            .await
-            .unwrap();
+        let rounds = ingest(
+            &mut conn,
+            &people,
+            &BTreeSet::from(["2025".to_owned()]),
+            false,
+        )
+        .await
+        .unwrap();
         let [prelim, outround] = rounds.debates.as_slice() else {
             panic!("expected one rated preliminary round and one imported elimination round");
         };
@@ -671,6 +680,33 @@ mod tests {
             .map(|(id, player)| (*id, player.current.elo))
             .collect();
         assert_eq!(ratings, [(1, 1520.0), (5, 1480.0)]);
+    }
+
+    #[tokio::test]
+    async fn ingestion_includes_novice_type_and_named_events_when_requested() {
+        let pool = round_fixtures().await;
+        let mut conn = pool.acquire().await.unwrap();
+        let people = People::load(&mut conn).await.unwrap();
+        let seasons = BTreeSet::from(["2025".to_owned()]);
+        let open = ingest(&mut conn, &people, &seasons, false).await.unwrap();
+        assert_eq!(open.tournaments, 1);
+        assert_eq!(open.debates.len(), 2);
+        let with_novice = ingest(&mut conn, &people, &seasons, true).await.unwrap();
+        assert_eq!(with_novice.tournaments, 3);
+        let tournaments: Vec<_> = with_novice
+            .debates
+            .iter()
+            .map(|debate| debate.tournament_key.as_str())
+            .collect();
+        assert_eq!(
+            tournaments,
+            [
+                "1:2025:ELO Open",
+                "1:2025:ELO Open",
+                "2:2025:Newcomer Cup",
+                "4:2025:Invitational"
+            ]
+        );
     }
 
     #[tokio::test]

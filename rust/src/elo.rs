@@ -255,7 +255,7 @@ async fn compute(
                 let seasons = (config.seasons.0..=config.seasons.1)
                     .map(|year| year.to_string())
                     .collect();
-                let value = Arc::new(ingestion::ingest(&mut tx, &people, &seasons).await?);
+                let value = Arc::new(ingestion::ingest(&mut tx, &people, &seasons, false).await?);
                 state
                     .elo
                     .ingestion
