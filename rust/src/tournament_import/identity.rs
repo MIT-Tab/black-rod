@@ -238,3 +238,6 @@ pub(crate) async fn team(conn: &mut AnyConnection, roster: &[i64]) -> Result<i64
     claims::edit::team_name(conn, id).await?;
     Ok(id)
 }
+
+#[cfg(test)]
+mod tests;

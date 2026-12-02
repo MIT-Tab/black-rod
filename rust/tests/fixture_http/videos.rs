@@ -174,10 +174,32 @@ async fn video_forms_and_public_directory_enforce_visibility_and_filters() {
         viewer.get(&app, private_path).await.0,
         StatusCode::FORBIDDEN
     );
+    assert_eq!(
+        support::send(&app, "GET", private_path, &[], "").await.0,
+        StatusCode::FOUND
+    );
     let moved = editor.get(&app, private_path).await;
     assert_eq!(moved.0, StatusCode::OK);
     assert!(moved.2.contains("Updated restricted motion"));
     assert!(moved.2.contains("coverageupdated") && !moved.2.contains("coveragefixture"));
+    sqlx::query("UPDATE core_user SET can_view_private_videos=FALSE WHERE id=$1")
+        .bind(user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let granted = sqlx::query(
+        "INSERT INTO core_user_user_permissions (user_id,permission_id)
+         SELECT $1,p.id FROM auth_permission p JOIN django_content_type t ON t.id=p.content_type_id
+         WHERE t.app_label='core' AND p.codename='view_video'",
+    )
+    .bind(user)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(granted.rows_affected(), 1);
+    let with_permission = viewer.get(&app, private_path).await;
+    assert_eq!(with_permission.0, StatusCode::OK);
+    assert!(with_permission.2.contains("Updated restricted motion"));
 
     let delete_path = format!("{private_path}/delete");
     assert_eq!(editor.get(&app, &delete_path).await.0, StatusCode::OK);

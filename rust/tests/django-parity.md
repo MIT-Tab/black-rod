@@ -169,6 +169,32 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | CSV download links, access and headers for accounts with and without permission | `debater_detail_shows_csv_button_for_user_with_debug_permission`, `debater_detail_hides_csv_button_for_unlinked_user_without_permission`, `debater_tab_cards_csv_download_works_for_user_with_debug_permission` | [Tab card and CSV controls][assertion-80] |
 | Linked and imported ballots, elimination role handling, forfeits, and byes in CSV | `debater_tab_cards_csv_includes_rows_from_linked_debaters`, `debater_tab_cards_csv_keeps_outround_roles_blank_even_with_imported_aliases`, `debater_tab_cards_csv_includes_wf_lf_and_bye_rounds_without_stats` | [Career CSV rows][assertion-82] |
 
+### [test_speaks_distributions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_speaks_distributions.py)
+
+2 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| No samples produce a null mean and chart with an empty correspondence | `empty_round_distribution` | [Empty sample][assertion-83] |
+| One score fixes the quartile and mean, with exactly one correspondence and chart point at 100% | `single_score_distribution_is_defined_and_reaches_100_percent` | [One score][assertion-84] |
+
+### [test_team_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_team_utils.py)
+
+7 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Team lookup creates and reuses the roster and derives exact names for same-school and unaffiliated partners | `TeamUtilityTests.get_or_create_team_creates_and_names_team`, `TeamUtilityTests.get_or_create_team_returns_existing_team`, `TeamUtilityTests.update_name_handles_unaffiliated_debaters` | [Team roster and name][assertion-85] |
+| Restricted video access distinguishes superusers, the explicit video permission, the private-video flag, and guests | `VideoPermissionTests.superuser_can_view_any_video`, `VideoPermissionTests.authenticated_user_with_view_permission_is_allowed`, `VideoPermissionTests.accounts_only_requires_private_video_flag`, `VideoPermissionTests.unauthenticated_user_blocked_unless_public` | [Public and restricted video requests][assertion-86] |
+
+### [test_pipeline_tournament_filters.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_pipeline_tournament_filters.py)
+
+5 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Novice tournament type and name honor the inclusion setting. Pro-Am type and names are always excluded before rating even when Pro-Am rounds may receive ratings. | `elo_excludes_novice_tournament_by_qual_type`, `elo_excludes_proam_tournament_by_qual_type`, `elo_still_honors_include_novice_for_qual_type_filters`, `elo_always_excludes_proam_qual_type_even_if_flag_is_true`, `elo_still_excludes_by_name_when_qual_type_is_points` | [Type and name filters][assertion-87], [Rated Pro-Am rounds][assertion-88] |
+
 ## Archive inventory
 
 <details>
@@ -243,7 +269,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 | [tests/unit/test_partnership_network.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_partnership_network.py) | 5 | [partnership.rs][rust-test-16] |
 | [tests/unit/test_partnership_paths.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_partnership_paths.py) | 6 | [partnership.rs][rust-test-16] |
 | [tests/unit/test_partnership_stats.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_partnership_stats.py) | 5 | [partnership.rs][rust-test-16] |
-| [tests/unit/test_pipeline_tournament_filters.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_pipeline_tournament_filters.py) | 5 | [tournament_audit.rs][rust-test-5], [editorial.rs][rust-test-7] |
+| [tests/unit/test_pipeline_tournament_filters.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_pipeline_tournament_filters.py) | 5 | [elo/ingestion/tests.rs][rust-test-31] |
 | [tests/unit/test_points_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_points_utils.py) | 5 | [points/tests.rs][rust-test-41], [maintenance.rs][rust-test-28], [live.rs][rust-test-12] |
 | [tests/unit/test_rankings_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_rankings_utils.py) | 35 | [maintenance.rs][rust-test-28], [standings/tests.rs][rust-test-42], [agent.rs][rust-test-6], [live.rs][rust-test-12], [statistics.rs][rust-test-15], [query_budgets.rs][rust-test-9] |
 | [tests/unit/test_rebuild_synthetic_team_names_command.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_rebuild_synthetic_team_names_command.py) | 3 | [maintenance.rs][rust-test-28] |
@@ -255,9 +281,9 @@ The links identify the Rust tests used for review of each archived file. The cou
 | [tests/unit/test_school_admin.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_school_admin.py) | 25 | [workflows.rs][rust-test-14], [school_roles.rs][rust-test-26], [people.rs][rust-test-2] |
 | [tests/unit/test_school_views_visibility.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_school_views_visibility.py) | 2 | [people.rs][rust-test-2] |
 | [tests/unit/test_speaker_position_amendments.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_speaker_position_amendments.py) | 2 | [speaker_positions.rs][rust-test-43] |
-| [tests/unit/test_speaks_distributions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_speaks_distributions.py) | 2 | [speaks_statistics.rs][rust-test-27] |
+| [tests/unit/test_speaks_distributions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_speaks_distributions.py) | 2 | [admin/speaks/distribution/tests.rs][rust-test-45], [speaks_statistics.rs][rust-test-27] |
 | [tests/unit/test_stats_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_stats_view.py) | 2 | [statistics.rs][rust-test-15] |
-| [tests/unit/test_team_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_team_utils.py) | 7 | [people.rs][rust-test-2], [maintenance.rs][rust-test-28], [statistics.rs][rust-test-15] |
+| [tests/unit/test_team_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_team_utils.py) | 7 | [tournament_import/identity/tests.rs][rust-test-46], [videos.rs][rust-test-22] |
 | [tests/unit/test_templatetags.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_templatetags.py) | 0 | Zero archived test functions. |
 | [tests/unit/test_templatetags_execution.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_templatetags_execution.py) | 15 | [web/tests.rs][rust-test-29], [statistics.rs][rust-test-15], [live.rs][rust-test-12] |
 | [tests/unit/test_utility_coverage.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_utility_coverage.py) | 6 | [editorial.rs][rust-test-7], [maintenance.rs][rust-test-28], [points/tests.rs][rust-test-41] |
@@ -311,6 +337,8 @@ The links identify the Rust tests used for review of each archived file. The cou
 [rust-test-42]: ../src/standings/tests.rs
 [rust-test-43]: fixture_http/speaker_positions.rs
 [rust-test-44]: ../src/scheduling/inputs/tests.rs
+[rust-test-45]: ../src/admin/speaks/distribution/tests.rs
+[rust-test-46]: ../src/tournament_import/identity/tests.rs
 
 [assertion-1]: fixture_http/qualification.rs#L183
 [assertion-2]: fixture_http/qualification.rs#L243
@@ -394,3 +422,9 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-80]: fixture_http/statistics.rs#L602
 [assertion-81]: fixture_http/people.rs#L526
 [assertion-82]: fixture_http/statistics.rs#L464
+[assertion-83]: ../src/admin/speaks/distribution/tests.rs#L4
+[assertion-84]: ../src/admin/speaks/distribution/tests.rs#L16
+[assertion-85]: ../src/tournament_import/identity/tests.rs#L6
+[assertion-86]: fixture_http/videos.rs#L7
+[assertion-87]: ../src/elo/ingestion/tests.rs#L160
+[assertion-88]: ../src/elo/ingestion/tests.rs#L90

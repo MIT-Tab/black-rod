@@ -40,7 +40,9 @@ async fn round_fixtures() -> AnyPool {
             VALUES (1,'ELO Open','','ELO Open','2025','2025-10-01',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,0,0,0,FALSE),
                    (2,'Newcomer Cup','','Newcomer Cup','2025','2025-10-08',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,9,0,0,FALSE),
                    (3,'Prior Open','','Prior Open','2024','2024-10-01',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,0,0,0,FALSE),
-                   (4,'Invitational','','Invitational (Novice)','2025','2025-10-15',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,0,0,0,FALSE);
+                   (4,'Invitational','','Invitational (Novice)','2025','2025-10-15',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,0,0,0,FALSE),
+                   (5,'Campus Classic','','','2025','2025-10-22',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,7,0,0,FALSE),
+                   (6,'Winter ProAm','','','2025','2025-10-29',5,16,0,32,0,FALSE,FALSE,FALSE,FALSE,0,0,0,FALSE);
             INSERT INTO core_round (id,round_number,victor,gov_id,opp_id,tournament_id,
                 import_key,import_origin,metadata,round_label,stage)
             VALUES (1,1,1,1,2,1,'','','{}','P1','prelim'),
@@ -50,7 +52,9 @@ async fn round_fixtures() -> AnyPool {
                    (5,5,7,1,2,1,'','','{"winner":"a"}','Bye','prelim'),
                    (6,1,1,1,2,2,'','','{}','P1','prelim'),
                    (7,1,1,1,2,3,'','','{}','P1','prelim'),
-                   (8,1,1,1,2,4,'','','{}','P1','prelim');
+                   (8,1,1,1,2,4,'','','{}','P1','prelim'),
+                   (9,1,1,1,2,5,'','','{}','P1','prelim'),
+                   (10,1,1,1,2,6,'','','{}','P1','prelim');
             INSERT INTO core_roundstats (round_id,debater_id,speaks,ranks,metadata,score_index,source_status,stage)
             VALUES (1,2,28,1,'{}',0,'','prelim'),(1,5,27,2,'{}',0,'','prelim');
             INSERT INTO core_debateralias (id,debater_id,source_name,normalized_name,created_at,updated_at)
@@ -153,13 +157,18 @@ async fn round_ingestion_respects_linked_speakers_import_sources_and_rated_outco
 }
 
 #[tokio::test]
-async fn ingestion_includes_novice_type_and_named_events_when_requested() {
+async fn ingestion_always_excludes_proam_and_includes_novice_when_requested() {
     let pool = round_fixtures().await;
     let mut conn = pool.acquire().await.unwrap();
     let people = People::load(&mut conn).await.unwrap();
     let seasons = BTreeSet::from(["2025".to_owned()]);
     let open = ingest(&mut conn, &people, &seasons, false).await.unwrap();
     assert_eq!(open.tournaments, 1);
+    assert!(
+        open.debates
+            .iter()
+            .all(|debate| debate.tournament_key == "1:2025:ELO Open")
+    );
     assert_eq!(open.debates.len(), 2);
     let with_novice = ingest(&mut conn, &people, &seasons, true).await.unwrap();
     assert_eq!(with_novice.tournaments, 3);
