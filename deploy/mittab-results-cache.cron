@@ -2,3 +2,4 @@
 SHELL=/bin/bash
 PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 0 */12 * * * root cd /home/rodda/black-rod && /usr/bin/flock -n /tmp/black-rod-mittab-cache.lock /bin/bash deploy/cache-mittab-results.sh >> /var/log/black-rod-mittab-cache.log 2>&1
+15 */12 * * * root cd /home/rodda/black-rod && /usr/bin/flock -n /tmp/black-rod-forum-sync.lock /bin/bash deploy/cache-mittab-results.sh sync_forum_tab_cards >> /var/log/black-rod-mittab-cache.log 2>&1

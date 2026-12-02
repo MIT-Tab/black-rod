@@ -366,8 +366,22 @@ async fn provenance(
             } else {
                 None
             };
-            sqlx::query("INSERT INTO core_importedroundjudge (round_metadata_id,original_name,debater_alias_id,is_chair) VALUES($1,$2,$3,$4)")
-                .bind(metadata).bind(&name).bind(id).bind(super::boolean(&row["is_chair"])).execute(&mut *conn).await?;
+            let key =
+                crate::tab_cards::judge_key(&name, &row["source_judge_id"]).map_err(invalid)?;
+            let judge = if row["judge_id"].is_null() {
+                crate::tab_cards::upsert_judge(conn, event, &name, &key).await?
+            } else {
+                let id = integer(&row["judge_id"]).ok_or_else(|| invalid("Invalid judge ID."))?;
+                sqlx::query_scalar::<_, i64>(
+                    "SELECT CAST(id AS BIGINT) FROM core_judge WHERE id=$1",
+                )
+                .bind(id)
+                .fetch_optional(&mut *conn)
+                .await?
+                .ok_or_else(|| invalid("Judge not found."))?
+            };
+            sqlx::query("INSERT INTO core_importedroundjudge (round_metadata_id,original_name,debater_alias_id,is_chair,judge_id) VALUES($1,$2,$3,$4,$5)")
+                .bind(metadata).bind(&name).bind(id).bind(super::boolean(&row["is_chair"])).bind(judge).execute(&mut *conn).await?;
         }
     }
     let mut teams = [None; 2];

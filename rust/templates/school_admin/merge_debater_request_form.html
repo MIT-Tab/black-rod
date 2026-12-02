@@ -1,0 +1,232 @@
+{% extends "base/base.html" %}
+
+{% block title %}Merge Debaters{% endblock title %}
+
+{% block content %}
+<div class="row mt-4 mb-5">
+    <div class="col-lg-10 col-xl-8 mx-auto">
+        <div class="card shadow-sm">
+            <div class="card-body">
+                <h2 class="h4 mb-3">Request Debater Merge</h2>
+                <p class="text-muted mb-4">
+                    Select two debaters who should be combined into a single record. Debaters must have
+                    competed in the current or previous season ({{ allowed_seasons|join:" or " }}), and at least one
+                    must be from a school you administer.
+                </p>
+
+                {% if messages %}
+                    {% for message in messages %}
+                        <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
+                            {{ message }}
+                            <button type="button" class="close" data-ui-alert-close aria-label="Close">
+                                <span aria-hidden="true">&times;</span>
+                            </button>
+                        </div>
+                    {% endfor %}
+                {% endif %}
+
+                {% if form.non_field_errors %}
+                    <div class="alert alert-danger">
+                        {% for error in form.non_field_errors %}
+                            <div>{{ error }}</div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+
+                <form method="post" novalidate>
+                    {% csrf_token %}
+                    {{ form.media }}
+                    <div class="row">
+                        <div class="col-md-6">
+                            <h5 class="mt-2">Debater A</h5>
+                            <div class="form-group">
+                                {{ form.school_one.label_tag }}
+                                {{ form.school_one }}
+                                {% for error in form.school_one.errors %}
+                                    <div class="invalid-feedback d-block">{{ error }}</div>
+                                {% endfor %}
+                            </div>
+                            <div class="form-group">
+                                {{ form.debater_one.label_tag }}
+                                {{ form.debater_one }}
+                                {% for error in form.debater_one.errors %}
+                                    <div class="invalid-feedback d-block">{{ error }}</div>
+                                {% endfor %}
+                            </div>
+                        </div>
+                        <div class="col-md-6">
+                            <h5 class="mt-2">Debater B</h5>
+                            <div class="form-group">
+                                {{ form.school_two.label_tag }}
+                                {{ form.school_two }}
+                                {% for error in form.school_two.errors %}
+                                    <div class="invalid-feedback d-block">{{ error }}</div>
+                                {% endfor %}
+                            </div>
+                            <div class="form-group">
+                                {{ form.debater_two.label_tag }}
+                                {{ form.debater_two }}
+                                {% for error in form.debater_two.errors %}
+                                    <div class="invalid-feedback d-block">{{ error }}</div>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    </div>
+
+                    <div class="border-top pt-3 mt-3">
+                        <h5 class="mb-2">Which record should be kept?</h5>
+                        {% for subwidget in form.keep_debater %}
+                            <div class="form-check">
+                                {{ subwidget.tag }}
+                                <label class="form-check-label" for="{{ subwidget.id_for_label }}">{{ subwidget.choice_label }}</label>
+                            </div>
+                        {% endfor %}
+                        {% for error in form.keep_debater.errors %}
+                            <div class="invalid-feedback d-block">{{ error }}</div>
+                        {% endfor %}
+                    </div>
+
+                    <div class="mt-4 d-flex justify-content-end">
+                        <a href="{% url 'core:school_admin_dashboard' %}" class="btn btn-secondary mr-2">Cancel</a>
+                        <button type="submit" class="btn btn-primary">Submit Merge Request</button>
+                    </div>
+                </form>
+            </div>
+        </div>
+
+        <div class="card shadow-sm mt-4">
+            <div class="card-body">
+                <h3 class="h5 mb-3">Selected Debaters Overview</h3>
+                <div class="table-responsive">
+                    <table class="table table-sm mb-0">
+                        <thead class="thead-light">
+                            <tr>
+                                <th scope="col">Role</th>
+                                <th scope="col">Debater</th>
+                                <th scope="col">School</th>
+                                <th scope="col" class="text-center">Team Results</th>
+                                <th scope="col" class="text-center">Speaker Results</th>
+                                <th scope="col" class="text-center">Round Stats</th>
+                                <th scope="col" class="text-center">Videos</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr>
+                                <td>Debater A</td>
+                                {% if debater_one %}
+                                    <td>{{ debater_one.name }}</td>
+                                    <td>{% if debater_one.school %}{{ debater_one.school.name }}{% endif %}</td>
+                                    <td class="text-center font-weight-semibold">{{ debater_one_counts.team_results }}</td>
+                                    <td class="text-center font-weight-semibold">{{ debater_one_counts.speaker_results }}</td>
+                                    <td class="text-center font-weight-semibold">{{ debater_one_counts.round_stats }}</td>
+                                    <td class="text-center font-weight-semibold">{{ debater_one_counts.videos }}</td>
+                                {% else %}
+                                    <td colspan="6" class="text-muted">Select a debater</td>
+                                {% endif %}
+                            </tr>
+                            <tr>
+                                <td>Debater B</td>
+                                {% if debater_two %}
+                                    <td>{{ debater_two.name }}</td>
+                                    <td>{% if debater_two.school %}{{ debater_two.school.name }}{% endif %}</td>
+                                    <td class="text-center font-weight-semibold">{{ debater_two_counts.team_results }}</td>
+                                    <td class="text-center font-weight-semibold">{{ debater_two_counts.speaker_results }}</td>
+                                    <td class="text-center font-weight-semibold">{{ debater_two_counts.round_stats }}</td>
+                                    <td class="text-center font-weight-semibold">{{ debater_two_counts.videos }}</td>
+                                {% else %}
+                                    <td colspan="6" class="text-muted">Select a debater</td>
+                                {% endif %}
+                            </tr>
+                        </tbody>
+                    </table>
+                </div>
+            </div>
+        </div>
+
+        <div class="card shadow-sm mt-4">
+            <div class="card-body">
+                <h3 class="h5 mb-3">Your Recent Merge Requests</h3>
+                {% if user_pending_requests %}
+                    <div class="alert alert-warning py-2 mb-3">
+                        <strong>{{ user_pending_requests|length }}</strong> pending request{{ user_pending_requests|length|pluralize }} awaiting review.
+                    </div>
+                {% endif %}
+                {% if user_pending_requests or user_recent_requests %}
+                    <div class="table-responsive">
+                        <table class="table table-sm table-striped mb-0">
+                            <thead>
+                                <tr>
+                                    <th scope="col">Created</th>
+                                    <th scope="col">Primary</th>
+                                    <th scope="col">Secondary</th>
+                                    <th scope="col">Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for item in user_pending_requests %}
+                                    {% with req=item.instance %}
+                                        <tr class="table-warning">
+                                            <td>{{ req.created_at|date:"M d, Y H:i" }}</td>
+                                <td>
+                                    {% if req.primary_debater %}
+                                        <a href="{{ req.primary_debater.get_absolute_url }}">{{ req.primary_debater.name }}</a>
+                                    {% else %}
+                                        {{ item.primary_display_name }}
+                                    {% endif %}
+                                    {% if item.primary_display_school %}
+                                        <div class="text-muted small">{{ item.primary_display_school }}</div>
+                                    {% endif %}
+                                </td>
+                                <td>
+                                    {% if req.secondary_debater %}
+                                        <a href="{{ req.secondary_debater.get_absolute_url }}">{{ req.secondary_debater.name }}</a>
+                                    {% else %}
+                                        {{ item.secondary_display_name }}
+                                    {% endif %}
+                                    {% if item.secondary_display_school %}
+                                        <div class="text-muted small">{{ item.secondary_display_school }}</div>
+                                    {% endif %}
+                                </td>
+                                            <td>Pending</td>
+                                        </tr>
+                                    {% endwith %}
+                                {% endfor %}
+                                {% for item in user_recent_requests %}
+                                    {% with req=item.instance %}
+                                        <tr>
+                                            <td>{{ req.created_at|date:"M d, Y H:i" }}</td>
+                                            <td>
+                                                {% if req.primary_debater %}
+                                                    <a href="{{ req.primary_debater.get_absolute_url }}">{{ req.primary_debater.name }}</a>
+                                                {% else %}
+                                                    {{ item.primary_display_name }}
+                                                {% endif %}
+                                                {% if item.primary_display_school %}
+                                                    <div class="text-muted small">{{ item.primary_display_school }}</div>
+                                                {% endif %}
+                                            </td>
+                                            <td>
+                                                {% if req.secondary_debater %}
+                                                    <a href="{{ req.secondary_debater.get_absolute_url }}">{{ req.secondary_debater.name }}</a>
+                                                {% else %}
+                                                    {{ item.secondary_display_name }}
+                                                {% endif %}
+                                                {% if item.secondary_display_school %}
+                                                    <div class="text-muted small">{{ item.secondary_display_school }}</div>
+                                                {% endif %}
+                                            </td>
+                                            <td class="text-capitalize">{{ req.status }}</td>
+                                        </tr>
+                                    {% endwith %}
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                {% else %}
+                    <p class="text-muted mb-0">No merge requests submitted yet.</p>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock content %}

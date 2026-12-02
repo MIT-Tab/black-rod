@@ -1,0 +1,65 @@
+{% extends "base/base.html" %}
+{% load humanize %}
+{% load static %}
+
+{% block title %}APDA Statistics{% endblock title %}
+
+{% block content %}
+<main class="statistics-page">
+    <header>
+        <h1>APDA Statistics</h1>
+        <p class="text-muted">Digital records since 2004, updated hourly.</p>
+    </header>
+
+    <section class="statistics-section" aria-labelledby="overview-heading">
+        <h2 id="overview-heading">Overview</h2>
+        <div class="statistics-columns">
+            <dl class="statistics-totals">
+                <dt>Tournaments</dt><dd>{{ total_tournaments|intcomma }}</dd>
+                <dt>Debaters</dt><dd>{{ total_debaters|intcomma }}</dd>
+                <dt>Schools</dt><dd>{{ total_schools|intcomma }}</dd>
+                <dt>Unique teams</dt><dd>{{ total_teams|intcomma }}</dd>
+            </dl>
+            <dl class="statistics-totals">
+                <dt>Average tournament size</dt><dd>{{ avg_tournament_size }} teams</dd>
+                <dt>Debaters active in 2+ seasons</dt><dd>{{ multi_season_percentage }}%</dd>
+                <dt>Teams at 3+ tournaments</dt><dd>{{ teams_with_multiple_tournaments|intcomma }}</dd>
+                <dt>Team results</dt><dd>{{ total_team_results|intcomma }}</dd>
+                <dt>Speaker results</dt><dd>{{ total_speaker_results|intcomma }}</dd>
+            </dl>
+        </div>
+    </section>
+
+    {% include "core/stats/_chart_section.html" %}
+
+    <section class="statistics-section" aria-labelledby="schools-heading">
+        <h2 id="schools-heading">School records</h2>
+        <div class="statistics-columns">
+            {% include "core/stats/_school_table.html" with title="Tournaments hosted" count_label="Count" items=schools_by_tournament_count value_field="tournament_count" %}
+            {% include "core/stats/_school_table.html" with title="Lifetime COTY points" count_label="Points" items=schools_by_coty_points value_field="total_coty_points" %}
+        </div>
+    </section>
+
+    <section class="statistics-section" aria-labelledby="participation-heading">
+        <h2 id="participation-heading">Participation records</h2>
+        <div class="statistics-columns">
+            {% include "core/stats/_participation_table.html" with title="Most tournaments by a debater" col1_header="Debater" col2_header="School" col3_header="Count" items=debaters_by_tournament_count %}
+            {% include "core/stats/_participation_table.html" with title="Most tournaments by a team" col1_header="Team" col2_header="Debaters" col3_header="Count" items=teams_by_tournament_count %}
+            {% include "core/stats/_participation_table.html" with title="Most recorded rounds" col1_header="Debater" col2_header="School" col3_header="Rounds" items=debaters_by_round_count %}
+        </div>
+    </section>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/chart.js@3.9.1/dist/chart.min.js"></script>
+<script>
+    // Pass data from Django to JavaScript
+    window.statsData = {
+        debaters: {{ debaters_by_season|safe }},
+        teams: {{ teams_by_season|safe }},
+        toty: {{ toty_points_by_season|safe }},
+        tournaments: {{ tournaments_by_season|safe }},
+        medianStats: {{ median_stats_by_season|safe }}
+    };
+</script>
+<script src="{% static 'js/stats.js' %}"></script>
+{% endblock content %}

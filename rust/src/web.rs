@@ -22,11 +22,11 @@ use crate::{
 const VIEWS: &[(&str, &str)] = &[
     (
         "school_admin/merge_debater_request_form.html",
-        include_str!("../../core/templates/school_admin/merge_debater_request_form.html"),
+        include_str!("../templates/school_admin/merge_debater_request_form.html"),
     ),
     (
         "admin/merge_debater_requests.html",
-        include_str!("../../core/templates/admin/merge_debater_requests.html"),
+        include_str!("../templates/admin/merge_debater_requests.html"),
     ),
     (
         "autocomplete_media.html",
@@ -50,7 +50,7 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "django_summernote/widget_iframe_editor.html",
-        include_str!("../../core/templates/django_summernote/widget_iframe_editor.html"),
+        include_str!("../templates/django_summernote/widget_iframe_editor.html"),
     ),
     (
         "django_summernote/widget_media.html",
@@ -162,7 +162,7 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "socialaccount/login.html",
-        include_str!("../../core/templates/socialaccount/login.html"),
+        include_str!("../templates/socialaccount/login.html"),
     ),
     (
         "account/reauthenticate.html",
@@ -190,35 +190,35 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "admin/rankings_recompute.html",
-        include_str!("../../core/templates/admin/rankings_recompute.html"),
+        include_str!("../templates/admin/rankings_recompute.html"),
     ),
     (
         "admin/debater_alias_suggestions.html",
-        include_str!("../../core/templates/admin/debater_alias_suggestions.html"),
+        include_str!("../templates/admin/debater_alias_suggestions.html"),
     ),
     (
         "admin/merge_suggestions.html",
-        include_str!("../../core/templates/admin/merge_suggestions.html"),
+        include_str!("../templates/admin/merge_suggestions.html"),
     ),
     (
         "admin/synthetic_resolution_suggestions.html",
-        include_str!("../../core/templates/admin/synthetic_resolution_suggestions.html"),
+        include_str!("../templates/admin/synthetic_resolution_suggestions.html"),
     ),
     (
         "admin/mittab_dashboard.html",
-        include_str!("../../core/templates/admin/mittab_dashboard.html"),
+        include_str!("../templates/admin/mittab_dashboard.html"),
     ),
     (
         "admin/synthetic_cleanup.html",
-        include_str!("../../core/templates/admin/synthetic_cleanup.html"),
+        include_str!("../templates/admin/synthetic_cleanup.html"),
     ),
     (
         "elo/dashboard.html",
-        include_str!("../../core/templates/elo/dashboard.html"),
+        include_str!("../templates/elo/dashboard.html"),
     ),
     (
         "admin/tournament_round_ballot.html",
-        include_str!("../../core/templates/admin/tournament_round_ballot.html"),
+        include_str!("../templates/admin/tournament_round_ballot.html"),
     ),
     (
         "admin/tournament_ballot_control.html",
@@ -226,43 +226,43 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "admin/tournament_audit_detail.html",
-        include_str!("../../core/templates/admin/tournament_audit_detail.html"),
+        include_str!("../templates/admin/tournament_audit_detail.html"),
     ),
     (
         "admin/tournament_pipeline_audit.html",
-        include_str!("../../core/templates/admin/tournament_pipeline_audit.html"),
+        include_str!("../templates/admin/tournament_pipeline_audit.html"),
     ),
     (
         "tournaments/import_sources.html",
-        include_str!("../../core/templates/tournaments/import_sources.html"),
+        include_str!("../templates/tournaments/import_sources.html"),
     ),
     (
         "tournaments/data_entry.html",
-        include_str!("../../core/templates/tournaments/data_entry.html"),
+        include_str!("../templates/tournaments/data_entry.html"),
     ),
     (
         "tournaments/data_entry_setup.html",
-        include_str!("../../core/templates/tournaments/data_entry_setup.html"),
+        include_str!("../templates/tournaments/data_entry_setup.html"),
     ),
     (
         "tournaments/includes/data_entry_tabs.html",
-        include_str!("../../core/templates/tournaments/includes/data_entry_tabs.html"),
+        include_str!("../templates/tournaments/includes/data_entry_tabs.html"),
     ),
     (
         "tournaments/includes/data_entry_sidebar.html",
-        include_str!("../../core/templates/tournaments/includes/data_entry_sidebar.html"),
+        include_str!("../templates/tournaments/includes/data_entry_sidebar.html"),
     ),
     (
         "tournaments/includes/formset_tab_pane.html",
-        include_str!("../../core/templates/tournaments/includes/formset_tab_pane.html"),
+        include_str!("../templates/tournaments/includes/formset_tab_pane.html"),
     ),
     (
         "tournaments/includes/result_row.html",
-        include_str!("../../core/templates/tournaments/includes/formset_row_new.html"),
+        include_str!("../templates/tournaments/includes/formset_row_new.html"),
     ),
     (
         "tournaments/includes/result_row_ajax.html",
-        include_str!("../../core/templates/tournaments/includes/formset_row.html"),
+        include_str!("../templates/tournaments/includes/formset_row.html"),
     ),
     (
         "tournaments/includes/result_fields.html",
@@ -282,7 +282,7 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "tournaments/mittab_bundle_upload.html",
-        include_str!("../../core/templates/tournaments/mittab_bundle_upload.html"),
+        include_str!("../templates/tournaments/mittab_bundle_upload.html"),
     ),
     (
         "tournaments/mittab_bundle_file.html",
@@ -290,19 +290,19 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "admin/speaks_statistics.html",
-        include_str!("../../core/templates/admin/speaks_statistics.html"),
+        include_str!("../templates/admin/speaks_statistics.html"),
     ),
     (
         "admin/includes/speaks_record_distribution.html",
-        include_str!("../../core/templates/admin/includes/speaks_record_distribution.html"),
+        include_str!("../templates/admin/includes/speaks_record_distribution.html"),
     ),
     (
         "admin/includes/speaks_percentile_chart.html",
-        include_str!("../../core/templates/admin/includes/speaks_percentile_chart.html"),
+        include_str!("../templates/admin/includes/speaks_percentile_chart.html"),
     ),
     (
         "school_admin/debater_form.html",
-        include_str!("../../core/templates/school_admin/debater_form.html"),
+        include_str!("../templates/school_admin/debater_form.html"),
     ),
     (
         "school_admin/debater_fields.html",
@@ -310,11 +310,11 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "school_admin/dashboard.html",
-        include_str!("../../core/templates/school_admin/dashboard.html"),
+        include_str!("../templates/school_admin/dashboard.html"),
     ),
     (
         "school_admin/superuser_management.html",
-        include_str!("../../core/templates/school_admin/superuser_management.html"),
+        include_str!("../templates/school_admin/superuser_management.html"),
     ),
     (
         "tournaments/create.html",
@@ -322,7 +322,7 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "tournaments/update.html",
-        include_str!("../../core/templates/tournaments/update.html"),
+        include_str!("../templates/tournaments/update.html"),
     ),
     (
         "tournaments/fields.html",
@@ -330,7 +330,7 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "teams/update.html",
-        include_str!("../../core/templates/teams/update.html"),
+        include_str!("../templates/teams/update.html"),
     ),
     (
         "teams/fields.html",
@@ -342,11 +342,11 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "schools/update.html",
-        include_str!("../../core/templates/schools/update.html"),
+        include_str!("../templates/schools/update.html"),
     ),
     (
         "debaters/update.html",
-        include_str!("../../core/templates/debaters/update.html"),
+        include_str!("../templates/debaters/update.html"),
     ),
     (
         "core/create_entity.html",
@@ -354,15 +354,15 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "videos/create.html",
-        include_str!("../../core/templates/videos/create.html"),
+        include_str!("../templates/videos/create.html"),
     ),
     (
         "videos/update.html",
-        include_str!("../../core/templates/videos/update.html"),
+        include_str!("../templates/videos/update.html"),
     ),
     (
         "videos/delete.html",
-        include_str!("../../core/templates/videos/delete.html"),
+        include_str!("../templates/videos/delete.html"),
     ),
     (
         "videos/fields.html",
@@ -370,31 +370,31 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "debaters/personal_partnership_stats.html",
-        include_str!("../../core/templates/debaters/personal_partnership_stats.html"),
+        include_str!("../templates/debaters/personal_partnership_stats.html"),
     ),
     (
         "debaters/partnership_stats.html",
-        include_str!("../../core/templates/debaters/partnership_stats.html"),
+        include_str!("../templates/debaters/partnership_stats.html"),
     ),
     (
         "debaters/_partnership_stats_results.html",
-        include_str!("../../core/templates/debaters/_partnership_stats_results.html"),
+        include_str!("../templates/debaters/_partnership_stats_results.html"),
     ),
     (
         "debaters/_partnership_rankings.html",
-        include_str!("../../core/templates/debaters/_partnership_rankings.html"),
+        include_str!("../templates/debaters/_partnership_rankings.html"),
     ),
     (
         "debaters/partnership_paths.html",
-        include_str!("../../core/templates/debaters/partnership_paths.html"),
+        include_str!("../templates/debaters/partnership_paths.html"),
     ),
     (
         "debaters/partnership_network.html",
-        include_str!("../../core/templates/debaters/partnership_network.html"),
+        include_str!("../templates/debaters/partnership_network.html"),
     ),
     (
         "debaters/_partnership_nav.html",
-        include_str!("../../core/templates/debaters/_partnership_nav.html"),
+        include_str!("../templates/debaters/_partnership_nav.html"),
     ),
     (
         "debaters/partnership_person.html",
@@ -406,31 +406,31 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "core/generated_codes.html",
-        include_str!("../../core/templates/core/generated_codes.html"),
+        include_str!("../templates/core/generated_codes.html"),
     ),
     (
         "motions/import.html",
-        include_str!("../../core/templates/motions/import.html"),
+        include_str!("../templates/motions/import.html"),
     ),
     (
         "admin/school_short_name_audit.html",
-        include_str!("../../core/templates/admin/school_short_name_audit.html"),
+        include_str!("../templates/admin/school_short_name_audit.html"),
     ),
     (
         "admin/admin_tools.html",
-        include_str!("../../core/templates/admin/admin_tools.html"),
+        include_str!("../templates/admin/admin_tools.html"),
     ),
     (
         "resources/create.html",
-        include_str!("../../core/templates/resources/create.html"),
+        include_str!("../templates/resources/create.html"),
     ),
     (
         "resources/update.html",
-        include_str!("../../core/templates/resources/update.html"),
+        include_str!("../templates/resources/update.html"),
     ),
     (
         "resources/delete.html",
-        include_str!("../../core/templates/resources/delete.html"),
+        include_str!("../templates/resources/delete.html"),
     ),
     (
         "resources/fields.html",
@@ -438,23 +438,23 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "base/delete.html",
-        include_str!("../../core/templates/base/delete.html"),
+        include_str!("../templates/base/delete.html"),
     ),
     (
         "admin/doty.html",
-        include_str!("../../core/templates/admin/doty.html"),
+        include_str!("../templates/admin/doty.html"),
     ),
     (
         "admin/includes/doty_leaderboard.html",
-        include_str!("../../core/templates/admin/includes/doty_leaderboard.html"),
+        include_str!("../templates/admin/includes/doty_leaderboard.html"),
     ),
     (
         "admin/scheduling_dashboard.html",
-        include_str!("../../core/templates/admin/scheduling_dashboard.html"),
+        include_str!("../templates/admin/scheduling_dashboard.html"),
     ),
     (
         "debater/debater_profile_edit.html",
-        include_str!("../../core/templates/debater/debater_profile_edit.html"),
+        include_str!("../templates/debater/debater_profile_edit.html"),
     ),
     (
         "debater/profile_label.html",
@@ -466,15 +466,15 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "base/_font_awesome.html",
-        include_str!("../../core/templates/base/_font_awesome.html"),
+        include_str!("../templates/base/_font_awesome.html"),
     ),
     (
         "debater/my_profile.html",
-        include_str!("../../core/templates/debater/my_profile.html"),
+        include_str!("../templates/debater/my_profile.html"),
     ),
     (
         "debater/claim_debater_request_form.html",
-        include_str!("../../core/templates/debater/claim_debater_request_form.html"),
+        include_str!("../templates/debater/claim_debater_request_form.html"),
     ),
     (
         "debater/claim_selects.html",
@@ -482,27 +482,24 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "admin/claim_debater_requests.html",
-        include_str!("../../core/templates/admin/claim_debater_requests.html"),
+        include_str!("../templates/admin/claim_debater_requests.html"),
     ),
-    ("400.html", include_str!("../../core/templates/400.html")),
-    ("404.html", include_str!("../../core/templates/404.html")),
-    ("500.html", include_str!("../../core/templates/500.html")),
-    ("403.html", include_str!("../../core/templates/403.html")),
-    (
-        "403_csrf.html",
-        include_str!("../../core/templates/403_csrf.html"),
-    ),
+    ("400.html", include_str!("../templates/400.html")),
+    ("404.html", include_str!("../templates/404.html")),
+    ("500.html", include_str!("../templates/500.html")),
+    ("403.html", include_str!("../templates/403.html")),
+    ("403_csrf.html", include_str!("../templates/403_csrf.html")),
     (
         "search/search.html",
-        include_str!("../../core/templates/search/search.html"),
+        include_str!("../templates/search/search.html"),
     ),
     (
         "base/create.html",
-        include_str!("../../core/templates/base/create.html"),
+        include_str!("../templates/base/create.html"),
     ),
     (
         "motions/form.html",
-        include_str!("../../core/templates/motions/form.html"),
+        include_str!("../templates/motions/form.html"),
     ),
     (
         "motions/fields.html",
@@ -510,91 +507,91 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "immaculate_grid/square_content.html",
-        include_str!("../../core/templates/immaculate_grid/square_content.html"),
+        include_str!("../templates/immaculate_grid/square_content.html"),
     ),
     (
         "immaculate_grid/review_dialog.html",
-        include_str!("../../core/templates/immaculate_grid/review_dialog.html"),
+        include_str!("../templates/immaculate_grid/review_dialog.html"),
     ),
     (
         "immaculate_grid/player_board.html",
-        include_str!("../../core/templates/immaculate_grid/player_board.html"),
+        include_str!("../templates/immaculate_grid/player_board.html"),
     ),
     (
         "immaculate_grid/career_table.html",
-        include_str!("../../core/templates/immaculate_grid/career_table.html"),
+        include_str!("../templates/immaculate_grid/career_table.html"),
     ),
     (
         "immaculate_grid/infinite_table.html",
-        include_str!("../../core/templates/immaculate_grid/infinite_table.html"),
+        include_str!("../templates/immaculate_grid/infinite_table.html"),
     ),
     (
         "immaculate_grid/leaderboard.html",
-        include_str!("../../core/templates/immaculate_grid/leaderboard.html"),
+        include_str!("../templates/immaculate_grid/leaderboard.html"),
     ),
     (
         "immaculate_grid/grid.html",
-        include_str!("../../core/templates/immaculate_grid/grid.html"),
+        include_str!("../templates/immaculate_grid/grid.html"),
     ),
     (
         "immaculate_grid/leaderboard_tables.html",
-        include_str!("../../core/templates/immaculate_grid/leaderboard_tables.html"),
+        include_str!("../templates/immaculate_grid/leaderboard_tables.html"),
     ),
     (
         "immaculate_grid/board_cells.html",
-        include_str!("../../core/templates/immaculate_grid/board_cells.html"),
+        include_str!("../templates/immaculate_grid/board_cells.html"),
     ),
     (
         "resources/detail.html",
-        include_str!("../../core/templates/resources/detail.html"),
+        include_str!("../templates/resources/detail.html"),
     ),
     (
         "debaters/detail.html",
-        include_str!("../../core/templates/debaters/detail.html"),
+        include_str!("../templates/debaters/detail.html"),
     ),
     (
         "motions/detail.html",
-        include_str!("../../core/templates/motions/detail.html"),
+        include_str!("../templates/motions/detail.html"),
     ),
     (
         "tournaments/recent_results_widget.html",
-        include_str!("../../core/templates/tournaments/recent_results_widget.html"),
+        include_str!("../templates/tournaments/recent_results_widget.html"),
     ),
     (
         "videos/detail.html",
-        include_str!("../../core/templates/videos/detail.html"),
+        include_str!("../templates/videos/detail.html"),
+    ),
+    (
+        "tournaments/tab_cards.html",
+        include_str!("../templates/tournaments/tab_cards.html"),
     ),
     (
         "tournaments/detail.html",
-        include_str!("../../core/templates/tournaments/detail.html"),
+        include_str!("../templates/tournaments/detail.html"),
     ),
     (
         "base/results/team.html",
-        include_str!("../../core/templates/base/results/team.html"),
+        include_str!("../templates/base/results/team.html"),
     ),
     (
         "base/results/speaker.html",
-        include_str!("../../core/templates/base/results/speaker.html"),
+        include_str!("../templates/base/results/speaker.html"),
     ),
     (
         "core/stats.html",
-        include_str!("../../core/templates/core/stats.html"),
-    ),
-    (
-        "core/stats/_kpi_card.html",
-        include_str!("../../core/templates/core/stats/_kpi_card.html"),
+        include_str!("../templates/core/stats.html"),
     ),
     (
         "core/stats/_chart_section.html",
-        include_str!("../../core/templates/core/stats/_chart_section.html"),
+        include_str!("../templates/core/stats/_chart_section.html"),
     ),
     (
         "core/stats/_participation_table.html",
-        include_str!("../../core/templates/core/stats/_participation_table.html"),
+        include_str!("../templates/core/stats/_participation_table.html"),
     ),
     (
         "core/stats/_school_table.html",
-        include_str!("../../core/templates/core/stats/_school_table.html"),
+        include_str!("../templates/core/stats/_school_table.html"),
     ),
     (
         "core/directory.html",
@@ -602,7 +599,7 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "base/detail.html",
-        include_str!("../../core/templates/base/detail.html"),
+        include_str!("../templates/base/detail.html"),
     ),
     (
         "base/_buttons.html",
@@ -610,60 +607,60 @@ const VIEWS: &[(&str, &str)] = &[
     ),
     (
         "tournaments/schedule.html",
-        include_str!("../../core/templates/tournaments/schedule.html"),
+        include_str!("../templates/tournaments/schedule.html"),
     ),
     (
         "schools/detail.html",
-        include_str!("../../core/templates/schools/detail.html"),
+        include_str!("../templates/schools/detail.html"),
     ),
     ("auth/login.html", include_str!("../templates/login.html")),
     (
         "base/base.html",
-        include_str!("../../core/templates/base/base.html"),
+        include_str!("../templates/base/base.html"),
     ),
     (
         "base/_nav.html",
-        include_str!("../../core/templates/base/_nav.html"),
+        include_str!("../templates/base/_nav.html"),
     ),
     (
         "base/_theme_head.html",
-        include_str!("../../core/templates/base/_theme_head.html"),
+        include_str!("../templates/base/_theme_head.html"),
     ),
     (
         "base/_theme_picker.html",
-        include_str!("../../core/templates/base/_theme_picker.html"),
+        include_str!("../templates/base/_theme_picker.html"),
     ),
     (
         "base/standalone.html",
-        include_str!("../../core/templates/base/standalone.html"),
+        include_str!("../templates/base/standalone.html"),
     ),
     (
         "api/llm_proxy.html",
-        include_str!("../../core/templates/api/llm_proxy.html"),
+        include_str!("../templates/api/llm_proxy.html"),
     ),
     (
         "teams/detail.html",
-        include_str!("../../core/templates/teams/detail.html"),
+        include_str!("../templates/teams/detail.html"),
     ),
     (
         "base/results/full_team.html",
-        include_str!("../../core/templates/base/results/full_team.html"),
+        include_str!("../templates/base/results/full_team.html"),
     ),
     (
         "core/live.html",
-        include_str!("../../core/templates/core/live.html"),
+        include_str!("../templates/core/live.html"),
     ),
     (
         "core/index.html",
-        include_str!("../../core/templates/core/index.html"),
+        include_str!("../templates/core/index.html"),
     ),
     (
         "core/replay.html",
-        include_str!("../../core/templates/core/replay.html"),
+        include_str!("../templates/core/replay.html"),
     ),
     (
         "core/games.html",
-        include_str!("../../core/templates/core/games.html"),
+        include_str!("../templates/core/games.html"),
     ),
 ];
 

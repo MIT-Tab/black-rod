@@ -1,0 +1,136 @@
+{% extends "base/base.html" %}
+{% block font_awesome %}
+    {% include "base/_font_awesome.html" %}
+{% endblock font_awesome %}
+{% load ui_forms %}
+{% load tags %}
+{% load render_bundle from webpack_loader %}
+
+{% block extra_head %}
+{% endblock extra_head %}
+
+{% block content %}
+<div class="container-fluid mt-4 mb-5">
+    <div class="row">
+        <div class="col-lg-9">
+            <div class="card">
+                <div class="card-header">
+                    <h4 class="mb-0">Tournament Results Import: {{ tournament.name }}</h4>
+                </div>
+                <div class="card-body">
+                    {% if error_message %}
+                    <div class="alert alert-danger" role="alert">
+                        <i class="fas fa-exclamation-circle"></i>
+                        {{ error_message }}
+                    </div>
+                    {% endif %}
+                    {% for formset in formsets.values %}
+                        {% if forloop.first %}
+                            {{ formset.media }}
+                        {% endif %}
+                    {% endfor %}
+                    
+                    <form id="data-entry-form" method="POST" novalidate>
+                        {% csrf_token %}
+                        <input type="hidden" name="tournament" value="{{ tournament.id }}">
+                        <input type="hidden" name="review" value="{{ review_token }}">
+                        {% if current_api_url %}
+                            <input type="hidden" name="api_url" value="{{ current_api_url }}">
+                        {% elif forum_publication_enabled %}
+                            <div class="form-group">
+                                <label for="forum-publication-id">MIT-Tab forum posting ID (optional)</label>
+                                <input type="text" id="forum-publication-id" name="forum_publication_id"
+                                       class="form-control" maxlength="32" value="{{ forum_publication_id }}"
+                                       aria-describedby="forum-publication-id-help">
+                                <small id="forum-publication-id-help" class="form-text text-muted">
+                                    Find this ID on the tournament's Forum Post Results page.
+                                </small>
+                            </div>
+                        {% endif %}
+                        {% for tab_key in selected_api_tabs %}
+                            <input type="hidden" name="import_{{ tab_key }}" value="1">
+                        {% endfor %}
+                        {% if import_counts_from_api %}
+                            <input type="hidden" name="import_counts" value="1">
+                        {% endif %}
+                        {% if has_api_data and not show_school_tab %}
+                            {{ formsets.schools.management_form }}
+                        {% endif %}
+                        {% if has_api_data and not show_debater_tab %}
+                            {{ formsets.debaters.management_form }}
+                        {% endif %}
+                        
+                        {% include "tournaments/includes/data_entry_tabs.html" %}
+
+                        <div class="tab-content mt-3" id="dataEntryTabContent">
+                            {% if show_school_tab %}
+                                {% if active_tab == "schools" %}
+                                    {% include "tournaments/includes/formset_tab_pane.html" with tab_id="schools" tab_name="Schools" formset=formsets.schools form_type="school" has_ghost_points=False item_name="School" is_active=True %}
+                                {% else %}
+                                    {% include "tournaments/includes/formset_tab_pane.html" with tab_id="schools" tab_name="Schools" formset=formsets.schools form_type="school" has_ghost_points=False item_name="School" is_active=False %}
+                                {% endif %}
+                            {% endif %}
+                            {% if show_debater_tab %}
+                                {% if active_tab == "debaters" %}
+                                    {% include "tournaments/includes/formset_tab_pane.html" with tab_id="debaters" tab_name="Debaters" formset=formsets.debaters form_type="debater" has_ghost_points=False item_name="Debater" is_active=True %}
+                                {% else %}
+                                    {% include "tournaments/includes/formset_tab_pane.html" with tab_id="debaters" tab_name="Debaters" formset=formsets.debaters form_type="debater" has_ghost_points=False item_name="Debater" is_active=False %}
+                                {% endif %}
+                            {% endif %}
+
+                            {% if active_tab == "varsity_teams" %}
+                                {% include "tournaments/includes/formset_tab_pane.html" with tab_id="varsity_teams" tab_name="Varsity Teams" formset=formsets.varsity_teams form_type="team" has_ghost_points=True item_name="Team" is_active=True %}
+                            {% else %}
+                                {% include "tournaments/includes/formset_tab_pane.html" with tab_id="varsity_teams" tab_name="Varsity Teams" formset=formsets.varsity_teams form_type="team" has_ghost_points=True item_name="Team" is_active=False %}
+                            {% endif %}
+
+                            {% if active_tab == "varsity_speakers" %}
+                                {% include "tournaments/includes/formset_tab_pane.html" with tab_id="varsity_speakers" tab_name="Varsity Speakers" formset=formsets.varsity_speakers form_type="speaker" has_ghost_points=False item_name="Speaker" is_active=True %}
+                            {% else %}
+                                {% include "tournaments/includes/formset_tab_pane.html" with tab_id="varsity_speakers" tab_name="Varsity Speakers" formset=formsets.varsity_speakers form_type="speaker" has_ghost_points=False item_name="Speaker" is_active=False %}
+                            {% endif %}
+
+                            {% if active_tab == "novice_teams" %}
+                                {% include "tournaments/includes/formset_tab_pane.html" with tab_id="novice_teams" tab_name="Novice Teams" formset=formsets.novice_teams form_type="team" has_ghost_points=False item_name="Team" is_active=True %}
+                            {% else %}
+                                {% include "tournaments/includes/formset_tab_pane.html" with tab_id="novice_teams" tab_name="Novice Teams" formset=formsets.novice_teams form_type="team" has_ghost_points=False item_name="Team" is_active=False %}
+                            {% endif %}
+
+                            {% if active_tab == "novice_speakers" %}
+                                {% include "tournaments/includes/formset_tab_pane.html" with tab_id="novice_speakers" tab_name="Novice Speakers" formset=formsets.novice_speakers form_type="speaker" has_ghost_points=False item_name="Speaker" is_active=True %}
+                            {% else %}
+                                {% include "tournaments/includes/formset_tab_pane.html" with tab_id="novice_speakers" tab_name="Novice Speakers" formset=formsets.novice_speakers form_type="speaker" has_ghost_points=False item_name="Speaker" is_active=False %}
+                            {% endif %}
+
+                            {% if active_tab == "unplaced_teams" %}
+                                {% include "tournaments/includes/formset_tab_pane.html" with tab_id="unplaced_teams" tab_name="Non-placing Teams" formset=formsets.unplaced_teams form_type="team" has_ghost_points=False item_name="Unplaced Team" is_active=True %}
+                            {% else %}
+                                {% include "tournaments/includes/formset_tab_pane.html" with tab_id="unplaced_teams" tab_name="Non-placing Teams" formset=formsets.unplaced_teams form_type="team" has_ghost_points=False item_name="Unplaced Team" is_active=False %}
+                            {% endif %}
+                        </div>
+
+                        <div class="mt-4 pt-3 border-top">
+                            <h5>Individual Autoquals</h5>
+                            {{ autoqual_form.media }}
+                            {% render_field autoqual_form.autoqual_debaters %}
+                        </div>
+
+                        {# Submit Button #}
+                        <div class="mt-4 pt-3 border-top">
+                            <button type="submit" class="btn btn-primary btn-lg float-right">
+                                <i class="fas fa-save"></i> Save All Results
+                            </button>
+                            <a href="{% url 'core:tournament_detail' pk=tournament.id %}" 
+                               class="btn btn-outline-secondary btn-lg">
+                                <i class="fas fa-times"></i> Cancel
+                            </a>
+                        </div>
+                    </form>
+                </div>
+            </div>
+        </div>
+
+        {% include "tournaments/includes/data_entry_sidebar.html" %}
+    </div>
+</div>
+{% endblock content %}

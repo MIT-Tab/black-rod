@@ -19,6 +19,8 @@ mod entity_delete;
 mod entity_forms;
 mod exports;
 mod flash;
+mod forum_publication;
+pub use forum_publication::ForumPublication;
 mod generated_code;
 mod immaculate;
 mod live;
@@ -55,6 +57,7 @@ mod site_admin;
 mod standings;
 mod stats;
 mod summernote;
+mod tab_cards;
 mod tag_filter;
 mod team_profile;
 mod tournament_import;
@@ -77,11 +80,43 @@ use moka::future::Cache;
 use serde_json::json;
 use sqlx::AnyPool;
 
-const OTY_GUIDE: &str = include_str!("../../api/content/oty_guide.md");
+const OTY_GUIDE: &str = include_str!("../assets/oty_guide.txt");
+const OTY_GUIDE_PATH: &str = "rust/assets/oty_guide.txt";
 const API_HEADERS: [(header::HeaderName, &str); 2] = [
     (header::VARY, "Accept, Cookie"),
     (header::ALLOW, "GET, HEAD, OPTIONS"),
 ];
+
+pub fn verify_release(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
+    let manifest = std::fs::read(root.join("webpack-stats.json"))?;
+    let stats: serde_json::Value = serde_json::from_slice(&manifest)?;
+    let bundles = stats["chunks"]["main"]
+        .as_array()
+        .filter(|bundles| !bundles.is_empty())
+        .ok_or("The release contains no main webpack bundles.")?;
+    if stats["status"] != "done"
+        || bundles.iter().any(|entry| {
+            entry.as_str().is_none_or(|name| {
+                !matches!(
+                    Path::new(name).components().collect::<Vec<_>>().as_slice(),
+                    [std::path::Component::Normal(_)]
+                ) || !root
+                    .join("apda/assets/webpack_bundles")
+                    .join(name)
+                    .is_file()
+            })
+        })
+    {
+        return Err("The release webpack manifest names missing or invalid bundles.".into());
+    }
+    if web::bundles(&root.join("webpack-stats.json"), true)?.is_empty() {
+        return Err("The release contains no main JavaScript bundles.".into());
+    }
+    if !root.join(OTY_GUIDE_PATH).is_file() {
+        return Err("The release is missing the OTY guide metadata source.".into());
+    }
+    Ok(())
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 enum Endpoint {
@@ -101,6 +136,7 @@ pub struct AppState {
     private_tokens: Arc<PrivateTokens>,
     oauth: Option<Arc<OAuth>>,
     live: Option<Arc<Live>>,
+    forum_publication: Option<Arc<ForumPublication>>,
     bundles: Arc<Vec<String>>,
     watched_webpack: Option<Arc<WatchedWebpack>>,
     current_season: i32,
@@ -149,6 +185,7 @@ impl AppState {
             private_tokens: Arc::default(),
             oauth: None,
             live: None,
+            forum_publication: None,
             bundles: Arc::default(),
             watched_webpack: None,
             current_season,
@@ -223,7 +260,7 @@ impl AppState {
 
     pub fn with_release_root(mut self, root: &Path) -> Self {
         self.guide_modified = root
-            .join("api/content/oty_guide.md")
+            .join(OTY_GUIDE_PATH)
             .metadata()
             .and_then(|metadata| metadata.modified())
             .ok()

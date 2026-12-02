@@ -1,0 +1,79 @@
+{% extends "base/create.html" %}
+{% load ui_forms %}
+{% block content %}
+    <div class="row mt-5 mb-5 mr-2 ml-2">
+        <div class="col-lg-8">
+            <div class="card mb-3">
+                <div class="card-body">
+                    <h5 class="card-title pb-2">Create Video</h5>
+                    <form method="post">
+                        {% csrf_token %}
+                        {{ form.media }}
+                        {% include "ui/form_errors.html" %}
+                        <div class="form-row">
+                            <div class="col-md-6">
+                                {% render_field form.tournament %}
+                            </div>
+                            <div class="col-md-6">
+                                {% render_field form.round %}
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="col-md-6">
+                                {% render_field form.pm %}
+                                {% render_field form.mg %}
+                            </div>
+                            <div class="col-md-6">
+                                {% render_field form.lo %}
+                                {% render_field form.mo %}
+                            </div>
+                        </div>
+                        <div class="form-row">
+                            <div class="col-md-4">
+                                {% render_field form.link %}
+                            </div>
+                            <div class="col-md-4">
+                                {% render_field form.password %}
+                            </div>
+                            <div class="col-md-4">
+                                {% render_field form.permissions %}
+                            </div>
+                        </div>
+                        {% render_field form.case %}
+                        {% render_field form.description %}
+                        {% render_field form.tags %}
+                        <button type="submit" class="btn btn-primary">Create</button>
+                    </form>
+                </div>
+            </div>
+        </div>
+        <div class="col-lg-4">
+            <div class="card sticky-top mb-2" style="top: 30px;">
+                <div class="card-body">
+                    <h5 class="card-title">Create Debater</h5>
+                    <a href="{% url 'core:school_create' %}" target="_blank">Create new school</a>
+                    <hr />
+                    <form id="debater_create_form">
+                        {% csrf_token %}
+                        <input type="hidden" name="ajax" value="1">
+                        <div class="form-group">
+                            <label>Name</label>
+                            <input type="text" class="textinput textInput form-control" id="id_name">
+                        </div>
+                        {% render_field debater_form.school %}
+                        <input class="btn btn-primary"
+                               id="create_debater"
+                               value="Create"
+                               type="submit">
+                    </form>
+                </div>
+            </div>
+            <div class="card sticky-top" style="top: 369px" px;">
+                <div class="card-body">
+                    <h5 class="card-title">Created Debaters</h5>
+                    <ul id="new_debaters">
+                    </ul>
+                </div>
+            </div>
+        </div>
+{% endblock content %}

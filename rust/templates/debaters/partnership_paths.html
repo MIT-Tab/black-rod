@@ -1,0 +1,41 @@
+{% extends "base/base.html" %}
+{% load ui_forms %}
+{% block title %}Debater Partnership Paths{% endblock title %}
+{% block content %}
+    <main class="container py-4">
+        <h1>Debater Partnership Paths</h1>
+        {% include "debaters/_partnership_nav.html" %}
+        <p>Find up to five paths ranked by fewest partnerships. Linked debater profiles count as one person.</p>
+        <form method="get" class="card card-body mb-4">
+            {{ form.media }}
+            <div class="form-row">
+                <div class="col-md-6">{% render_field form.first_debater %}</div>
+                <div class="col-md-6">{% render_field form.second_debater %}</div>
+            </div>
+            <div>
+                <button type="submit" class="btn btn-primary">Find paths</button>
+            </div>
+        </form>
+        {% if searched %}
+            <h2>Results</h2>
+            {% if paths %}
+                <ol class="list-group">
+                    {% for path in paths %}
+                        {% with hops=path|length|add:"-1" %}
+                            <li class="list-group-item">
+                                <div class="font-weight-bold">{{ hops }} partnership{{ hops|pluralize }}</div>
+                                {% for debater in path %}
+                                    {% if not forloop.first %}<span class="text-muted mx-1" aria-hidden="true">&rarr;</span>{% endif %}
+                                    <a href="{{ debater.get_absolute_url }}">{{ debater.display_name }}</a>
+                                {% endfor %}
+                                {% if not hops %}<div>The selected profiles belong to the same debater.</div>{% endif %}
+                            </li>
+                        {% endwith %}
+                    {% endfor %}
+                </ol>
+            {% else %}
+                <p>No partnership path connects the selected debaters.</p>
+            {% endif %}
+        {% endif %}
+    </main>
+{% endblock content %}

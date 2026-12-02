@@ -1,0 +1,217 @@
+{% extends "base/base.html" %}
+{% load tags %}
+
+{% block title %}Live APDA Standings{% endblock title %}
+
+{% block content %}
+    <div class="text-right mx-lg-5 mt-3 mb-n2">
+        <a class="btn btn-outline-primary" href="{% url 'core:index' %}">Official standings</a>
+    </div>
+    <div class="shadow-lg card m-lg-5 mt-2 m-1 rounded-l8">
+        <div class="card-body">
+            <p class="small text-muted mb-3" role="note">
+                <i class="fas fa-info-circle text-warning mr-1"></i>
+                Results highlighted in yellow are live and have not been reviewed by a human.
+            </p>
+            <h5 class="card-title text-white">
+                <ul class="nav nav-pills nav-fill" id="oty_pills" role="tablist">
+                    <li class="nav-item pr-2">
+                        <a class="nav-link active" id="toty_button" data-ui-tab href="#toty">Team of the Year</a>
+                    </li>
+                    <li class="nav-item pr-2">
+                        <a class="nav-link" id="soty_button" data-ui-tab href="#soty">Speaker of the Year</a>
+                    </li>
+                    {% if boards.noty %}
+                        <li class="nav-item pr-2">
+                            <a class="nav-link" id="noty_button" data-ui-tab href="#noty">Novice of the Year</a>
+                        </li>
+                    {% endif %}
+                    <li class="nav-item pr-2">
+                        <a class="nav-link" id="coty_button" data-ui-tab href="#coty">Club of the Year</a>
+                    </li>
+                </ul>
+            </h5>
+
+            <div class="tab-content" id="results">
+                <div class="tab-pane fade active show" id="toty" role="tabpanel">
+                    <div class="table-responsive standings-scroll">
+                        <table class="table table-hover">
+                            <thead>
+                                <tr>
+                                    <th scope="col" width="5%">#</th>
+                                    <th scope="col">School</th>
+                                    <th scope="col">Debaters</th>
+                                    <th scope="col">Points</th>
+                                    <th scope="col">1</th>
+                                    <th scope="col">2</th>
+                                    <th scope="col">3</th>
+                                    <th scope="col">4</th>
+                                    <th scope="col">5</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for row in boards.toty %}
+                                    <tr>
+                                        <td>{% if row.tied %}T-{% endif %}{{ row.place }}</td>
+                                        <td>{% if row.url %}<a href="{{ row.url }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}</td>
+                                        <td>{{ row.detail }}</td>
+                                        <td>{% if row.has_live %}<mark class="bg-warning">{{ row.points|number }}</mark>{% else %}{{ row.points|number }}{% endif %}</td>
+                                        {% for marker in row.marker_slots %}
+                                            <td>
+                                                {% if marker %}
+                                                    {% if marker.live %}<mark class="bg-warning">{% endif %}
+                                                    {{ marker.points|number }} <a href="{{ marker.url }}"{% if marker.live %} target="_blank" rel="noopener"{% endif %}>{{ marker.tournament }}</a>
+                                                    {% if marker.live %}</mark>{% endif %}
+                                                {% endif %}
+                                            </td>
+                                        {% endfor %}
+                                    </tr>
+                                {% empty %}
+                                    <tr><td colspan="9" class="shaded text-center">There are no TOTY results yet</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="tab-pane fade" id="soty" role="tabpanel">
+                    <div class="table-responsive standings-scroll">
+                        <table class="table table-hover">
+                            <thead>
+                                <tr>
+                                    <th scope="col">#</th>
+                                    <th scope="col">Debater</th>
+                                    <th scope="col">School</th>
+                                    <th scope="col">Points</th>
+                                    <th scope="col">1</th>
+                                    <th scope="col">2</th>
+                                    <th scope="col">3</th>
+                                    <th scope="col">4</th>
+                                    <th scope="col">5</th>
+                                    <th scope="col">6</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for row in boards.soty %}
+                                    <tr>
+                                        <td>{% if row.tied %}T-{% endif %}{{ row.place }}</td>
+                                        <td>{% if row.url %}<a href="{{ row.url }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}</td>
+                                        <td>{{ row.detail }}</td>
+                                        <td>{% if row.has_live %}<mark class="bg-warning">{{ row.points|number }}</mark>{% else %}{{ row.points|number }}{% endif %}</td>
+                                        {% for marker in row.marker_slots %}
+                                            <td>
+                                                {% if marker %}
+                                                    {% if marker.live %}<mark class="bg-warning">{% endif %}
+                                                    {{ marker.points|number }} <a href="{{ marker.url }}"{% if marker.live %} target="_blank" rel="noopener"{% endif %}>{{ marker.tournament }}</a>
+                                                    {% if marker.live %}</mark>{% endif %}
+                                                {% endif %}
+                                            </td>
+                                        {% endfor %}
+                                    </tr>
+                                {% empty %}
+                                    <tr><td colspan="10" class="shaded text-center">There are no SOTY results yet</td></tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+
+                <div class="tab-pane fade" id="coty" role="tabpanel">
+                    <h5>
+                        <a class="btn btn-primary float-left nav-link mb-3" href="" id="expandAll">Expand / Collapse All</a>
+                    </h5>
+                    <div class="table-responsive standings-scroll">
+                        <table class="table table-hover">
+                            <thead>
+                                <th scope="col" width="10%">#</th>
+                                <th scope="col" width="20%">School</th>
+                                <th scope="col" width="10%">Points</th>
+                                <th scope="col" width="30%">Debater (qualified for the National Championship*)</th>
+                                <th scope="col" width="10%">Points (Contribution)</th>
+                                <th scope="col" width="20%">Auto-Quals</th>
+                            </thead>
+                            {% for school in boards.coty %}
+                                <tbody>
+                                    <tr>
+                                        <td>{% if school.tied %}T-{% endif %}{{ school.place }}</td>
+                                        <td>{% if school.url %}<a href="{{ school.url }}">{{ school.name }}</a>{% else %}{{ school.name }}{% endif %}</td>
+                                        <td>{% if school.has_live %}<mark class="bg-warning">{{ school.points|number }}</mark>{% else %}{{ school.points|number }}{% endif %}</td>
+                                        <td colspan="3">
+                                            <button type="button" class="btn btn-link p-0" data-ui-collapse="coty_{{ forloop.counter }}">School contributions</button>
+                                        </td>
+                                    </tr>
+                                </tbody>
+                                <tbody id="coty_{{ forloop.counter }}" class="collapse">
+                                    {% for debater in school.debaters %}
+                                        <tr>
+                                            {% if forloop.first %}<td colspan="3" rowspan="{{ forloop.revcounter }}"></td>{% endif %}
+                                            <td class="short-row">
+                                                {% if debater.qualled_live %}<mark class="bg-warning">{% endif %}
+                                                {% if debater.qualled %}<b>{% endif %}
+                                                    {% if debater.url %}<a href="{{ debater.url }}">{{ debater.name }}</a>{% else %}{{ debater.name }}{% endif %}
+                                                {% if debater.qualled %}*</b>{% endif %}
+                                                {% if debater.qualled_live %}</mark>{% endif %}
+                                            </td>
+                                            <td class="short-row">
+                                                {% if debater.points_live %}<mark class="bg-warning">{{ debater.points|number }}</mark>{% else %}{{ debater.points|number }}{% endif %}
+                                                ({% if debater.contribution_live %}<mark class="bg-warning">{{ debater.contribution|number }}</mark>{% else %}{{ debater.contribution|number }}{% endif %})
+                                            </td>
+                                            <td class="short-row">
+                                                {% for qual in debater.quals %}{% if qual.live %}<mark class="bg-warning">{{ qual.label }}</mark>{% else %}{{ qual.label }}{% endif %}{% if not forloop.last %}, {% endif %}{% endfor %}
+                                            </td>
+                                        </tr>
+                                    {% endfor %}
+                                </tbody>
+                            {% empty %}
+                                <tr><td colspan="6" class="shaded text-center">There are no COTY results yet</td></tr>
+                            {% endfor %}
+                        </table>
+                    </div>
+                </div>
+
+                {% if boards.noty %}
+                    <div class="tab-pane fade" id="noty" role="tabpanel">
+                        <div class="table-responsive standings-scroll">
+                            <table class="table table-hover">
+                                <thead>
+                                    <tr>
+                                        <th scope="col">#</th>
+                                        <th scope="col">Debater</th>
+                                        <th scope="col">School</th>
+                                        <th scope="col">Points</th>
+                                        <th scope="col">1</th>
+                                        <th scope="col">2</th>
+                                        <th scope="col">3</th>
+                                        <th scope="col">4</th>
+                                        <th scope="col">5</th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {% for row in boards.noty %}
+                                        <tr>
+                                            <td>{% if row.tied %}T-{% endif %}{{ row.place }}</td>
+                                            <td>{% if row.url %}<a href="{{ row.url }}">{{ row.name }}</a>{% else %}{{ row.name }}{% endif %}</td>
+                                            <td>{{ row.detail }}</td>
+                                            <td>{% if row.has_live %}<mark class="bg-warning">{{ row.points|number }}</mark>{% else %}{{ row.points|number }}{% endif %}</td>
+                                            {% for marker in row.marker_slots %}
+                                                <td>
+                                                    {% if marker %}
+                                                        {% if marker.live %}<mark class="bg-warning">{% endif %}
+                                                        {{ marker.points|number }} <a href="{{ marker.url }}"{% if marker.live %} target="_blank" rel="noopener"{% endif %}>{{ marker.tournament }}</a>
+                                                        {% if marker.live %}</mark>{% endif %}
+                                                    {% endif %}
+                                                </td>
+                                            {% endfor %}
+                                        </tr>
+                                    {% empty %}
+                                        <tr><td colspan="9" class="shaded text-center">There are no NOTY results yet</td></tr>
+                                    {% endfor %}
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+{% endblock content %}

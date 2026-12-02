@@ -246,7 +246,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         "tournaments/data_entry_setup.html" => {
             adapted = template
                 .replace(
-                    "{{ form.api_url|as_crispy_field }}",
+                    "{% render_field form.api_url %}",
                     r#"{% include "tournaments/includes/result_setup.html" %}"#,
                 )
                 .replace("form.non_field_errors", "[]")
@@ -276,7 +276,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                 )
                 .replace("{{ autoqual_form.media }}", r#"{% include "autocomplete_media.html" %}"#)
                 .replace(
-                    "{{ autoqual_form.autoqual_debaters|as_crispy_field }}",
+                    "{% render_field autoqual_form.autoqual_debaters %}",
                     r#"{% include "tournaments/includes/result_autoqual.html" %}"#,
                 )
                 .replace(
@@ -291,7 +291,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
             adapted = template
                 .replace("{% url 'core:school_create' %}", "/core/schools/create")
                 .replace(
-                    "{{ debater_form.school|as_crispy_field }}",
+                    "{% render_field debater_form.school %}",
                     r#"{% from "tournaments/includes/result_widgets.html" import field %}
                     {{ field("", "school", "School", none, "/core/schools/autocomplete", {}, required=true) }}"#,
                 );
@@ -331,7 +331,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         "tournaments/mittab_bundle_upload.html" => {
             adapted = template
                 .replace(
-                    "{{ form.bundle_file|as_crispy_field }}",
+                    "{% render_field form.bundle_file %}",
                     r#"{% include "tournaments/mittab_bundle_file.html" %}"#,
                 )
                 .replace(
@@ -377,7 +377,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         "school_admin/debater_form.html" => {
             adapted = template
                 .replace(
-                    "{{ form|crispy }}",
+                    "{% render_form form %}",
                     r#"{% include "school_admin/debater_fields.html" %}"#,
                 )
                 .replace("form.show_region_field", "show_region")
@@ -426,7 +426,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                     r#"{% include "autocomplete_media.html" %}"#,
                 )
                 .replace(
-                    "{{ form|crispy }}",
+                    "{% render_form form %}",
                     r#"{% include "tournaments/fields.html" %}"#,
                 );
             &adapted
@@ -435,7 +435,10 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
             adapted = template
                 .replace("{{ object }}", "{{ object.name }}")
                 .replace("{{ form.media }}", "")
-                .replace("{{ form|crispy }}", r#"{% include "teams/fields.html" %}"#);
+                .replace(
+                    "{% render_form form %}",
+                    r#"{% include "teams/fields.html" %}"#,
+                );
             &adapted
         }
         "schools/update.html" | "debaters/update.html" => {
@@ -443,17 +446,23 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                 .replace("{{ object }}", "{{ object.name }}")
                 .replace("{{ form.media }}", "")
                 .replace(
-                    "{{ form|crispy }}",
+                    "{% render_form form %}",
                     r#"{% include "core/entity_fields.html" %}"#,
                 );
             &adapted
         }
-        "videos/create.html" | "videos/update.html" => {
+        "videos/create.html" => {
+            let form = Regex::new(r#"(?s)<form method="post">.*?</form>"#).unwrap();
+            adapted = form.replace(template, r#"{% include "videos/fields.html" %}"#)
+                .replace("{% render_field debater_form.school %}", r#"<div id="div_id_school" class="form-group"><label for="id_school" class="requiredField">School<span class="asteriskField">*</span></label><div><select name="school" id="id_school" class="modelselect2 form-control" data-autocomplete-light-language="en" data-autocomplete-light-url="/core/schools/autocomplete" data-autocomplete-light-function="select2" required><option value="" selected>---------</option></select></div></div>"#);
+            &adapted
+        }
+        "videos/update.html" => {
             adapted = template.replace("{{ form.media }}", r#"{% include "django_summernote/widget_media.html" %}"#)
                 .replace("{% crispy form %}", r#"{% include "videos/fields.html" %}"#)
-                .replace("{{ form|crispy }}", r#"{% include "videos/fields.html" %}"#)
+                .replace("{% render_form form %}", r#"{% include "videos/fields.html" %}"#)
                 .replace("{{ object }}", "{{ object.name }}")
-                .replace("{{ debater_form.school|as_crispy_field }}", r#"<div id="div_id_school" class="form-group"><label for="id_school" class="requiredField">School<span class="asteriskField">*</span></label><div><select name="school" id="id_school" class="modelselect2 form-control" data-autocomplete-light-language="en" data-autocomplete-light-url="/core/schools/autocomplete" data-autocomplete-light-function="select2" required><option value="" selected>---------</option></select></div></div>"#);
+                .replace("{% render_field debater_form.school %}", r#"<div id="div_id_school" class="form-group"><label for="id_school" class="requiredField">School<span class="asteriskField">*</span></label><div><select name="school" id="id_school" class="modelselect2 form-control" data-autocomplete-light-language="en" data-autocomplete-light-url="/core/schools/autocomplete" data-autocomplete-light-function="select2" required><option value="" selected>---------</option></select></div></div>"#);
             &adapted
         }
         "django_summernote/widget_iframe_editor.html" => {
@@ -467,7 +476,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         | "debaters/_partnership_stats_results.html"
         | "debaters/_partnership_rankings.html" => {
             adapted = template.replace("{{ form.media }}", r#"{% include "autocomplete_media.html" %}"#)
-                .replace("{{ form.debater|as_crispy_field }}", r#"{% with select_name="debater", select_label="Debater" %}{% include "debaters/partnership_person.html" %}{% endwith %}"#)
+                .replace("{% render_field form.debater %}", r#"{% with select_name="debater", select_label="Debater" %}{% include "debaters/partnership_person.html" %}{% endwith %}"#)
                 .replace(r#"{% include "debaters/_partnership_rankings.html" with rankings=reach_leaders only %}"#,
                     r#"{% with rankings=reach_leaders %}{% include "debaters/_partnership_rankings.html" %}{% endwith %}"#)
                 .replace(r#"forloop.counter|add:"1""#, "loop.index + 1")
@@ -482,8 +491,8 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         }
         "debaters/partnership_paths.html" => {
             adapted = template.replace("{{ form.media }}", r#"{% include "autocomplete_media.html" %}"#)
-                .replace("{{ form.first_debater|as_crispy_field }}", r#"{% with select_name="first_debater", select_label="First debater" %}{% include "debaters/partnership_person.html" %}{% endwith %}"#)
-                .replace("{{ form.second_debater|as_crispy_field }}", r#"{% with select_name="second_debater", select_label="Second debater" %}{% include "debaters/partnership_person.html" %}{% endwith %}"#)
+                .replace("{% render_field form.first_debater %}", r#"{% with select_name="first_debater", select_label="First debater" %}{% include "debaters/partnership_person.html" %}{% endwith %}"#)
+                .replace("{% render_field form.second_debater %}", r#"{% with select_name="second_debater", select_label="Second debater" %}{% include "debaters/partnership_person.html" %}{% endwith %}"#)
                 .replace(r#"path|length|add:"-1""#, "(path|length - 1)")
                 .replace("{{ hops|pluralize }}", "{% if hops != 1 %}s{% endif %}")
                 .replace("{{ debater.get_absolute_url }}", "/core/debaters/{{ debater.id }}")
@@ -504,7 +513,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                 ("x_axis", "X axis", "x"),
                 ("y_axis", "Y axis", "y"),
             ] {
-                updated = updated.replace(&format!("{{{{ form.{field}|as_crispy_field }}}}"),
+                updated = updated.replace(&format!("{{% render_field form.{field} %}}"),
                     &format!(r#"{{% with field_name="{field}", label="{label}", axis="{axis}" %}}{{% include "debaters/network_filter.html" %}}{{% endwith %}}"#));
             }
             adapted = updated;
@@ -514,7 +523,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
             adapted = template
                 .replace(r#"|join:", ""#, r#"|join(", ")"#)
                 .replace(r#"|join:"; ""#, r#"|join("; ")"#)
-                .replace("{{ form|crispy }}", r#"<div id="div_id_spreadsheet" class="form-group"><label for="id_spreadsheet" class="requiredField">Spreadsheet<span class="asteriskField">*</span></label><div><input type="file" name="spreadsheet" class="clearablefileinput form-control-file{% if warning %} is-invalid{% endif %}" required id="id_spreadsheet" aria-describedby="id_spreadsheet_helptext"><small id="hint_id_spreadsheet" class="form-text text-muted">CSV or XLSX. Required column: motion_text. Optional: background_slide, date_set, tournament, tags.</small>{% if warning %}<p id="error_1_id_spreadsheet" class="invalid-feedback"><strong>{{ warning }}</strong></p>{% endif %}</div></div>"#);
+                .replace("{% render_form form %}", r#"<div id="div_id_spreadsheet" class="form-group"><label for="id_spreadsheet" class="requiredField">Spreadsheet<span class="asteriskField">*</span></label><div><input type="file" name="spreadsheet" class="clearablefileinput form-control-file{% if warning %} is-invalid{% endif %}" required id="id_spreadsheet" aria-describedby="id_spreadsheet_helptext"><small id="hint_id_spreadsheet" class="form-text text-muted">CSV or XLSX. Required column: motion_text. Optional: background_slide, date_set, tournament, tags.</small>{% if warning %}<p id="error_1_id_spreadsheet" class="invalid-feedback"><strong>{{ warning }}</strong></p>{% endif %}</div></div>"#);
             &adapted
         }
         "admin/school_short_name_audit.html" => {
@@ -544,7 +553,14 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                 .replace(r#"{% url "core:team_autocomplete" %}"#, "/core/teams/autocomplete");
             &adapted
         }
-        "resources/create.html" | "resources/update.html" => {
+        "resources/create.html" => {
+            let form = Regex::new(r#"(?s)<form method="post">.*?</form>"#).unwrap();
+            adapted = form
+                .replace(template, r#"{% include "resources/fields.html" %}"#)
+                .into_owned();
+            &adapted
+        }
+        "resources/update.html" => {
             adapted = template
                 .replace(
                     "{{ form.media }}",
@@ -555,7 +571,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                     r#"{% include "resources/fields.html" %}"#,
                 )
                 .replace(
-                    "{{ form|crispy }}",
+                    "{% render_form form %}",
                     r#"{% include "resources/fields.html" %}"#,
                 );
             &adapted
@@ -663,7 +679,10 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                     "{{ form.media }}",
                     r#"{% include "autocomplete_media.html" %}"#,
                 )
-                .replace("{{ form|crispy }}", "{% include \"motions/fields.html\" %}"),
+                .replace(
+                    "{% render_form form %}",
+                    "{% include \"motions/fields.html\" %}",
+                ),
         )
     } else {
         template
@@ -819,6 +838,8 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         .replace("|floatformat:1", "|one_decimal")
         .replace("|floatformat:2", "|score_decimal(2)")
         .replace("message.tags|default:'info'", "message.tags|default('info')")
+        .replace("message.level_tag|default:'info'", "message.tags|default('info')")
+        .replace("message.level_tag == 'error'", "message.tags == 'error'")
         .replace("object.autoqual_recipients.exists", "recipients")
         .replace("object.autoqual_recipients.all", "recipients")
         .replace("object.videos.all", "videos")

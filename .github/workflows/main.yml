@@ -4,7 +4,7 @@ on:
   push:
     branches: [ master ]
 
-# Deploys share a checkout and virtualenv on Linode.
+# Deploys share a checkout and release directory on Linode.
 concurrency:
   group: black-rod-linode-production
   cancel-in-progress: false
@@ -29,6 +29,7 @@ jobs:
             --transform='s|^rust/target/release/black-rod$|black-rod|' \
             --transform='s|^standings-revision$|revision|' \
             rust/target/release/black-rod webpack-stats.json apda/assets rust/static/vendor \
+            rust/assets/oty_guide.txt \
             -C "$RUNNER_TEMP" standings-revision
       - name: Prepare the Rust release on Linode
         env:
@@ -46,9 +47,20 @@ jobs:
           test "$fingerprint" = 'SHA256:5HeVlb0uLTqSGTsbdfmkp6v3k1rgbK6dviEqjeeilko'
           archive="$RUNNER_TEMP/standings-release.tar.gz"
           checksum=$(sha256sum "$archive" | awk '{print $1}')
-          ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
-            -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" "root@$SSH_HOST" \
-            "/usr/local/sbin/standings-prepare-rust '$GITHUB_SHA' '$checksum'" < "$archive"
+          script_size=$(wc -c < deploy/prepare-rust-release.sh)
+          remote=$(cat <<'REMOTE'
+          set -euo pipefail
+          installer=$(mktemp)
+          trap 'rm -f -- "$installer"' EXIT
+          head -c "$3" > "$installer"
+          test "$(wc -c < "$installer")" -eq "$3"
+          bash "$installer" "$1" "$2"
+          REMOTE
+          )
+          cat deploy/prepare-rust-release.sh "$archive" |
+            ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+              -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" "root@$SSH_HOST" \
+              "bash -c $(printf '%q' "$remote") -- '$GITHUB_SHA' '$checksum' '$script_size'"
 
       - name: Deploy over SSH
         uses: appleboy/ssh-action@v1.0.3
@@ -61,35 +73,10 @@ jobs:
           username: root
           key: ${{ secrets.SSH_KEY }}
           script: |
-            # Shell-native failure handling preserves multiline Python heredocs.
             set -e
             cd /home/rodda/black-rod
-            # Rust reads Django's schema but does not run migrations at startup.
-            # Use the prepared release's revision before the host deploy activates it.
             test "$(cat /var/lib/standings-rust/prepared/revision)" = "$DEPLOY_REVISION"
             git fetch origin "$DEPLOY_REVISION"
             git merge --ff-only "$DEPLOY_REVISION"
             test "$(git rev-parse HEAD)" = "$DEPLOY_REVISION"
-            venv/bin/python -m pip install -r requirements.txt -c constraints.txt
-            ENV=production venv/bin/python manage.py migrate --noinput
-            # Update only this integration's key before deploy.sh restarts Django.
-            # Never print the token or the rest of the production configuration.
-            if [ -n "${FORUM_PROFILE_API_TOKEN:-}" ] && ! venv/bin/python -c 'from dotenv import set_key'; then
-              venv/bin/python -m pip install 'python-dotenv==1.2.4'
-            fi
-            venv/bin/python - <<'PYTHON'
-            import os
-            import re
-            token = os.environ.get("FORUM_PROFILE_API_TOKEN", "")
-            if token:
-                if not re.fullmatch(r"[a-f0-9]{64}", token):
-                    raise SystemExit("Invalid forum integration credential format")
-                from dotenv import set_key
-                path = os.environ.get("DOT_ENV_FILE", ".env")
-                metadata = os.stat(path)
-                set_key(path, "FORUM_PROFILE_API_TOKEN", token)
-                os.chown(path, metadata.st_uid, metadata.st_gid)
-                os.chmod(path, metadata.st_mode & 0o777)
-            PYTHON
-            ./deploy.sh
-            install -m 644 /home/rodda/black-rod/deploy/mittab-results-cache.cron /etc/cron.d/black-rod-mittab-cache
+            deploy/activate-rust-release.sh "$DEPLOY_REVISION"

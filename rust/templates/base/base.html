@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        {% include "base/_theme_head.html" %}
+        {% load render_bundle from webpack_loader %}
+        {% render_bundle 'main' %}
+        <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous"></script>
+        {% block font_awesome %}{% endblock font_awesome %}
+        {% load static %}
+        <link rel="shortcut icon" href="{% static 'favicon.ico' %}" type="image/x-icon">
+        <link rel="manifest" href="{% url 'core:ai_plugin_manifest' %}">
+        <meta name="llm:manifest" content="{% url 'core:ai_plugin_manifest' %}">
+        <meta name="llm:openapi" content="{% url 'core:openapi_schema' %}">
+        {% block extra_head %}{% endblock extra_head %}
+        <title>
+            {% block title %}
+                APDA Results
+            {% endblock title %}
+        </title>
+    </head>
+    <body>
+        {% include "base/_nav.html" %}
+        <div class="container-fluid">
+            {% block content %}
+            {% endblock content %}
+        </div>
+        <footer class="container-fluid text-right my-3 site-footer">
+            {% include "base/_theme_picker.html" %}
+        </footer>
+    </body>
+</html>
