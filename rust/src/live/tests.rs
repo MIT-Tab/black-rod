@@ -99,3 +99,27 @@ fn current_cycle_bp_autoquals_and_ordinary_qual_points_use_distinct_bonus_rules(
     assert_eq!(flags(10, 2024).bar, 0);
     assert_eq!(flags(10, 2025).bar, 2);
 }
+
+#[tokio::test]
+async fn a_concurrent_refresh_serves_the_previous_snapshot_without_waiting() {
+    sqlx::any::install_default_drivers();
+    let pool = sqlx::any::AnyPoolOptions::new()
+        .connect_lazy("sqlite::memory:")
+        .unwrap();
+    let state = AppState::new(pool, 2026);
+    let live = Live::new(None, Vec::new()).unwrap();
+    let cached = Arc::new(Payload {
+        season: "2026".into(),
+        boards: json!({"toty": [{"name": "Reviewed team"}]}),
+        active_sources: vec!["Earlier provisional tournament".into()],
+    });
+    let older = Instant::now() - FRESH - Duration::from_secs(1);
+    live.last.write().unwrap().value = Some((older, Arc::clone(&cached)));
+    assert!(live.last(FRESH).is_none());
+    let _refreshing = live.refreshing.lock().await;
+    let result = timeout(Duration::from_secs(1), live.page_data(&state, 2026))
+        .await
+        .expect("a stale snapshot should be available during refresh")
+        .unwrap();
+    assert!(Arc::ptr_eq(&result, &cached));
+}

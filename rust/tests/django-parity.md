@@ -218,6 +218,52 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | Round distributions show every scheduled record, distinguish tournament lengths, and retain observations in seasons with only incomplete cards | `SpeaksStatisticsTests.seasons_with_only_partial_cards_still_show_individual_distribution`, `SpeaksStatisticsTests.different_tournament_lengths_have_separate_record_columns`, `SpeaksStatisticsTests.five_round_table_includes_all_six_records` | [Scheduled-round columns][assertion-102], [Partial cards][assertion-103] |
 | Empty tournament samples have null quartiles, and two distinct scores define an interpolated first quartile | `SpeaksStatisticsTests.empty_and_interpolated_samples` | [Empty and interpolated quartiles][assertion-104] |
 
+### [test_school_admin_security.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_school_admin_security.py)
+
+32 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Dashboard, edit, and creation access distinguish guests, ordinary accounts, members, and superusers with assigned schools | `SchoolAdminSecurityTest.unauthenticated_cannot_access_dashboard`, `SchoolAdminSecurityTest.regular_user_cannot_access_dashboard`, `SchoolAdminSecurityTest.regular_user_cannot_edit_any_debater`, `SchoolAdminSecurityTest.regular_user_cannot_create_debater`, `SchoolAdminSecurityTest.school_admin_can_edit_own_school_debater`, `SchoolAdminSecurityTest.school_admin_can_create_for_own_school`, `SchoolAdminSecurityTest.superuser_without_school_admin_cannot_access_dashboard`, `SchoolAdminSecurityTest.superuser_without_school_admin_cannot_edit_debater`, `SchoolAdminSecurityTest.superuser_with_school_admin_can_edit_debater` | [Roster route and record assertions][assertion-105] |
+| Read and write authorization use the target school. Denied requests leave both schools’ records intact, and authorized edits preserve school affiliation. | `SchoolAdminSecurityTest.school_admin_cannot_edit_other_school_debater`, `SchoolAdminSecurityTest.school_admin_cannot_create_for_other_school`, `SchoolAdminSecurityTest.cannot_post_edit_without_permission`, `SchoolAdminSecurityTest.cannot_post_create_without_permission`, `SchoolAdminSecurityTest.school_admin_cannot_post_edit_other_school`, `SchoolAdminSecurityTest.school_admin_cannot_change_school_in_edit`, `SchoolAdminSecurityTest.cannot_bypass_school_check_with_direct_url`, `SchoolAdminPermissionEdgeCasesTest.school_admin_for_different_school_has_no_access` | [Roster route and record assertions][assertion-105] |
+| The six-year roster cutoff applies to dashboard links and the edit page. Role removal takes effect on an existing session, and an inactive account cannot sign in. | `SchoolAdminSecurityTest.old_debater_not_visible_in_dashboard`, `SchoolAdminSecurityTest.old_debater_cannot_be_edited`, `SchoolAdminPermissionEdgeCasesTest.deleted_school_admin_loses_access`, `SchoolAdminPermissionEdgeCasesTest.inactive_user_cannot_access` | [Roster route and record assertions][assertion-105] |
+| The creation limit counts five successful submissions per user | `SchoolAdminSecurityTest.daily_limit_enforced_per_user` | [Per-user daily quota][assertion-106] |
+| First administrator becomes primary. Other administrators may add a member or remove themselves and cannot promote themselves or remove another member. | `SchoolAdminManagementPermissionsTest.non_primary_can_add_admin`, `SchoolAdminManagementPermissionsTest.non_primary_can_remove_self`, `SchoolAdminManagementPermissionsTest.non_primary_cannot_remove_other_admin`, `SchoolAdminManagementPermissionsTest.non_primary_cannot_set_primary`, `SchoolAdminManagementPermissionsTest.first_admin_added_becomes_primary` | [Role and primary transfer assertions][assertion-107] |
+| Primary administrators can remove other members. A primary can remove their own membership after transferring it, and a superuser must install a new primary before removing the former one. | `SchoolAdminManagementPermissionsTest.primary_cannot_remove_self`, `SchoolAdminManagementPermissionsTest.primary_can_remove_other_admin`, `SchoolAdminManagementPermissionsTest.primary_can_transfer_then_remove_self`, `SchoolAdminManagementPermissionsTest.superuser_must_assign_new_primary_before_removing`, `SchoolAdminManagementPermissionsTest.superuser_can_transfer_primary_and_remove_old` | [Role and primary transfer assertions][assertion-107] |
+
+### [test_school_admin.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_school_admin.py)
+
+25 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Persistence records account, school, timestamp, and primary state. Memberships permit multiple accounts and schools and enforce unique account-school pairs and one primary per school. | `SchoolAdminModelTest.school_admin_creation`, `SchoolAdminModelTest.school_admin_unique_together`, `SchoolAdminModelTest.school_admin_multiple_schools`, `SchoolAdminModelTest.school_multiple_admins`, `SchoolAdminModelTest.only_one_primary_per_school` | [Database constraints and record labels][assertion-108], [Role and primary transfer assertions][assertion-107] |
+| The native site admin represents each membership with its username and school | `SchoolAdminModelTest.school_admin_string_representation` | [Database constraints and record labels][assertion-108] |
+| Dashboard and navigation honor authentication and membership. A roster includes debaters at the six-year cutoff and omits older and other-school records. | `SchoolAdminDashboardViewTest.dashboard_requires_authentication`, `SchoolAdminDashboardViewTest.dashboard_accessible_by_school_admin`, `SchoolAdminDashboardViewTest.dashboard_shows_recent_debaters_only`, `SchoolAdminDashboardViewTest.dashboard_accessible_by_superuser`, `SchoolAdminDashboardViewTest.dashboard_not_accessible_by_regular_user`, `school_admin_menu_validator`, `season_validation` | [Roster route and record assertions][assertion-105] |
+| Members can change names and status. Season validation and school ownership protect existing records, and a superuser with both memberships can edit both rosters. | `SchoolAdminDebaterUpdateTest.update_debater_name`, `SchoolAdminDebaterUpdateTest.update_debater_status`, `SchoolAdminDebaterUpdateTest.cannot_set_latest_season_too_old`, `SchoolAdminDebaterUpdateTest.cannot_update_other_school_debater`, `SchoolAdminDebaterUpdateTest.cannot_update_old_debater`, `SchoolAdminPermissionsTest.admin_can_only_edit_own_school_debaters`, `SchoolAdminPermissionsTest.superuser_can_edit_all_debaters` | [Roster route and record assertions][assertion-105] |
+| Authorized creation assigns the route’s school, rejects duplicates, and refuses actions on another school | `SchoolAdminDebaterCreateTest.create_debater`, `SchoolAdminDebaterCreateTest.created_debater_assigned_to_correct_school`, `SchoolAdminDebaterCreateTest.cannot_create_debater_for_other_school`, `SchoolAdminDebaterCreateTest.cannot_create_duplicate_debater` | [Roster route and record assertions][assertion-105] |
+| The daily quota denies a sixth valid creation request and leaves the roster unchanged | `SchoolAdminDebaterCreateTest.daily_limit_enforced` | [Per-user daily quota][assertion-106] |
+
+### [test_live_results.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_live_results.py)
+
+27 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| A provisional result adds a repeatable cached award with the expected score, uses canonical routing and labels, and reads from a read-only database | `live_standings_are_ephemeral_and_cached_for_the_page`, `live_page_labels_provisional_results`, `build_only_reads_the_database` | [Read-only provisional page and cache][assertion-109] |
+| Unsanctioned tournaments and hybrid teams leave the affected awards unmarked | `unsanctioned_tournament_does_not_affect_standings`, `hybrid_teams_do_not_earn_live_toty` | [Sanctioning and hybrid teams][assertion-110], [No banner for unsanctioned results][assertion-111] |
+| Live award markers display the host label, tournament name, or default label before linking to the source. The native feed ignores results without a host ID. | `live_markers_use_host_school_name_with_fallbacks`, `tournament_without_host_is_ignored` | [Marker names and hostless results][assertion-112] |
+| Official team or speaker entries suppress provisional results based on host, type, and date bounds. Schedule entries without results preserve provisional awards. | `already_imported_tournament_is_not_counted_twice`, `scheduled_tournament_without_results_does_not_hide_live_results`, `import_matching_preserves_type_and_date_bounds_for_nearby_events`, `import_dated_days_apart_still_deduplicates` | [Official results and date/type bounds][assertion-113] |
+| Provisional and reviewed awards sort together by points. Club contribution controls address the same school rows with one tab and one expand-all control. | `live_markers_sort_with_reviewed_markers_by_points`, `live_page_shows_coty_debater_breakdown` | [Mixed markers and club controls][assertion-114] |
+| Historical BP awards add six per qualifier with zero placement points. Existing points qualifications keep a single bonus and display the capped contribution. | `historical_bp_autoquals_award_coty_without_placement_points`, `existing_qualification_is_not_counted_twice` | [Historical BP awards][assertion-115], [Capped points and one bonus][assertion-116] |
+| Without a live result, the club page displays the stored qualification and contribution breakout with no provisional highlights | `live_coty_matches_reviewed_breakdown_without_live_results` | [Reviewed contributions][assertion-117] |
+| Live team names use canonical affiliations and last initials. Explicit IDs preserve unaffiliated status even for temporary or synthetic records. | `new_live_toty_rows_use_school_and_debater_initials`, `explicit_debater_ids_preserve_unaffiliated_status`, `new_live_team_uses_canonical_affiliation_and_last_names` | [Canonical names and affiliations][assertion-118], [Rendered names][assertion-109] |
+| Live standings keep a bounded query count as schools and rosters grow | `standings_query_count_does_not_grow_with_rows` | [Query budget][assertion-71] |
+| When a refresh is already running, a stale snapshot remains available without waiting | `concurrent_refresh_serves_stale_standings` | [Concurrent refresh][assertion-119] |
+| The home page responds while an initial feed is pending. The banner appears after a sanctioned refresh and stays hidden for unsanctioned events. | `index_hides_banner_without_live_results`, `index_banner_appears_after_background_refresh`, `index_hides_banner_when_no_tournament_is_live` | [Home response and refreshed banner][assertion-111] |
+| Committing reviewed rankings invalidates the live snapshot generation. A stale in-flight request can finish without replacing the refreshed snapshot. | `reviewed_rankings_update_clears_live_standings_after_commit`, `in_flight_refresh_cannot_publish_to_a_new_live_generation` | [Commit and refresh race][assertion-120] |
+| Known and feed-supplied profiles honor school eligibility for provisional team, club, and varsity speaker awards. The archived test enabled provisional NOTY with a mock flag. Every production tournament type had that flag disabled, and the Rust feed keeps it disabled. | `all_live_standings_respect_school_oty_eligibility` | [School eligibility and novice feed behavior][assertion-121], [Team, speaker, and novice awards][assertion-20] |
+
 ## Archive inventory
 
 <details>
@@ -370,7 +416,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-5]: fixture_http/qualification.rs#L352
 [assertion-6]: fixture_http/qualification.rs#L305
 [assertion-7]: fixture_http/qualification.rs#L418
-[assertion-8]: fixture_http/live.rs#L242
+[assertion-8]: fixture_http/live.rs#L298
 [assertion-9]: fixture_http/qualification.rs#L463
 [assertion-10]: migrations.rs#L46
 [assertion-11]: fixture_http.rs#L436
@@ -467,3 +513,20 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-102]: fixture_http/speaks_statistics.rs#L967
 [assertion-103]: fixture_http/speaks_statistics.rs#L1004
 [assertion-104]: ../src/admin/speaks/distribution/tests.rs#L43
+[assertion-105]: fixture_http/school_roles.rs#L396
+[assertion-106]: fixture_http/school_roles.rs#L214
+[assertion-107]: fixture_http/school_roles.rs#L38
+[assertion-108]: fixture_http/school_roles.rs#L307
+[assertion-109]: fixture_http/live.rs#L138
+[assertion-110]: fixture_http/live.rs#L275
+[assertion-111]: fixture_http/live.rs#L525
+[assertion-112]: fixture_http/live.rs#L563
+[assertion-113]: fixture_http/live.rs#L198
+[assertion-114]: fixture_http/live.rs#L623
+[assertion-115]: fixture_http/live.rs#L672
+[assertion-116]: fixture_http/live.rs#L363
+[assertion-117]: fixture_http/live.rs#L711
+[assertion-118]: fixture_http/live.rs#L761
+[assertion-119]: ../src/live/tests.rs#L104
+[assertion-120]: fixture_http/live.rs#L439
+[assertion-121]: fixture_http/live.rs#L840
