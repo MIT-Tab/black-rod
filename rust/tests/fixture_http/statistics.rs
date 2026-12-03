@@ -672,6 +672,13 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
         .map(|round| round["result"].as_str().unwrap())
         .collect();
     assert_eq!(results, ["W", "W", "WF", "L"]);
+    assert_eq!(card[0]["opponent_side"], "OPP");
+    assert_eq!(card[1]["opponent_side"], "GOV");
+    for round in card {
+        assert_eq!(round["opponent"]["id"], 2);
+        assert_eq!(round["opponent"]["name"], "Solo Opponent");
+        assert_eq!(round["opponent"]["url"], "http://127.0.0.1/core/teams/2");
+    }
     let names: Vec<_> = card[0]["stats"]
         .as_array()
         .unwrap()
@@ -683,6 +690,18 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
     assert!(card[0]["stats"][1]["speaks"].is_null());
     assert_eq!(performance(unrecorded)["record"], "");
     assert_eq!(performance(unrecorded)["tab_card"], json!([]));
+    assert_eq!(
+        support::send(
+            &app,
+            "GET",
+            "/api/teams/99999/detail/",
+            &[("accept", "application/json")],
+            "",
+        )
+        .await
+        .0,
+        StatusCode::NOT_FOUND
+    );
 
     let features = black_rod::app(
         support::state(pool.clone())

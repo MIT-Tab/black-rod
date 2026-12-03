@@ -1,6 +1,6 @@
 # Django test parity
 
-The [last Django test suite](https://github.com/MIT-Tab/black-rod/tree/58199652/tests) contains 915 test functions before parameterization. The tables link archived tests to native assertions reviewed so far. Some archived tests call Django-specific machinery. The tables identify the closest native entry point and any difference in behavior under test.
+The [last Django test suite](https://github.com/MIT-Tab/black-rod/tree/58199652/tests) contains 915 test functions before parameterization across 82 files. Four additional files contain no test functions. The tables account for every archived case with links to the native assertions and describe the equivalent behavior for Django-specific checks, retired helpers, and migrations that precede the supported cutover.
 
 ## Cases reviewed in detail
 
@@ -828,6 +828,101 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | Round uploads reject a non-JSON filename and accept and apply a valid JSON amendment | `round_amendment_upload_form_requires_json_extension` | [Amendment upload form][assertion-134] |
 | The normal tournament create form omits the external URL and saves valid tournament fields | `tournament_create_form_has_no_api_url_field` | [Tournament create form][assertion-221] |
 
+### [test_merge_debaters.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_merge_debaters.py)
+
+14 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The merge request accepts a valid pair in the selected schools and stores both identities and the chosen retained profile | `merge_request_form_validation` | [Merge requests and review][assertion-237] |
+| A canonical merge reassigns teams, results, ballot scores, aliases, videos, and reaffiliations, keeps a selected ELO preference, and recalculates the affected rankings | `merge_debaters_reassigns_related_records` | [Qualification details and merge guards][assertion-238], [Merge ranking effects and undo][assertion-24], [Moves aliases and ballot scores][assertion-161] |
+| A request to merge a debater into the same identity is rejected | `merge_debaters_same_raises_error` | [Qualification details and merge guards][assertion-238] |
+| Both ballot scores survive a merge and receive distinct score indexes. Undo restores the original owners and indexes. | `merge_debaters_reindexes_conflicting_round_stats` | [Merge ranking effects and undo][assertion-24] |
+| Merging fills missing qualification details, preserves the stronger existing record, and retains older automatic qualification sources | `merge_debaters_updates_existing_qual_with_missing_details`, `merge_debaters_retains_existing_qual_details_when_present`, `merge_debaters_handles_existing_autoqual_previous_season` | [Qualification details and merge guards][assertion-238] |
+| Historical points are preserved and combined when no placements support recalculation. Eligibility uses the relevant season’s threshold. | `merge_debaters_preserves_passthrough_qual_points_without_rebuild`, `merge_debaters_uses_historical_qual_bar_for_passthrough_points` | [Qualification details and merge guards][assertion-238] |
+| Scoring results rebuild the retained debater’s qualification points while leaving unrelated totals intact. Rebuilding adds points qualification when earned and clears stale qualification in a non-scoring season. | `merge_debaters_recomputes_qual_points_for_merged_debater_only`, `merge_debaters_creates_points_qual_when_merged_results_cross_bar`, `merge_debaters_removes_stale_points_qual_when_recomputed_points_drop` | [Merge ranking effects and undo][assertion-24] |
+| Speaker points are recalculated after a merge and other speakers shift places without losing their points | `merge_debaters_recomputes_soty_points_for_primary`, `merge_debaters_reflows_soty_places_for_other_rows` | [Merge ranking effects and undo][assertion-24] |
+
+### [test_merge_debater_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_merge_debater_views.py)
+
+6 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The merge-request page requires login, and an authorized school administrator can submit a selected pair without preloading the roster. Autocomplete excludes archived and synthetic entries. | `merge_request_view_requires_login`, `school_admin_can_submit_merge_request`, `merge_request_page_does_not_preload_all_debaters`, `merge_debater_autocomplete_excludes_synthetic_and_old_debaters` | [Merge requests and review][assertion-237] |
+| Only superusers can review and approve requests. The result records the reviewer and retains both names in the audit after removing the duplicate profile. | `non_superuser_cannot_access_review`, `superuser_can_approve_merge_request` | [Merge requests and review][assertion-237] |
+
+### [test_admin_alias_suggestions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_alias_suggestions.py)
+
+4 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Alias suggestions exclude ineligible names, prioritize profiles with known seasons, and include candidates whose seasons are missing. Linking creates a group or merges existing groups. | `DebaterAliasSuggestionsViewTest.lists_potential_pairs`, `DebaterAliasSuggestionsViewTest.link_action_creates_alias_group`, `DebaterAliasSuggestionsViewTest.link_action_merges_existing_groups`, `DebaterAliasSuggestionsViewTest.missing_season_data_included_and_sorted` | [Alias suggestions and linking][assertion-239] |
+
+### [test_templatetags_execution.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_templatetags_execution.py)
+
+15 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Ballot results serialize wins, losses, forfeits, and double results consistently | `TemplateTagExecutionTest.wl_filter_execution_paths` | [Ballot result labels][assertion-240] |
+| For either side, ballot cards identify the opponent, its side, and the link to the team profile | `TemplateTagExecutionTest.opponent_filter_execution`, `TemplateTagExecutionTest.opponent_url_filter_execution`, `TemplateTagExecutionTest.opponent_side_filter_execution` | [Tab card and CSV controls][assertion-80] |
+| The native renderer trims numeric trailing zeros and renders the expected ranges using its registered filters and template globals | `TemplateTagExecutionTest.number_filter_execution`, `TemplateTagExecutionTest.range_filter_execution` | [Numeric formatting and ranges][assertion-241] |
+| School standings include the relevant debaters and named qualifications and apply the standard contribution and qualification bonus cap | `TemplateTagExecutionTest.qual_display_filter_execution`, `TemplateTagExecutionTest.qual_contribution_filter_execution`, `TemplateTagExecutionTest.relevant_debaters_filter_execution` | [School qualification display and caps][assertion-16] |
+| Debater pages link the partner and school, suppress unavailable partners, and render markup-like names as text | `TemplateTagExecutionTest.partner_display_filter_execution`, `TemplateTagExecutionTest.partner_name_filter_execution`, `TemplateTagExecutionTest.partner_filters_escape_name_and_school`, `TemplateTagExecutionTest.school_filter_execution` | [Partner and school links][assertion-242], [Unavailable partner details][assertion-211] |
+| The native application compiles the shared templates and exercises the filters and display values through focused rendering and page tests | `template_tag_registration`, `all_template_filters_callable` | [Shared template compilation][assertion-203], [Numeric formatting and ranges][assertion-241], [Tab card and CSV controls][assertion-80] |
+
+### [test_focused_coverage.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_focused_coverage.py)
+
+11 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Site settings can be created, read, and changed, use unique keys, and display the key and value together in the admin list | `FocusedCoverageTest.site_setting_methods` | [Site setting forms][assertion-129] |
+| Debater profiles render full names and status and the public school and team endpoints expose stored memberships | `FocusedCoverageTest.debater_edge_cases`, `FocusedCoverageTest.school_relationships`, `FocusedCoverageTest.team_debater_relationships` | [Names, school, and status][assertion-218], [Team and member links][assertion-127] |
+| Tournament creation keeps a manual name and otherwise derives the display name from the school | `FocusedCoverageTest.tournament_edge_cases` | [Tournament name generation][assertion-124] |
+| Video creation and detail retain its participants, tournament, round, metadata, and profile link | `FocusedCoverageTest.video_model_comprehensive` | [Video storage and labels][assertion-86] |
+| Saving results persists placements, points flags, and tournament and participant associations. Invalid or conflicting submissions roll back. | `FocusedCoverageTest.result_models_comprehensive`, `FocusedCoverageTest.model_validation_and_constraints` | [Persisted placements and duplicate rejection][assertion-131], [Stored result flags and associations][assertion-189] |
+| School, debater, and tournament directory and admin records support querying the stored models. Native admin and shell commands load and export their records. | `FocusedCoverageTest.model_managers_and_querysets`, `FocusedCoverageTest.admin_basic_functionality`, `FocusedCoverageTest.resources_module` | [Admin model lists and forms][assertion-147], [Tournament model query through directory][assertion-217], [Native model export][assertion-200] |
+
+### [test_utils_generics.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_utils_generics.py)
+
+10 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Public pages accept ordinary visitors. Protected records check the applicable model permission, and edit controls follow the current user’s access. | `custom_mixin_allows_public_view_without_permission_check`, `custom_mixin_delegates_permission_check`, `custom_mixin_builds_permission_from_model`, `custom_mixin_merges_buttons_into_context` | [Model permissions][assertion-243], [Tournament editing permission][assertion-221], [Standings markers, ranks, and seasons][assertion-219] |
+| Standings tables display populated markers with their tournament links, leave empty markers blank, prefix tied places, and render decimal point totals | `marker_column_renders_when_marker_present`, `marker_column_suppresses_empty_markers`, `place_column_formats_ties`, `points_column_returns_decimal_string` | [Standings markers, ranks, and seasons][assertion-219] |
+| Season labels show the display year span in the standings and tournament views | `season_column_prefers_display_methods` | [Standings markers, ranks, and seasons][assertion-219], [Tournament season label][assertion-124] |
+| Public, account-only, and participant-restricted video permission levels are enforced at detail and random selection | `permission_utility` | [Video permissions][assertion-86] |
+
+### [test_utility_coverage.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_utility_coverage.py)
+
+6 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Same-host tournament suffixes count entries before the requested date. Entering a manual name overrides automatic naming. | `points_tournaments_increment_suffix_for_same_host`, `manual_name_overrides_generated_name`, `suffix_counts_only_previous_tournaments` | [Naming and backdated tournaments][assertion-124] |
+| A Nationals event uses the automatic suffix and disables ordinary scoring flags. Rankings also skip non-scoring results. | `special_qual_type_applies_suffix_and_flags`, `tournament_point_helpers_respect_flags` | [Nationals name and scoring flags][assertion-124], [Scoring and non-scoring results][assertion-20] |
+| The tournament page formats the numeric season as a year span | `get_season_display_formats_numeric_seasons` | [Season display][assertion-124] |
+
+### [test_utils_execution.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_utils_execution.py)
+
+5 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Tab cards count both sides’ wins and include each participant’s recorded speaker data. With no ballots, the public payload has an empty record and an empty card, and missing team IDs are rejected. | `get_record_counts_government_and_opposition_wins`, `get_record_returns_empty_string_without_rounds`, `get_tab_card_data_returns_stats_for_each_debater`, `get_tab_card_data_returns_none_for_missing_team`, `get_tab_card_data_returns_none_without_rounds` | [Tab card and CSV controls][assertion-80], [Missing team response][assertion-207] |
+
+### [test_round_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_round_utils.py)
+
+4 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The career card counts wins on both sides, returns the matching ballot and speaker fields, and omits cards and records when no rounds are recorded | `RoundUtilityTests.get_record_counts_wins_for_both_sides`, `RoundUtilityTests.get_tab_card_data_returns_round_and_stats`, `RoundUtilityTests.tab_card_data_returns_none_when_no_rounds`, `RoundUtilityTests.get_record_returns_empty_string_without_rounds` | [Tab card and CSV controls][assertion-80] |
+
 ## Archive inventory
 
 <details>
@@ -991,14 +1086,14 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-14]: fixture_http/people.rs#L397
 [assertion-15]: fixture_http/people.rs#L1199
 [assertion-16]: fixture_http/maintenance.rs#L406
-[assertion-17]: fixture_http/maintenance.rs#L684
-[assertion-18]: fixture_http/maintenance.rs#L653
+[assertion-17]: fixture_http/maintenance.rs#L697
+[assertion-18]: fixture_http/maintenance.rs#L666
 [assertion-19]: ../src/standings/tests.rs#L4
-[assertion-20]: fixture_http/maintenance.rs#L838
-[assertion-21]: fixture_http/maintenance.rs#L974
-[assertion-22]: fixture_http/maintenance.rs#L475
+[assertion-20]: fixture_http/maintenance.rs#L851
+[assertion-21]: fixture_http/maintenance.rs#L987
+[assertion-22]: fixture_http/maintenance.rs#L488
 [assertion-23]: fixture_http/maintenance.rs#L336
-[assertion-24]: fixture_http/agent.rs#L650
+[assertion-24]: fixture_http/agent.rs#L782
 [assertion-25]: ../src/points/tests.rs#L92
 [assertion-26]: ../src/points/tests.rs#L4
 [assertion-27]: ../src/points/tests.rs#L50
@@ -1047,7 +1142,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-70]: fixture_http/people.rs#L243
 [assertion-71]: query_budgets.rs#L690
 [assertion-72]: fixture_http/people.rs#L26
-[assertion-73]: fixture_http/editorial.rs#L105
+[assertion-73]: fixture_http/editorial.rs#L153
 [assertion-74]: fixture_http/people.rs#L330
 [assertion-75]: fixture_http/people.rs#L606
 [assertion-76]: fixture_http/people.rs#L1297
@@ -1097,11 +1192,11 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-120]: fixture_http/live.rs#L439
 [assertion-121]: fixture_http/live.rs#L840
 [assertion-122]: fixture_http/site_admin.rs#L129
-[assertion-123]: fixture_http/people.rs#L1691
-[assertion-124]: fixture_http/editorial.rs#L616
+[assertion-123]: fixture_http/people.rs#L1712
+[assertion-124]: fixture_http/editorial.rs#L664
 [assertion-125]: fixture_http/agent.rs#L127
 [assertion-126]: migrations.rs#L17
-[assertion-127]: fixture_http/people.rs#L1814
+[assertion-127]: fixture_http/people.rs#L1899
 [assertion-128]: fixture_http/tournament_audit.rs#L256
 [assertion-129]: fixture_http/site_admin.rs#L775
 [assertion-130]: ../src/claims/edit/tests.rs#L13
@@ -1191,11 +1286,11 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-214]: ../src/tournament_import/source/tests.rs#L10
 [assertion-215]: fixture_http/results_review.rs#L529
 [assertion-216]: ../src/tournament_import/results/forms/tests.rs#L4
-[assertion-217]: fixture_http/editorial.rs#L197
+[assertion-217]: fixture_http/editorial.rs#L245
 [assertion-218]: fixture_http/people.rs#L21
 [assertion-219]: fixture_http/editorial.rs#L24
 [assertion-220]: fixture_http/workflows.rs#L1276
-[assertion-221]: fixture_http/editorial.rs#L468
+[assertion-221]: fixture_http/editorial.rs#L516
 [assertion-222]: fixture_http/workflows.rs#L810
 [assertion-223]: ../src/scheduling/tests.rs#L4
 [assertion-224]: fixture_http/partnership.rs#L342
@@ -1211,3 +1306,10 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-234]: deployment.rs#L127
 [assertion-235]: deployment.rs#L169
 [assertion-236]: fixture_http/people.rs#L723
+[assertion-237]: fixture_http/people.rs#L1552
+[assertion-238]: fixture_http/agent.rs#L650
+[assertion-239]: fixture_http/people.rs#L1484
+[assertion-240]: ../src/team_profile/tests.rs#L4
+[assertion-241]: ../src/web/tests.rs#L19
+[assertion-242]: fixture_http/people.rs#L1835
+[assertion-243]: fixture_http/site_admin.rs#L329

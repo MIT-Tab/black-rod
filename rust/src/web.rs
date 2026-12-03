@@ -700,8 +700,10 @@ static TEMPLATES: LazyLock<Result<Environment<'static>, minijinja::Error>> = Laz
         asset
     });
     environment.add_filter("number", |number: minijinja::Value| {
-        f64::try_from(number)
-            .ok()
+        number
+            .as_str()
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .or_else(|| f64::try_from(number).ok())
             .map(|number| number.to_string())
             .unwrap_or_default()
     });

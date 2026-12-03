@@ -409,6 +409,7 @@ async fn historical_school_qualification_summary_uses_saved_points_and_qualifica
     let both = profile(&pool, "Avery Awarded", campus, Some("2025")).await;
     let points_only = profile(&pool, "Blair Points", campus, Some("2025")).await;
     let qual_only = profile(&pool, "Casey Qualifier", campus, Some("2025")).await;
+    let capped = profile(&pool, "Drew Capped", campus, Some("2025")).await;
     let event = tournament(&pool, "Prior Qualification Open", campus).await;
     let path = format!("/api/schools/{campus}/detail/?season=2025");
     let app = support::router(pool.clone());
@@ -428,20 +429,31 @@ async fn historical_school_qualification_summary_uses_saved_points_and_qualifica
                         value["points"].as_f64().unwrap(),
                         value["qualled"].as_bool().unwrap(),
                         value["contribution"].as_f64().unwrap(),
+                        value["auto_quals"].as_str().unwrap().to_owned(),
                     ),
                 )
             })
             .collect::<BTreeMap<_, _>>()
     };
     assert!(breakdown().await.is_empty());
-    sqlx::query("INSERT INTO core_qualpoints (season,debater_id,points) VALUES ('2025',$1,5),('2025',$2,12)")
-        .bind(both).bind(points_only).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core_qualpoints (season,debater_id,points) VALUES
+        ('2025',$1,40),('2025',$2,40),('2025',$3,65)",
+    )
+    .bind(both)
+    .bind(points_only)
+    .bind(capped)
+    .execute(&pool)
+    .await
+    .unwrap();
     sqlx::query(
         "INSERT INTO core_qual (season,debater_id,qual_type,points,place,tied,tournament_id)
-        VALUES ('2025',$1,0,-1,-1,FALSE,$3),('2025',$2,4,-1,-1,FALSE,$3)",
+        VALUES ('2025',$1,0,-1,-1,FALSE,$4),('2025',$2,4,-1,-1,FALSE,$4),
+               ('2025',$3,1,-1,-1,FALSE,$4),('2025',$3,2,-1,-1,FALSE,$4)",
     )
     .bind(both)
     .bind(qual_only)
+    .bind(capped)
     .bind(event)
     .execute(&pool)
     .await
@@ -462,9 +474,10 @@ async fn historical_school_qualification_summary_uses_saved_points_and_qualifica
         assert_eq!(
             breakdown().await,
             BTreeMap::from([
-                (both, (5.0, true, 11.0)),
-                (points_only, (12.0, false, 12.0)),
-                (qual_only, (0.0, true, 6.0)),
+                (both, (40.0, true, 46.0, "".into())),
+                (points_only, (40.0, false, 40.0, "".into())),
+                (qual_only, (0.0, true, 6.0, "Expansion".into())),
+                (capped, (65.0, true, 66.0, "Brandeis IV, Yale IV".into())),
             ])
         );
     }

@@ -1587,6 +1587,10 @@ async fn school_admin_merge_request_requires_privileged_review_and_preserves_aud
     let review = "/core/merge-debaters/review/";
     let anonymous = support::send(&app, "GET", create, &[], "").await;
     assert_eq!(anonymous.0, StatusCode::FOUND);
+    assert_eq!(
+        anonymous.1[header::LOCATION],
+        format!("/auth/login?next={create}")
+    );
     let (school_admin, _) = Browser::signin_as(&app, "coverage-requester", false, "/").await;
     let form = school_admin.get(&app, create).await;
     assert_eq!(form.0, StatusCode::OK);
@@ -1644,6 +1648,23 @@ async fn school_admin_merge_request_requires_privileged_review_and_preserves_aud
     let (request, first_school, second_school) = &pending[0];
     assert_eq!(first_school, "Coverage Merge School");
     assert_eq!(second_school, first_school);
+    let selected: (i64, i64, String, String) = sqlx::query_as(
+        "SELECT CAST(primary_debater_id AS BIGINT),CAST(secondary_debater_id AS BIGINT),
+                primary_name,secondary_name FROM core_mergedebaterrequest WHERE id=$1",
+    )
+    .bind(request)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        selected,
+        (
+            primary,
+            duplicate,
+            "CoverageMerge Keep".into(),
+            "CoverageMerge Duplicate".into()
+        )
+    );
     let request_value = request.to_string();
     let approval = [
         ("action", "approve"),
@@ -1808,6 +1829,70 @@ async fn debater_forms_normalize_names_and_only_keep_regions_with_an_outreach_op
     .await
     .unwrap();
     assert_eq!(public(last_only).await["debater"]["name"], "Only Last");
+}
+
+#[tokio::test]
+async fn profile_partner_links_escape_names_and_handle_solo_rosters() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Profile Partner University").await;
+    let partner_school = school(&pool, "<em>Partner School</em>").await;
+    let person = profile(&pool, "Fixture Owner", campus, Some("2025")).await;
+    let partner = profile(
+        &pool,
+        "<b>Partner</b> Example",
+        partner_school,
+        Some("2025"),
+    )
+    .await;
+    let duo = tournament(&pool, "Two Person Open", campus).await;
+    let solo = tournament(&pool, "Solo Open", campus).await;
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic)
+                 VALUES (1,'Two Person Team','',FALSE),(2,'Solo Team','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(1,$2),(2,$1)")
+        .bind(person)
+        .bind(partner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
+         VALUES ($1,1,1,1,TRUE,FALSE),($2,2,1,1,TRUE,FALSE)",
+    )
+    .bind(duo).bind(solo).execute(&pool).await.unwrap();
+    let app = support::router(pool);
+    let (status, _, markup) = support::send(
+        &app,
+        "GET",
+        &format!("/core/debaters/{person}?all=1"),
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let doc = Html::parse_document(&markup);
+    let partner_links = Selector::parse(&format!("a[href='/core/debaters/{partner}']")).unwrap();
+    let school_links =
+        Selector::parse(&format!("a[href='/core/schools/{partner_school}']")).unwrap();
+    let tags = Selector::parse("em,b").unwrap();
+    let links: Vec<_> = doc.select(&partner_links).collect();
+    assert!(links.len() >= 2);
+    for link in links {
+        assert_eq!(link.text().collect::<String>(), "<b>Partner</b> Example");
+        assert!(link.select(&tags).next().is_none());
+    }
+    let school = doc.select(&school_links).next().unwrap();
+    assert_eq!(school.text().collect::<String>(), "<em>Partner School</em>");
+    assert!(school.select(&tags).next().is_none());
+    assert!(
+        doc.root_element()
+            .text()
+            .any(|text| text.contains("NO PARTNER"))
+    );
 }
 
 #[tokio::test]

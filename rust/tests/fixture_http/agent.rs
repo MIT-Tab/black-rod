@@ -647,6 +647,138 @@ async fn canonical_merge_keeps_each_individual_qualification_and_one_club_bonus(
 }
 
 #[tokio::test]
+async fn canonical_merge_preserves_qualification_details_and_uses_historical_thresholds() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    create_write_credential(&pool).await;
+    let campus = school(&pool, "Qualification Merge Campus").await;
+    let retained = profile(&pool, "Retained Debater", campus, Some("2025")).await;
+    let removed = profile(&pool, "Merged Debater", campus, Some("2026")).await;
+    let historical = tournament(&pool, "Historical Qualifier", campus).await;
+    let other = tournament(&pool, "Other Qualifier", campus).await;
+    let prior_affiliation = profile(&pool, "Prior Affiliation", campus, Some("2021")).await;
+    sqlx::query("UPDATE core_debater SET first_season='2022',elo_manual_opt='opt_out' WHERE id=$1")
+        .bind(removed)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_reaff (season,reaff_date,new_debater_id,old_debater_id)
+                 VALUES ('2023','2023-02-01',$1,$2)",
+    )
+    .bind(removed)
+    .bind(prior_affiliation)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_video (round,\"case\",description,link,password,permissions,
+                                         lo_id,mg_id,mo_id,pm_id,tournament_id)
+                 VALUES (1,'','','https://example.invalid/merge-video','',0,$1,$1,$1,$2,$3)",
+    )
+    .bind(prior_affiliation)
+    .bind(removed)
+    .bind(historical)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_qualpoints (season,debater_id,points)
+         VALUES ('2023',$1,4),('2023',$2,6),('2025',$1,6),('2025',$2,7)",
+    )
+    .bind(retained)
+    .bind(removed)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_qual (season,debater_id,qual_type,tournament_id,points,place,tied)
+         VALUES ('2023',$1,0,NULL,-1,-1,FALSE),('2023',$2,0,$3,10,2,TRUE),
+                ('2022',$1,0,$3,9,3,FALSE),('2022',$2,0,$4,7,5,FALSE),
+                ('2025',$1,4,NULL,-1,-1,FALSE),('2025',$2,4,$3,-1,-1,FALSE)",
+    )
+    .bind(retained)
+    .bind(removed)
+    .bind(historical)
+    .bind(other)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = support::router(pool.clone());
+    let retained_record = request(
+        &app,
+        &format!("records/debaters/{retained}/"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let removed_record = request(
+        &app,
+        &format!("records/debaters/{removed}/"),
+        None,
+        StatusCode::OK,
+    )
+    .await;
+    let same = batch(vec![json!({
+        "op":"merge_debaters", "source_id":retained, "target_id":retained,
+        "source_revision":retained_record["revision"], "target_revision":retained_record["revision"]
+    })]);
+    request(&app, "batches/", Some(&same), StatusCode::BAD_REQUEST).await;
+    let change = batch(vec![json!({
+        "op":"merge_debaters", "source_id":removed, "target_id":retained,
+        "source_revision":removed_record["revision"], "target_revision":retained_record["revision"]
+    })]);
+    request(&app, "batches/", Some(&change), StatusCode::OK).await;
+    request(
+        &app,
+        &format!("records/debaters/{removed}/"),
+        None,
+        StatusCode::NOT_FOUND,
+    )
+    .await;
+    let profile: (String, String, String) = sqlx::query_as(
+        "SELECT first_season,latest_season,elo_manual_opt FROM core_debater WHERE id=$1",
+    )
+    .bind(retained)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(profile, ("2022".into(), "2026".into(), "opt_out".into()));
+    let related: (i64, i64) = sqlx::query_as(
+        "SELECT CAST(v.pm_id AS BIGINT),CAST(r.new_debater_id AS BIGINT)
+         FROM core_video v CROSS JOIN core_reaff r WHERE v.tournament_id=$1 AND r.old_debater_id=$2",
+    )
+    .bind(historical).bind(prior_affiliation).fetch_one(&pool).await.unwrap();
+    assert_eq!(related, (retained, retained));
+    let points: Vec<(String, f64)> = sqlx::query_as(
+        "SELECT season,CAST(points AS DOUBLE PRECISION) FROM core_qualpoints
+         WHERE debater_id=$1 ORDER BY season",
+    )
+    .bind(retained)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(points, [("2023".into(), 10.0), ("2025".into(), 13.0)]);
+    let qualifications = sqlx::query_as::<_, (String, i64, Option<i64>, f64, i64, i64)>(
+        "SELECT season,CAST(qual_type AS BIGINT),CAST(tournament_id AS BIGINT),
+                CAST(points AS DOUBLE PRECISION),CAST(place AS BIGINT),CAST(tied AS BIGINT)
+         FROM core_qual WHERE debater_id=$1 ORDER BY season,qual_type",
+    )
+    .bind(retained)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        qualifications,
+        [
+            ("2022".into(), 0, Some(historical), 9.0, 3, 0),
+            ("2023".into(), 0, Some(historical), 10.0, 2, 1),
+            ("2025".into(), 0, None, -1.0, -1, 0),
+            ("2025".into(), 4, Some(historical), -1.0, -1, 0),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() {
     let (_directory, pool) = support::empty_sqlite().await;
     create_write_credential(&pool).await;
@@ -728,6 +860,45 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
         }
         owners
     };
+    let excluded = tournament(&pool, "Event Without Qualification Points", campus).await;
+    sqlx::query("UPDATE core_tournament SET season='2024',qual_type=1 WHERE id=$1")
+        .bind(excluded)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let excluded_team: i64 = sqlx::query_scalar(
+        "INSERT INTO core_team (name,short_name,synthetic) VALUES ('No Qualification Points','',FALSE)
+         RETURNING CAST(id AS BIGINT)",
+    ).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2),($1,$3)")
+        .bind(excluded_team)
+        .bind(second)
+        .bind(partner_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+                 VALUES ($1,$2,1,1,FALSE,TRUE)")
+        .bind(excluded_team).bind(excluded).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_qualpoints (season,debater_id,points) VALUES ('2024',$1,30),('2026',$2,7)")
+        .bind(first).bind(partner_a).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core_qual (season,debater_id,qual_type,points,place,tied)
+                 VALUES ('2024',$1,0,-1,-1,FALSE)",
+    )
+    .bind(first)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_soty (season,debater_id,place,points,tied,marker_one,
+                 marker_two,marker_three,marker_four,marker_five,marker_six)
+                 VALUES ('2026',$1,1,12,FALSE,12,0,0,0,0,0)",
+    )
+    .bind(partner_a)
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let ballots = tournament(&pool, "Ballot Merge Test", campus).await;
     let mut sides = [0; 2];
@@ -812,9 +983,14 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
     .await
     .unwrap();
     assert_eq!(qualifications, ["2025", "2026"]);
-    let speaker = sqlx::query_as::<_, (i64,f64)>("SELECT CAST(debater_id AS BIGINT),CAST(points AS DOUBLE PRECISION) FROM core_soty WHERE season='2026'")
+    let speaker = sqlx::query_as::<_, (i64,f64,i64)>("SELECT CAST(debater_id AS BIGINT),
+        CAST(points AS DOUBLE PRECISION),CAST(place AS BIGINT) FROM core_soty WHERE season='2026' ORDER BY place")
         .fetch_all(&pool).await.unwrap();
-    assert_eq!(speaker, [(first, 16.)]);
+    assert_eq!(speaker, [(first, 16., 1), (partner_a, 12., 2)]);
+    let untouched_points: f64 = sqlx::query_scalar(
+        "SELECT CAST(points AS DOUBLE PRECISION) FROM core_qualpoints WHERE season='2026' AND debater_id=$1",
+    ).bind(partner_a).fetch_one(&pool).await.unwrap();
+    assert_eq!(untouched_points, 7.0);
 
     let undo = format!("batches/{}/undo/", merged["id"]);
     let revert = json!({"request_id":Uuid::new_v4(),"reason":"Restore the ranking fixture"});
@@ -839,13 +1015,13 @@ async fn canonical_merge_rebuilds_rankings_and_undo_restores_the_prior_awards() 
             .fetch_one(&pool)
             .await
             .unwrap(),
-        0
+        1
     );
     assert_eq!(
-        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_qual")
-            .fetch_one(&pool)
+        sqlx::query_scalar::<_, String>("SELECT season FROM core_qual ORDER BY season")
+            .fetch_all(&pool)
             .await
             .unwrap(),
-        0
+        ["2024"]
     );
 }

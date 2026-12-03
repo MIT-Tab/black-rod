@@ -26,6 +26,7 @@ async fn standings_pages_use_the_selected_season_tab_and_online_qualification_ru
     let campus = school(&pool, "Online Standings University").await;
     let qualified = profile(&pool, "At Threshold", campus, Some("2020")).await;
     let below = profile(&pool, "Below Threshold", campus, Some("2020")).await;
+    let event = tournament(&pool, "Marker Invitational", campus).await;
     sqlx::query(
         "INSERT INTO core_onlinequal (season,place,points,tied,marker_one,marker_two,
                  marker_three,marker_four,marker_five,marker_six,debater_id)
@@ -33,6 +34,18 @@ async fn standings_pages_use_the_selected_season_tab_and_online_qualification_ru
     )
     .bind(qualified)
     .bind(below)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_soty (season,place,points,tied,marker_one,marker_two,marker_three,
+                 marker_four,marker_five,marker_six,debater_id,tournament_one_id)
+                 VALUES ('2020',2,7.25,TRUE,7.25,0,0,0,0,0,$1,$3),
+                        ('2020',3,2,FALSE,0,0,0,0,0,0,$2,NULL)",
+    )
+    .bind(qualified)
+    .bind(below)
+    .bind(event)
     .execute(&pool)
     .await
     .unwrap();
@@ -62,6 +75,41 @@ async fn standings_pages_use_the_selected_season_tab_and_online_qualification_ru
         .map(|cell| cell.text().collect::<String>().trim().to_owned())
         .collect::<Vec<_>>();
     assert_eq!(qualification_marks, ["*", ""]);
+    let ranks = online
+        .select(&selector("#soty tbody td:first-child"))
+        .map(|cell| {
+            cell.text()
+                .collect::<String>()
+                .split_whitespace()
+                .collect::<String>()
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(ranks, ["T-2", "3"]);
+    let points = online
+        .select(&selector("#soty tbody td:nth-child(4)"))
+        .map(|cell| cell.text().collect::<String>().trim().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(points, ["7.25", "2"]);
+    let marker_cells = selector("#soty tbody td:nth-child(5)");
+    let mut markers = online.select(&marker_cells);
+    let marker = markers.next().unwrap();
+    assert!(marker.text().collect::<String>().trim().starts_with("7.25"));
+    let marker_link = marker
+        .select(&selector("a[href]"))
+        .next()
+        .unwrap()
+        .attr("href")
+        .unwrap();
+    assert!(marker_link.ends_with(&format!("/core/tournaments/{event}")));
+    assert!(
+        markers
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>()
+            .trim()
+            .is_empty()
+    );
 
     let fallback = get("/?season=1900&default=invalid").await;
     assert!(
@@ -694,4 +742,22 @@ async fn tournament_creation_persists_defaults_types_names_and_autoqual_cutoffs(
             );
         }
     }
+    let (_, backdated) = create("2024", "2024-09-30", "0", "").await;
+    let (_, same_date) = create("2024", "2024-09-30", "0", "").await;
+    assert_eq!(read(backdated).await.0, "Fixture Host University I");
+    assert_eq!(read(same_date).await.0, "Fixture Host University I");
+    let (_, automatic_nationals) = create("2025", "2025-10-11", "8", "").await;
+    assert_eq!(
+        read(automatic_nationals).await.0,
+        "Fixture Host University Nationals"
+    );
+    let awards_disabled: i64 = sqlx::query_scalar(
+        "SELECT CAST(NOT (qual OR toty OR soty OR noty OR online_qual_points) AS BIGINT)
+         FROM core_tournament WHERE id=$1",
+    )
+    .bind(automatic_nationals)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(awards_disabled, 1);
 }
