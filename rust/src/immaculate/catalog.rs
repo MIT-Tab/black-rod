@@ -34,7 +34,8 @@ const TOP_SPEAKER_TEAM_ROUNDS: [(i64, &str); 4] = [
     (16, "octofinals"),
 ];
 pub(super) const TOP_SPEAKER_TEAM_ROUND: &str = "top_speaker_team_round";
-pub(super) const TOURNAMENT_FINISH: &str = "tournament_finish";
+pub(super) const TOURNAMENT_WIN: &str = "tournament_win";
+pub(super) const RECENT_TOP_SPEAKER: &str = "recent_top_speaker";
 const EVENT_TYPES: &[(i64, &str)] = &[
     (7, "Pro-Am"),
     (13, "Pro-Am"),
@@ -439,7 +440,7 @@ fn placements(catalog: &mut Catalog, schools: &HashMap<i64, String>, person: &st
 async fn team_results(
     conn: &mut AnyConnection,
     date: &str,
-    recent_finish_start: NaiveDate,
+    recent_results_start: NaiveDate,
     catalog: &mut Catalog,
     history: &mut History,
 ) -> Result<(), ApiError> {
@@ -513,21 +514,16 @@ async fn team_results(
                 .entry(event.id)
                 .and_modify(|place| *place = (*place).min(event.place))
                 .or_insert(event.place);
-            if event.day >= recent_finish_start {
-                catalog.measure(TOURNAMENT_FINISH, &person, -event.place);
-                for (cutoff, label) in [
-                    (1, "Won a tournament in the last three years"),
-                    (2, "Reached a tournament final in the last three years"),
-                ] {
-                    if event.place <= cutoff {
-                        catalog.plain(
-                            format!("{TOURNAMENT_FINISH}:{cutoff}"),
-                            label.into(),
-                            Some(TOURNAMENT_FINISH),
-                            &person,
-                            [event.id],
-                        );
-                    }
+            if event.day >= recent_results_start {
+                catalog.measure(TOURNAMENT_WIN, &person, -event.place);
+                if event.place == 1 {
+                    catalog.plain(
+                        TOURNAMENT_WIN.into(),
+                        "Won a tournament in the last three years".into(),
+                        None,
+                        &person,
+                        [event.id],
+                    );
                 }
             }
             placements(catalog, &history.schools, &person, &event);
@@ -568,6 +564,7 @@ async fn team_results(
 async fn speaker_results(
     conn: &mut AnyConnection,
     date: &str,
+    recent_results_start: NaiveDate,
     team_round_start: NaiveDate,
     catalog: &mut Catalog,
     history: &mut History,
@@ -589,6 +586,18 @@ async fn speaker_results(
             .expect("profile has a career");
         career.tournament(&event, history.affiliations.get(&id).copied());
         let rank = (event.place - row.try_get::<i64, _>("tie")?).max(1);
+        if event.day >= recent_results_start {
+            catalog.measure(RECENT_TOP_SPEAKER, &person, -rank);
+            if rank == 1 {
+                catalog.plain(
+                    RECENT_TOP_SPEAKER.into(),
+                    "Won top speaker at a tournament in the last three years".into(),
+                    Some("top_speaker"),
+                    &person,
+                    [event.id],
+                );
+            }
+        }
         if rank <= 10
             && event.day >= team_round_start
             && let Some(&place) = career.team_places.get(&event.id)
@@ -964,10 +973,18 @@ pub(super) async fn load(
     let mut history = History::default();
     profiles(conn, &mut catalog, &mut history, end).await?;
     let day = date.to_string();
-    let recent_finish_start = date.checked_sub_months(Months::new(36)).unwrap_or(date);
-    team_results(conn, &day, recent_finish_start, &mut catalog, &mut history).await?;
+    let recent_results_start = date.checked_sub_months(Months::new(36)).unwrap_or(date);
+    team_results(conn, &day, recent_results_start, &mut catalog, &mut history).await?;
     let team_round_start = NaiveDate::from_ymd_opt(end - 3, 8, 1).unwrap_or(date);
-    speaker_results(conn, &day, team_round_start, &mut catalog, &mut history).await?;
+    speaker_results(
+        conn,
+        &day,
+        recent_results_start,
+        team_round_start,
+        &mut catalog,
+        &mut history,
+    )
+    .await?;
     standings(conn, end, &mut catalog, &mut history).await?;
     let mut rows = sqlx::query(ATTENDANCE).bind(&day).fetch(&mut *conn);
     while let Some(row) = rows.next().await {
@@ -1043,7 +1060,7 @@ mod tests {
     use sqlx::Connection;
 
     #[tokio::test]
-    async fn team_finish_clues_use_recent_results_and_match_speaks_by_tournament() {
+    async fn tournament_award_clues_use_recent_results_and_match_speaks_by_tournament() {
         sqlx::any::install_default_drivers();
         let mut conn = AnyConnection::connect("sqlite::memory:").await.unwrap();
         for sql in [
@@ -1054,7 +1071,7 @@ mod tests {
             "INSERT INTO core_tournament VALUES (1, '2026', '2026-09-11', NULL, 0), (2, '2026', '2026-10-09', NULL, 0), (3, '2022', '2023-04-14', NULL, 0)",
             "INSERT INTO core_team VALUES (1, FALSE), (2, FALSE), (3, FALSE), (4, FALSE), (6, FALSE)",
             "INSERT INTO core_teamresult VALUES (1, 2, 1, 1), (1, 8, 1, 1), (2, 6, 1, 1), (3, 9, 1, 2), (3, 1, 1, 3), (4, -1, 1, 1), (6, 1, 0, 2)",
-            "INSERT INTO core_speakerresult VALUES (5, 11, 0, TRUE, 1), (2, 4, 1, FALSE, 2), (3, 10, 1, FALSE, 2), (3, 1, 1, FALSE, 3), (4, 1, 1, FALSE, 1)",
+            "INSERT INTO core_speakerresult VALUES (5, 11, 0, TRUE, 1), (2, 2, 0, TRUE, 2), (3, 10, 1, FALSE, 2), (3, 1, 1, FALSE, 3), (4, 1, 1, FALSE, 1)",
         ] {
             sqlx::query(sql).execute(&mut conn).await.unwrap();
         }
@@ -1063,7 +1080,10 @@ mod tests {
                 .map(|id| (id, format!("d{id}")))
                 .chain([(5, "d1".to_owned()), (6, "d6".to_owned())])
                 .collect(),
-            progress: HashMap::from([(TOP_SPEAKER_TEAM_ROUND.into(), HashMap::new())]),
+            progress: [TOP_SPEAKER_TEAM_ROUND, TOURNAMENT_WIN, RECENT_TOP_SPEAKER]
+                .into_iter()
+                .map(|key| (key.into(), HashMap::new()))
+                .collect(),
             ..Default::default()
         };
         let mut history = History {
@@ -1079,10 +1099,11 @@ mod tests {
             ..Default::default()
         };
         let date = "2026-12-02";
+        let recent_results_start = "2023-12-02".parse().unwrap();
         team_results(
             &mut conn,
             date,
-            "2023-12-02".parse().unwrap(),
+            recent_results_start,
             &mut catalog,
             &mut history,
         )
@@ -1091,6 +1112,7 @@ mod tests {
         speaker_results(
             &mut conn,
             date,
+            recent_results_start,
             "2023-08-01".parse().unwrap(),
             &mut catalog,
             &mut history,
@@ -1107,10 +1129,19 @@ mod tests {
             assert!(!clue.people.contains("d4"));
         }
         assert_eq!(catalog.progress[TOP_SPEAKER_TEAM_ROUND]["d3"], -9);
-        let wins = &catalog.clues[&format!("{TOURNAMENT_FINISH}:1")];
-        let finals = &catalog.clues[&format!("{TOURNAMENT_FINISH}:2")];
-        assert_eq!(wins.topic, finals.topic);
-        assert_eq!(wins.people, HashSet::from(["d6".into()]));
-        assert_eq!(finals.people, HashSet::from(["d1".into(), "d6".into()]));
+        assert_eq!(
+            catalog.clues[TOURNAMENT_WIN].people,
+            HashSet::from(["d6".into()])
+        );
+        assert_eq!(catalog.progress[TOURNAMENT_WIN]["d3"], -9);
+        assert_eq!(
+            catalog.clues[RECENT_TOP_SPEAKER].people,
+            HashSet::from(["d2".into(), "d4".into()])
+        );
+        assert_eq!(
+            catalog.clues[RECENT_TOP_SPEAKER].topic,
+            catalog.clues["top_speaker"].topic
+        );
+        assert_eq!(catalog.progress[RECENT_TOP_SPEAKER]["d3"], -10);
     }
 }
