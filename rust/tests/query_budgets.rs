@@ -232,6 +232,137 @@ async fn import_results_within_the_query_budget(statements: &AtomicUsize) {
     assert_eq!(club_points, 92.0);
 }
 
+async fn bulk_qualification_rebuild_handles_a_hundred_members_and_corrected_results(
+    statements: &AtomicUsize,
+) {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let host = support::school(&pool, "Bulk Qualification University").await;
+    let scored = support::tournament(&pool, "Qualification Correction Source", host).await;
+    let trigger = support::tournament(&pool, "Qualification Rebuild Open", host).await;
+    sqlx::query("UPDATE core_tournament SET season='2026',date='2026-10-24',num_teams=32,qual=TRUE WHERE id IN ($1,$2)")
+        .bind(scored).bind(trigger).execute(&pool).await.unwrap();
+    let manual = support::profile(&pool, "Standalone Member", host, Some("2026")).await;
+    sqlx::query(
+        "INSERT INTO core_qual (season,debater_id,qual_type,points,place,tied)
+        VALUES ('2026',$1,4,-1,-1,FALSE)",
+    )
+    .bind(manual)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let team: i64 = sqlx::query_scalar(
+        "INSERT INTO core_team (name,short_name,synthetic) VALUES ('Bulk Qualification Team','',FALSE)
+         RETURNING CAST(id AS BIGINT)",
+    ).fetch_one(&pool).await.unwrap();
+    let result: i64 = sqlx::query_scalar(
+        "INSERT INTO core_teamresult
+        (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
+        VALUES ($1,$2,1,1,TRUE,FALSE) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(scored)
+    .bind(team)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let add = async |range: std::ops::Range<usize>| {
+        for index in range {
+            let member =
+                support::profile(&pool, &format!("Qual Member{index}"), host, Some("2026")).await;
+            sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+                .bind(team)
+                .bind(member)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+    };
+    let app = support::router(pool.clone());
+    let (admin, _) = support::Browser::signin(&app, false, "/").await;
+    let value = trigger.to_string();
+    let fields = [
+        ("tournament", value.as_str()),
+        ("varsity_teams-TOTAL_FORMS", "0"),
+        ("varsity_teams-INITIAL_FORMS", "0"),
+        ("varsity_speakers-TOTAL_FORMS", "0"),
+        ("varsity_speakers-INITIAL_FORMS", "0"),
+        ("novice_teams-TOTAL_FORMS", "0"),
+        ("novice_teams-INITIAL_FORMS", "0"),
+        ("novice_speakers-TOTAL_FORMS", "0"),
+        ("novice_speakers-INITIAL_FORMS", "0"),
+        ("unplaced_teams-TOTAL_FORMS", "0"),
+        ("unplaced_teams-INITIAL_FORMS", "0"),
+    ];
+    let rebuild = async || {
+        let (queries, (status, _, body)) = measure(
+            &pool,
+            statements,
+            admin.submit(&app, "/core/tournaments/data_entry", &fields),
+        )
+        .await;
+        assert_eq!(status, StatusCode::FOUND, "{body}");
+        queries
+    };
+    let points = async || {
+        sqlx::query_scalar::<_,f64>(
+            "SELECT CAST(points AS DOUBLE PRECISION) FROM core_coty WHERE season='2026' AND school_id=$1")
+            .bind(host).fetch_one(&pool).await.unwrap()
+    };
+    add(0..2).await;
+    let small = rebuild().await;
+    assert_eq!(points().await, 46.0);
+    add(2..100).await;
+    let large = rebuild().await;
+    assert!(
+        (1..=45).contains(&large),
+        "bulk rebuild used {large} statements"
+    );
+    assert!(
+        large <= small + 1,
+        "rebuilding for 100 members took {large} statements after {small} for two"
+    );
+    let qualifiers: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM core_qual WHERE season='2026' AND qual_type=0")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(qualifiers, 100);
+    let earned: Vec<f64> = sqlx::query_scalar(
+        "SELECT CAST(points AS DOUBLE PRECISION) FROM core_qualpoints WHERE season='2026'",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(earned, vec![14.0; 100]);
+    assert_eq!(points().await, 2006.0);
+
+    sqlx::query("DELETE FROM core_teamresult WHERE id=$1")
+        .bind(result)
+        .execute(&pool)
+        .await
+        .unwrap();
+    rebuild().await;
+    let remaining: (i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM core_qualpoints WHERE season='2026'),
+                (SELECT COUNT(*) FROM core_qual WHERE season='2026' AND qual_type=0),
+                (SELECT COUNT(*) FROM core_team WHERE id=$1)",
+    )
+    .bind(team)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, (0, 0, 1));
+    let manual_qual: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_qual WHERE season='2026' AND debater_id=$1 AND qual_type=4",
+    )
+    .bind(manual)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(manual_qual, 1);
+    assert_eq!(points().await, 6.0);
+}
+
 async fn rank_tied_awards_in_a_fixed_number_of_queries(statements: &AtomicUsize) {
     let (_directory, pool) = support::empty_sqlite().await;
     let state = AppState::new(pool.clone(), 2026);
@@ -604,6 +735,7 @@ async fn standings_directories_and_result_entry_keep_database_queries_bounded() 
         );
     }
     import_results_within_the_query_budget(&statements).await;
+    bulk_qualification_rebuild_handles_a_hundred_members_and_corrected_results(&statements).await;
     rank_tied_awards_in_a_fixed_number_of_queries(&statements).await;
     doty_preview_is_read_only_and_keeps_the_same_query_count(&statements).await;
     denied_speaks_statistics_do_not_load_the_report(&pool, &statements).await;

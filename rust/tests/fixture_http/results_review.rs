@@ -142,7 +142,12 @@ async fn result_setup_validates_the_url_without_fetching_and_adds_the_requested_
         .submit(
             &app,
             SETUP,
-            &[("tournament", &event), ("api_url", &pending.address)],
+            &[
+                ("tournament", &event),
+                ("api_url", &pending.address),
+                ("import_varsity_teams", "on"),
+                ("import_counts", "on"),
+            ],
         )
         .await;
     assert_eq!(external.0, StatusCode::FOUND);
@@ -183,7 +188,281 @@ async fn result_setup_validates_the_url_without_fetching_and_adds_the_requested_
 }
 
 #[tokio::test]
+async fn import_discovery_is_superuser_only_and_opens_cached_results_when_source_is_offline() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let staff = support::create_user(&pool, "ordinary-staff").await;
+    sqlx::query("UPDATE core_user SET is_staff=TRUE WHERE id=$1")
+        .bind(staff)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let host = school(&pool, "Discovery Fixture University").await;
+    let source = ImportSource::serve(json!({
+        "schema_version":1,"import_ready":true,
+        "tournament":{"name":"Cached Discovery Open","date":"2026-10-24","season":"2026",
+            "tournament_type":0,"host_school":{"apda_id":host,"name":"Discovery Fixture University"}},
+        "new_schools":[],"new_debater_data":[],
+        "varsity_team_placements":[],"novice_team_placements":[],"non_placing_teams":[],
+        "varsity_speaker_awards":[],"novice_speaker_awards":[],"debater_counts":{"teams":32},
+        "bundle":{"rounds":[]}
+    })).await;
+    let state = support::state(pool.clone())
+        .with_live(black_rod::Live::new(None, vec![source.address.clone()]).unwrap());
+    state
+        .run_command("cache_mittab_results", &[])
+        .await
+        .unwrap();
+    assert_eq!(source.request_count(), 1);
+    source.available.store(false, Ordering::Relaxed);
+    let app = black_rod::app(state);
+    let page = "/core/tournaments/import/";
+    assert_eq!(
+        support::send(&app, "GET", page, &[], "").await.0,
+        StatusCode::FOUND
+    );
+    let (ordinary, _) = Browser::signin_as(&app, "ordinary-staff", false, "/").await;
+    assert_eq!(ordinary.get(&app, page).await.0, StatusCode::FORBIDDEN);
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let (status, _, contents) = admin.get(&app, page).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(contents.contains("Cached Discovery Open"));
+    let source_key = field(&contents, "source");
+    let selected = admin.submit(&app, page, &[("source", &source_key)]).await;
+    assert_eq!(selected.0, StatusCode::FOUND);
+    let target = selected.1[header::LOCATION].to_str().unwrap();
+    let parameters = query(target);
+    assert!(!parameters["review"].is_empty());
+    let event: i64 = parameters["tournament"].parse().unwrap();
+    let stored: (i64, String, String) = sqlx::query_as(
+        "SELECT CAST(host_id AS BIGINT),CAST(date AS TEXT),season FROM core_tournament WHERE id=$1",
+    )
+    .bind(event)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, (host, "2026-10-24".into(), "2026".into()));
+    assert_eq!(source.request_count(), 2);
+    assert_eq!(admin.get(&app, target).await.0, StatusCode::OK);
+    assert_eq!(source.request_count(), 2);
+}
+
+#[tokio::test]
+async fn result_entry_prefills_all_five_panels_and_preserves_historical_awards() {
+    for (season, current) in [("2019", true), ("2018", false)] {
+        let (_directory, pool) = support::empty_sqlite().await;
+        support::create_staff(&pool).await;
+        let host = school(&pool, "Stored Results University").await;
+        let event = tournament(&pool, "Stored Results Open", host).await;
+        sqlx::query(
+            "UPDATE core_tournament SET season=$1,date=$2,noty=TRUE,
+            num_novice_debaters=24,qual=TRUE WHERE id=$3",
+        )
+        .bind(season)
+        .bind(format!("{season}-10-12"))
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let varsity = profile(&pool, "Varsity One", host, Some(season)).await;
+        let varsity_second = profile(&pool, "Varsity Two", host, Some(season)).await;
+        let novice = profile(&pool, "Novice One", host, Some(season)).await;
+        let novice_second = profile(&pool, "Novice Two", host, Some(season)).await;
+        let former = profile(&pool, "Former Qualifier", host, Some(season)).await;
+        sqlx::query("UPDATE core_debater SET status=0 WHERE id IN ($1,$2)")
+            .bind(novice)
+            .bind(novice_second)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut teams = Vec::new();
+        for (name, first, second, division, place, ghost) in [
+            ("Varsity Team", varsity, varsity_second, 1, 4, true),
+            ("Novice Team", novice, novice_second, 0, 1, false),
+            ("Unplaced Team", varsity, novice, 1, -1, false),
+        ] {
+            let team: i64 = sqlx::query_scalar(
+                "INSERT INTO core_team (name,short_name,synthetic)
+                 VALUES ($1,'',FALSE) RETURNING CAST(id AS BIGINT)",
+            )
+            .bind(name)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+            teams.push(team);
+            sqlx::query(
+                "INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2),($1,$3)",
+            )
+            .bind(team)
+            .bind(first)
+            .bind(second)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core_teamresult
+                (tournament_id,team_id,type_of_place,place,ghost_points,counts_for_points)
+                VALUES ($1,$2,$3,$4,$5,TRUE)",
+            )
+            .bind(event)
+            .bind(team)
+            .bind(division)
+            .bind(place)
+            .bind(ghost)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        sqlx::query(
+            "INSERT INTO core_speakerresult
+            (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+            VALUES ($1,$2,1,3,TRUE,TRUE,FALSE),($1,$3,0,1,FALSE,TRUE,FALSE)",
+        )
+        .bind(event)
+        .bind(varsity)
+        .bind(novice)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query(
+            "INSERT INTO core_qual (season,qual_type,debater_id,tournament_id,points,place,tied)
+            VALUES ($1,0,$2,$3,12,1,FALSE)",
+        )
+        .bind(season)
+        .bind(former)
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO core_toty
+            (team_id,season,points,marker_one,marker_two,marker_three,marker_four,marker_five,marker_six,place,tied)
+            VALUES ($1,$2,99,99,0,0,0,0,0,1,FALSE)")
+            .bind(teams[0]).bind(season).execute(&pool).await.unwrap();
+        for (table, person) in [("core_soty", varsity), ("core_noty", novice)] {
+            sqlx::query(sqlx::AssertSqlSafe(format!("INSERT INTO {table}
+                 (debater_id,season,points,marker_one,marker_two,marker_three,marker_four,marker_five,marker_six,place,tied)
+                 VALUES ($1,$2,99,99,0,0,0,0,0,1,FALSE)")))
+                .bind(person).bind(season).execute(&pool).await.unwrap();
+        }
+        let app = black_rod::app(
+            black_rod::AppState::new(pool.clone(), 2019)
+                .with_session_secret(support::SECRET.to_owned()),
+        );
+        let (admin, _) = Browser::signin(&app, false, "/").await;
+        let (status, _, markup) = admin
+            .get(&app, &format!("{ENTRY}?tournament={event}"))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(markup.contains("Stored Results Open"));
+        let mut fields = vec![("tournament".to_owned(), event.to_string())];
+        for (tab, first, second) in [
+            ("varsity_teams", varsity, Some(varsity_second)),
+            ("novice_teams", novice, Some(novice_second)),
+            ("unplaced_teams", varsity, Some(novice)),
+            ("varsity_speakers", varsity, None),
+            ("novice_speakers", novice, None),
+        ] {
+            let first_key = if second.is_some() {
+                "debater_one"
+            } else {
+                "speaker"
+            };
+            assert_eq!(field(&markup, &format!("{tab}-INITIAL_FORMS")), "1");
+            let key = format!("{tab}-0-{first_key}");
+            assert_eq!(field(&markup, &key), first.to_string());
+            fields.extend([
+                (format!("{tab}-TOTAL_FORMS"), "1".into()),
+                (format!("{tab}-INITIAL_FORMS"), "1".into()),
+                (format!("{tab}-0-ORDER"), "1".into()),
+                (format!("{tab}-0-counts_for_points"), "on".into()),
+                (key, first.to_string()),
+            ]);
+            if let Some(second) = second {
+                let key = format!("{tab}-0-debater_two");
+                assert_eq!(field(&markup, &key), second.to_string());
+                fields.push((key, second.to_string()));
+            }
+        }
+        let page = Html::parse_document(&markup);
+        for name in [
+            "varsity_speakers-0-tie",
+            "varsity_teams-0-ghost_points",
+            "varsity_speakers-0-counts_for_points",
+        ] {
+            let selector = Selector::parse(&format!("input[name='{name}'][checked]")).unwrap();
+            assert!(page.select(&selector).next().is_some(), "{name}");
+        }
+        fields.push(("varsity_speakers-0-tie".to_owned(), "on".into()));
+        let fields = fields
+            .iter()
+            .map(|(key, value)| (key.as_str(), value.as_str()))
+            .collect::<Vec<_>>();
+        let (status, headers, body) = admin.submit(&app, ENTRY, &fields).await;
+        assert_eq!(status, StatusCode::FOUND, "{season}: {body}");
+        assert_eq!(
+            headers[header::LOCATION],
+            format!("/core/tournaments/{event}")
+        );
+        let teams_saved: Vec<(i64, i64, i64)> = sqlx::query_as(
+            "SELECT CAST(team_id AS BIGINT),CAST(type_of_place AS BIGINT),CAST(place AS BIGINT)
+             FROM core_teamresult WHERE tournament_id=$1 ORDER BY team_id",
+        )
+        .bind(event)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            teams_saved,
+            [(teams[0], 1, 1), (teams[1], 0, 1), (teams[2], 1, -1)]
+        );
+        let speakers_saved: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
+            "SELECT CAST(debater_id AS BIGINT),CAST(type_of_place AS BIGINT),CAST(place AS BIGINT),
+                    CAST(CASE WHEN tie THEN 1 ELSE 0 END AS BIGINT)
+             FROM core_speakerresult WHERE tournament_id=$1 ORDER BY debater_id",
+        )
+        .bind(event)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(speakers_saved, [(varsity, 1, 1, 1), (novice, 0, 1, 0)]);
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>(
+                "SELECT COUNT(*) FROM core_qual WHERE debater_id=$1 AND tournament_id=$2"
+            )
+            .bind(former)
+            .bind(event)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+            0
+        );
+        let points: (f64,f64,f64) = sqlx::query_as(
+            "SELECT (SELECT CAST(points AS DOUBLE PRECISION) FROM core_toty WHERE team_id=$1 AND season=$4),
+                    (SELECT CAST(points AS DOUBLE PRECISION) FROM core_soty WHERE debater_id=$2 AND season=$4),
+                    (SELECT CAST(points AS DOUBLE PRECISION) FROM core_noty WHERE debater_id=$3 AND season=$4)",
+        ).bind(teams[0]).bind(varsity).bind(novice).bind(season).fetch_one(&pool).await.unwrap();
+        if current {
+            for value in [points.0, points.1, points.2] {
+                assert!(value > 0.0 && value < 99.0, "{points:?}");
+            }
+            let club: f64 = sqlx::query_scalar(
+                "SELECT CAST(points AS DOUBLE PRECISION) FROM core_coty WHERE school_id=$1 AND season=$2",
+            ).bind(host).bind(season).fetch_one(&pool).await.unwrap();
+            assert!(club > 0.0, "{club}");
+        } else {
+            assert_eq!(points, (99.0, 99.0, 99.0));
+        }
+    }
+}
+
+#[tokio::test]
 async fn result_review_reconciles_school_and_debater_ids_before_importing_awards_and_rounds() {
+    for roster_size in [None, Some(0), Some(1)] {
+        review_corrected_result(roster_size).await;
+    }
+}
+
+async fn review_corrected_result(roster_size: Option<usize>) {
     let (_directory, pool) = support::empty_sqlite().await;
     let administrator = support::create_staff(&pool).await;
     sqlx::query("INSERT INTO core_user (username,password,email,first_name,last_name,date_joined,is_active,is_staff,is_superuser,can_view_private_videos)
@@ -191,8 +470,26 @@ async fn result_review_reconciles_school_and_debater_ids_before_importing_awards
         .bind(administrator).execute(&pool).await.unwrap();
     let campus = school(&pool, "Existing Campus").await;
     let known = profile(&pool, "Existing Speaker", campus, Some("2025")).await;
+    let opponent = profile(&pool, "Known Opponent", campus, Some("2025")).await;
+    let partner = profile(&pool, "Known Partner", campus, Some("2025")).await;
     let event = tournament(&pool, "MIT-Tab Review Invitational", campus).await;
     let other_event = tournament(&pool, "Unrelated Invitational", campus).await;
+    let recorded_round = json!({
+        "import_key":"review-fixture-1","round_number":1,"stage":"prelim","victor":1,
+        "gov":{"debater_ids":[11,22],"source_names":["Incoming Speaker","Existing Speaker"]},
+        "opp":{"debater_ids":[33,44],"source_names":["Known Opponent","Known Partner"]},
+        "judges":[{"original_name":"Fixture Chair","is_chair":true}]
+    });
+    let mut rounds = vec![recorded_round.clone()];
+    if let Some(size) = roster_size {
+        let mut extra = recorded_round;
+        extra["import_key"] = json!("review-fixture-27");
+        extra["round_number"] = json!(27);
+        for field in ["debater_ids", "source_names"] {
+            extra["gov"][field].as_array_mut().unwrap().truncate(size);
+        }
+        rounds.insert(0, extra);
+    }
     let source = ImportSource::serve(json!({
         "schema_version":1,"tournament":{"name":"Results from MIT-Tab"},"import_ready":true,
         "new_schools":["Source Campus"],
@@ -202,10 +499,9 @@ async fn result_review_reconciles_school_and_debater_ids_before_importing_awards
         "bundle":{
             "schema_version":1,"source":"mit_tab_black_rod_bundle",
             "schools":[{"id":1,"name":"Source Campus"}],
-            "debaters":[{"id":11,"name":"Incoming Speaker","school_id":1},{"id":22,"apda_id":known,"name":"Existing Speaker"}],
-            "rounds":[{"import_key":"review-fixture-1","round_number":1,"stage":"prelim","victor":1,
-                "gov":{"debater_ids":[11],"source_names":["Incoming Speaker"]},
-                "opp":{"debater_ids":[22],"source_names":["Existing Speaker"]}}],
+            "debaters":[{"id":11,"name":"Incoming Speaker","school_id":1},{"id":22,"apda_id":known,"name":"Existing Speaker"},
+                        {"id":33,"apda_id":opponent,"name":"Known Opponent"},{"id":44,"apda_id":partner,"name":"Known Partner"}],
+            "rounds":rounds,
         },
     })).await;
     let app = support::router(pool.clone());
@@ -258,6 +554,7 @@ async fn result_review_reconciles_school_and_debater_ids_before_importing_awards
         StatusCode::BAD_REQUEST
     );
 
+    source.available.store(false, Ordering::Relaxed);
     let preview = browser.get(&app, review_url).await;
     assert_eq!(preview.0, StatusCode::OK, "{}", preview.2);
     assert!(preview.2.contains("Incoming Speaker"));
@@ -355,6 +652,55 @@ async fn result_review_reconciles_school_and_debater_ids_before_importing_awards
     ).bind(event).bind(provisional_person.parse::<i64>().unwrap()).fetch_one(&pool).await.unwrap();
     assert_eq!(recorded, (1, 1, 1, 1, 0));
     assert_eq!(source.request_count(), 1);
+    let person_id: i64 = provisional_person.parse().unwrap();
+    let normal_roster: Vec<i64> = sqlx::query_scalar(
+        "SELECT CAST(m.debater_id AS BIGINT) FROM core_round r
+         JOIN core_team_debaters m ON r.gov_id=m.team_id
+         WHERE r.tournament_id=$1 AND r.import_key='review-fixture-1' ORDER BY m.debater_id",
+    )
+    .bind(event)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(normal_roster, [known, person_id]);
+    let extra = sqlx::query_as::<_, (i64, Option<i64>)>(
+        "SELECT CAST(r.gov_id AS BIGINT),CAST(m.gov_2_alias_id AS BIGINT)
+         FROM core_round r JOIN core_importedroundmetadata m ON m.round_id=r.id
+         WHERE r.tournament_id=$1 AND r.import_key='review-fixture-27'",
+    )
+    .bind(event)
+    .fetch_optional(&pool)
+    .await
+    .unwrap();
+    if roster_size == Some(1) {
+        let (team, second_alias) = extra.unwrap();
+        assert_eq!(second_alias, None);
+        let roster: Vec<i64> = sqlx::query_scalar(
+            "SELECT CAST(debater_id AS BIGINT) FROM core_team_debaters WHERE team_id=$1",
+        )
+        .bind(team)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(roster, [person_id]);
+    } else {
+        assert_eq!(extra, None);
+    }
+    let detail = saved.1[header::LOCATION].to_str().unwrap();
+    let message = support::cookie(&saved.1, "messages");
+    if roster_size == Some(0) {
+        let (message, _) = message.expect("an incomplete roster should produce a warning");
+        let cookies = format!("{}; messages={message}", browser.cookie);
+        let (status, _, page) =
+            support::send(&app, "GET", detail, &[("cookie", &cookies)], "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(page.contains("Skipped 1 round with incomplete rosters."));
+        assert!(page.contains("review-fixture-27"));
+        assert!(page.contains("the export lists 0."));
+    } else {
+        assert!(message.is_none());
+        assert_eq!(browser.get(&app, detail).await.0, StatusCode::OK);
+    }
 
     let manual = browser
         .get(&app, &format!("{ENTRY}?tournament={event}"))
@@ -365,7 +711,6 @@ async fn result_review_reconciles_school_and_debater_ids_before_importing_awards
         provisional_person
     );
 
-    source.available.store(false, Ordering::Relaxed);
     let cached = browser.get(&app, entry_url).await;
     assert_eq!(cached.0, StatusCode::FOUND);
     let new_review = query(cached.1[header::LOCATION].to_str().unwrap());

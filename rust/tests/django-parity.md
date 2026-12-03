@@ -498,6 +498,65 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | --- | --- | --- |
 | Chrome applies the saved desktop theme and the mobile system preference, tests visible text contrast on the archived page lists, and checks mobile replay and standings controls | `DarkThemeTest.dark_mode_and_text_contrast_desktop`, `DarkThemeTest.system_dark_mode_and_text_contrast_mobile` | [Desktop and mobile Chrome checks][assertion-182] |
 
+### [test_round_amendments.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_round_amendments.py)
+
+6 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Round uploads add, edit, and remove ballots, judges, speaker statistics, and provenance. Failed batches roll back and elimination rounds clear speaker statistics. | `round_amendments_create_update_and_delete_round_with_related_data`, `round_amendments_clear_outround_stat_fields` | [Batch edits, out-rounds, and rollback][assertion-134] |
+| Moving an import moves every linked source and ballot. Deleting it removes linked rounds and their dependent records. | `round_amendments_delete_tournament_import_removes_linked_rounds`, `round_amendments_move_import_moves_linked_rounds_and_sources` | [Move and delete imports][assertion-183] |
+| Amendments create missing synthetic identities and slot-based ballot statistics and can resolve synthetic competitors to real profiles | `round_amendments_apply_synthetic_resolution`, `round_amendments_update_round_can_create_synthetic_alias_and_slot_ref_stats` | [Ballot aliases and resolution][assertion-184] |
+
+### [test_mittab_bundle_upload_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_mittab_bundle_upload_view.py)
+
+4 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The tournament upload link and deprecated bundle page are restricted to superusers. The upload requires results and still accepts legacy files. | `superuser_can_view_upload_page_and_button`, `non_superuser_cannot_access_upload_page`, `upload_page_warns_when_results_missing`, `deprecated_upload_still_imports_legacy_bundle` | [Legacy upload and identity resolution][assertion-185] |
+
+### [test_mittab_bundle_import.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_mittab_bundle_import.py)
+
+10 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Legacy competitor matching reuses exact names, prefers the matching tournament result even with a negative external ID, excludes competing synthetic matches, and creates missing synthetic competitors. Imported judge provenance uses dedicated judge records in Rust. | `import_creates_synthetic_debaters_and_alias_backed_judges`, `import_reuses_unique_exact_name_match`, `import_prefers_competitor_with_existing_tournament_result`, `import_filters_out_synthetic_competitor_matches`, `import_resolves_minus_one_exact_name_match_by_existing_tournament_result` | [Legacy upload and identity resolution][assertion-185], [Dedicated MiT-Tab judges][assertion-186] |
+| A revised bundle drops omitted ballots, retains earlier ballots whose new rosters are incomplete, reuses either side when switching to a solo roster, and rejects duplicate content | `reupload_replaces_prior_bundle_rounds_missing_from_new_file`, `import_preserves_existing_round_with_incomplete_roster`, `reimport_updates_a_round_to_a_solo_side_and_reuses_the_team`, `duplicate_bundle_hash_is_rejected` | [Bundle reupload and solo rosters][assertion-187] |
+| Uploading a bundle before recording results leaves the tournament unchanged | `import_requires_existing_results` | [Legacy upload and identity resolution][assertion-185] |
+
+### [test_results_import_setup_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_results_import_setup_view.py)
+
+3 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Setup opens manual entry without a URL and opens a review for the available categories with a valid URL, deferring the fetch until review | `setup_post_redirects_without_api_url_when_no_categories`, `setup_post_redirects_with_selected_api_categories`, `setup_does_not_make_network_requests_before_review` | [Result setup and row fragments][assertion-188] |
+
+### [test_results_import_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_results_import_views.py)
+
+11 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Setup uses the tournament request parameter. The row fragment uses the requested panel, populates the speaker position, and rejects other HTTP methods. | `setup_view_get_tournament_uses_request_parameter`, `get_new_team_form_renders_requested_form`, `get_new_team_form_rejects_non_get`, `get_new_team_form_sets_order_for_speaker` | [Result setup and row fragments][assertion-188] |
+| Result entry prefills all five saved panels, accepts the submitted tournament ID, reranks current awards, corrects club standings and qualifications, and preserves historical awards | `get_form_initial_uses_database_seed_for_results`, `update_rankings_noop_for_other_season`, `update_rankings_rebuilds_coty_related_rankings`, `done_rebuilds_results_and_triggers_rankings`, `get_tournament_uses_post_parameter` | [Saved panels and current-season ranking][assertion-189], [Persisted placements and duplicate rejection][assertion-131] |
+| Review stages school and debater records and uses their local identities to seed the available results | `process_step_creates_entities_from_api`, `get_form_prefills_api_initial` | [Corrected result and ballot import][assertion-190] |
+
+### [test_import_sources.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_import_sources.py)
+
+10 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Refreshing a source replaces the entire payload. An unavailable directory retains its snapshots. Confirmed disappearance starts the retention window and a successful refresh resets it. | `snapshot_overwrite_fallback_and_expiry`, `directory_failure_does_not_evict_but_disappearance_starts_retention`, `successful_refresh_replaces_entire_snapshot_and_resets_disappearance` | [Snapshot replacement and retention][assertion-191] |
+| Review snapshots remain immutable and scoped and incomplete chunks are rejected across workers | `review_is_immutable_scoped_and_detects_missing_chunks` | [Cross-worker review storage][assertion-192] |
+| Discovery is restricted to superusers. An import can create, link, and reopen a tournament for review from its cached results while the remote source is offline. | `admin_only_discovery_and_cached_import` | [Discovery permissions and offline review][assertion-193] |
+| Bulk qualification updates remove corrected or withdrawn results, preserve manual qualifications and teams, and stay within 45 queries for a 100-member roster | `bulk_qualifications_correct_corrections_and_query_budget`, `bulk_rebuild_preserves_standalone_manual_qualification` | [Qualification changes and query budget][assertion-194] |
+| Tie ranks and persistence for a 32-team import each stay within their query budgets | `ranking_ties_have_bounded_queries`, `import_persistence_query_budget_for_32_teams` | [Tie ranks][assertion-195], [32-team import budget][assertion-196] |
+| Saving a cached review while the source is offline preserves corrected identities on results and ballots. A one-person roster is retained and an empty roster produces a warning for the skipped ballot. | `review_save_imports_rounds_and_corrected_identity_without_network` | [Corrected result and ballot import][assertion-190] |
+
 ## Archive inventory
 
 <details>
@@ -680,7 +739,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-33]: ../src/doty/tests.rs#L148
 [assertion-34]: fixture_http/statistics.rs#L145
 [assertion-35]: ../src/doty/tests.rs#L217
-[assertion-36]: query_budgets.rs#L290
+[assertion-36]: query_budgets.rs#L421
 [assertion-37]: ../src/immaculate/tests.rs#L9
 [assertion-38]: ../src/immaculate/generate/tests.rs#L4
 [assertion-39]: ../src/immaculate/generate/tests.rs#L63
@@ -715,7 +774,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-68]: ../src/immaculate/practice/tests.rs#L140
 [assertion-69]: fixture_http/people.rs#L178
 [assertion-70]: fixture_http/people.rs#L243
-[assertion-71]: query_budgets.rs#L559
+[assertion-71]: query_budgets.rs#L690
 [assertion-72]: fixture_http/people.rs#L26
 [assertion-73]: fixture_http/editorial.rs#L24
 [assertion-74]: fixture_http/people.rs#L330
@@ -735,7 +794,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-88]: ../src/elo/ingestion/tests.rs#L163
 [assertion-89]: fixture_http/speaks_statistics.rs#L168
 [assertion-90]: fixture_http/speaks_statistics.rs#L392
-[assertion-91]: query_budgets.rs#L420
+[assertion-91]: query_budgets.rs#L551
 [assertion-92]: fixture_http/speaks_statistics.rs#L1030
 [assertion-93]: fixture_http/speaks_statistics.rs#L444
 [assertion-94]: fixture_http/speaks_statistics.rs#L518
@@ -772,25 +831,25 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-125]: fixture_http/agent.rs#L127
 [assertion-126]: migrations.rs#L17
 [assertion-127]: fixture_http/people.rs#L1779
-[assertion-128]: fixture_http/tournament_audit.rs#L186
+[assertion-128]: fixture_http/tournament_audit.rs#L188
 [assertion-129]: fixture_http/site_admin.rs#L775
 [assertion-130]: ../src/claims/edit/tests.rs#L13
 [assertion-131]: fixture_http/workflows.rs#L500
 [assertion-132]: fixture_http/synthetic.rs#L118
 [assertion-133]: fixture_http/synthetic.rs#L668
-[assertion-134]: fixture_http/workflows.rs#L1938
+[assertion-134]: fixture_http/workflows.rs#L2148
 [assertion-135]: fixture_http/people.rs#L1378
 [assertion-136]: fixture_http/synthetic.rs#L278
 [assertion-137]: fixture_http/synthetic.rs#L246
 [assertion-138]: fixture_http/synthetic.rs#L546
 [assertion-139]: fixture_http/synthetic.rs#L565
-[assertion-140]: fixture_http/workflows.rs#L1226
+[assertion-140]: fixture_http/workflows.rs#L1436
 [assertion-141]: fixture_http/synthetic.rs#L439
 [assertion-142]: fixture_http/synthetic.rs#L176
-[assertion-143]: fixture_http/tournament_audit.rs#L568
-[assertion-144]: fixture_http/tournament_audit.rs#L712
-[assertion-145]: fixture_http/tournament_audit.rs#L500
-[assertion-146]: fixture_http/tournament_audit.rs#L405
+[assertion-143]: fixture_http/tournament_audit.rs#L787
+[assertion-144]: fixture_http/tournament_audit.rs#L931
+[assertion-145]: fixture_http/tournament_audit.rs#L719
+[assertion-146]: fixture_http/tournament_audit.rs#L407
 [assertion-147]: fixture_http/site_admin.rs#L395
 [assertion-148]: fixture_http/site_admin.rs#L642
 [assertion-149]: fixture_http/site_admin.rs#L545
@@ -810,11 +869,11 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-163]: fixture_http/agent.rs#L231
 [assertion-164]: fixture_http/agent.rs#L196
 [assertion-165]: fixture_http.rs#L376
-[assertion-166]: fixture_http/workflows.rs#L979
+[assertion-166]: fixture_http/workflows.rs#L1189
 [assertion-167]: ../src/elo/ingestion/tests.rs#L317
-[assertion-168]: fixture_http/workflows.rs#L1014
+[assertion-168]: fixture_http/workflows.rs#L1224
 [assertion-169]: ../src/elo/ingestion/tests.rs#L233
-[assertion-170]: query_budgets.rs#L444
+[assertion-170]: query_budgets.rs#L575
 [assertion-171]: ../src/elo/ingestion/tests.rs#L279
 [assertion-172]: ../src/elo/ingestion/tests.rs#L430
 [assertion-173]: ../src/elo/ingestion/tests.rs#L513
@@ -823,7 +882,21 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-176]: http.rs#L194
 [assertion-177]: fixture_http/workflows.rs#L506
 [assertion-178]: runtime_configuration.rs#L30
-[assertion-179]: fixture_http/workflows.rs#L1752
+[assertion-179]: fixture_http/workflows.rs#L1962
 [assertion-180]: fixture_http/account_management.rs#L19
 [assertion-181]: ../src/oauth/provider/tests.rs#L11
 [assertion-182]: fixture_http/browser.rs#L176
+[assertion-183]: fixture_http/tournament_audit.rs#L502
+[assertion-184]: fixture_http/tournament_audit.rs#L601
+[assertion-185]: fixture_http/workflows.rs#L815
+[assertion-186]: ../src/tournament_import/bundle/tests.rs#L10
+[assertion-187]: fixture_http/workflows.rs#L955
+[assertion-188]: fixture_http/results_review.rs#L96
+[assertion-189]: fixture_http/results_review.rs#L251
+[assertion-190]: fixture_http/results_review.rs#L459
+[assertion-191]: ../src/tournament_import/source/tests.rs#L10
+[assertion-192]: ../src/tournament_import/source/tests.rs#L99
+[assertion-193]: fixture_http/results_review.rs#L191
+[assertion-194]: query_budgets.rs#L235
+[assertion-195]: query_budgets.rs#L366
+[assertion-196]: query_budgets.rs#L128

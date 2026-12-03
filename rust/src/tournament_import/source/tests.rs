@@ -35,13 +35,15 @@ async fn source_refresh_retains_snapshots_until_confirmed_disappearance_expires(
     let source = {
         let phase = phase.clone();
         move || async move {
-            let count = match *phase.read().unwrap() {
-                DirectoryState::Listed => 32,
-                DirectoryState::Relisted => 64,
+            let (count, name, rounds) = match *phase.read().unwrap() {
+                DirectoryState::Listed => (32, "Retained Open", json!([{"import_key":"initial"}])),
+                DirectoryState::Relisted => {
+                    (64, "Revised Open", json!([{"import_key":"corrected"}]))
+                }
                 _ => return (StatusCode::SERVICE_UNAVAILABLE, Json(Value::Null)),
             };
             let mut snapshot = json!({"schema_version":1,"import_ready":true,
-                    "tournament":{"name":"Retained Open"},"debater_counts":{"teams":count},"bundle":{}});
+                    "tournament":{"name":name},"debater_counts":{"teams":count},"bundle":{"rounds":rounds}});
             for name in RESULT_KEYS {
                 snapshot[name] = json!([]);
             }
@@ -85,7 +87,11 @@ async fn source_refresh_retains_snapshots_until_confirmed_disappearance_expires(
     assert_eq!(index(&state).await[&id].missing_since, None);
     *phase.write().unwrap() = DirectoryState::Unavailable;
     let recovered = fresh_or_cached(&state, &url).await.unwrap();
-    assert_eq!(recovered["debater_counts"]["teams"], 64);
+    let mut expected = (*before).clone();
+    expected["debater_counts"]["teams"] = json!(64);
+    expected["tournament"]["name"] = json!("Revised Open");
+    expected["bundle"]["rounds"] = json!([{"import_key":"corrected"}]);
+    assert_eq!(*recovered, expected);
     server.abort();
 }
 

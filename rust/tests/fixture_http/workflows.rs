@@ -782,6 +782,175 @@ async fn scheduling_workspace_uploads_versioned_inputs_and_retains_browser_outpu
     assert_eq!(body, "Total Penalty: 123 Seed: 7");
 }
 
+const MITTAB_UPLOAD: &str = "/core/tournaments/mittab_bundle/upload";
+
+async fn upload_mittab_bundle(
+    router: &Router,
+    browser: &Browser,
+    event: i64,
+    bundle: &Value,
+) -> (StatusCode, HeaderMap, String) {
+    let body = format!(
+        "--fixture\r\nContent-Disposition: form-data; name=\"csrfmiddlewaretoken\"\r\n\r\n{}\r\n\
+         --fixture\r\nContent-Disposition: form-data; name=\"tournament\"\r\n\r\n{event}\r\n\
+         --fixture\r\nContent-Disposition: form-data; name=\"bundle_file\"; filename=\"results.json\"\r\n\
+         Content-Type: application/json\r\n\r\n{bundle}\r\n--fixture--\r\n",
+        browser.csrf,
+    );
+    support::send(
+        router,
+        "POST",
+        MITTAB_UPLOAD,
+        &[
+            ("cookie", &browser.cookie),
+            ("content-type", "multipart/form-data; boundary=fixture"),
+            ("origin", "http://127.0.0.1"),
+        ],
+        &body,
+    )
+    .await
+}
+
+#[tokio::test]
+async fn mittab_bundle_upload_checks_permissions_results_and_legacy_identity_resolution() {
+    use serde_json::json;
+
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let editor_id = support::create_user(&pool, "tournament-editor").await;
+    sqlx::query(
+        "INSERT INTO core_user_user_permissions (user_id,permission_id)
+        SELECT $1,p.id FROM auth_permission p JOIN django_content_type c ON c.id=p.content_type_id
+        WHERE c.app_label='core' AND p.codename='change_tournament'",
+    )
+    .bind(editor_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let host = support::school(&pool, "Legacy Bundle Host").await;
+    let other_school = support::school(&pool, "Unrelated College").await;
+    let event = support::tournament(&pool, "Legacy Bundle Open", host).await;
+    let no_results = support::tournament(&pool, "Before Results Open", host).await;
+    let competing = support::profile(&pool, "Avery Matched", host, Some("2025")).await;
+    let other = support::profile(&pool, "Avery Matched", other_school, Some("2025")).await;
+    let synthetic_duplicate = support::profile(&pool, "Blair Exact", host, Some("2025")).await;
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE WHERE id=$1")
+        .bind(synthetic_duplicate)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let exact = support::profile(&pool, "Blair Exact", host, Some("2025")).await;
+    let explicit = support::profile(&pool, "Casey Verified", host, Some("2025")).await;
+    let team: i64 = sqlx::query_scalar(
+        "INSERT INTO core_team (name,short_name,synthetic) VALUES ('Existing Result','',FALSE) RETURNING CAST(id AS BIGINT)",
+    ).fetch_one(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+        .bind(team)
+        .bind(competing)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_teamresult
+        (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
+        VALUES ($1,$2,1,-1,TRUE,FALSE)",
+    )
+    .bind(event)
+    .bind(team)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let (editor, _) = Browser::signin_as(&app, "tournament-editor", false, "/").await;
+    let detail = format!("/core/tournaments/{event}");
+    let upload_page = format!("{MITTAB_UPLOAD}?tournament={event}");
+    let detail_page = admin.get(&app, &detail).await;
+    assert_eq!(detail_page.0, StatusCode::OK);
+    assert!(detail_page.2.contains("Upload Mit-Tab Bundle (deprecated)"));
+    assert!(detail_page.2.contains(&upload_page));
+    let form = admin.get(&app, &upload_page).await;
+    assert_eq!(form.0, StatusCode::OK);
+    assert!(form.2.contains("Upload Mit-Tab Bundle: Legacy Bundle Open"));
+    assert!(form.2.contains("Deprecated:"));
+    assert!(!editor.get(&app, &detail).await.2.contains(MITTAB_UPLOAD));
+    assert_eq!(
+        editor.get(&app, &upload_page).await.0,
+        StatusCode::FORBIDDEN
+    );
+
+    let round = |key: &str, number, external_id| {
+        json!({
+            "import_key":key,"round_number":number,"stage":"prelim","victor":1,
+            "gov":{"debater_ids":[external_id,12],"source_names":["Avery Matched","Blair Exact"]},
+            "opp":{"debater_ids":[21,22],"source_names":["Casey Verified","Drew Imported"]},
+            "judges":[{"original_name":"Fixture Chair","is_chair":true}]
+        })
+    };
+    let legacy = json!({
+        "source":"mit_tab_black_rod_bundle","schema_version":1,
+        "schools":[{"id":1,"name":"Unmatched Bundle College"},{"id":2,"apda_id":host,"name":"Legacy Bundle Host"}],
+        "debaters":[{"id":-1,"name":"Avery Matched","school_id":1},
+                    {"id":11,"name":"Avery Matched","school_id":2},
+                    {"id":12,"name":"Blair Exact","school_id":2},
+                    {"id":21,"apda_id":explicit,"name":"Casey Verified","school_id":2},
+                    {"id":22,"name":"Drew Imported","school_id":2}],
+        "rounds":[round("legacy:1",1,-1),round("legacy:2",2,11)]
+    });
+    let forbidden = upload_mittab_bundle(&app, &editor, event, &legacy).await;
+    assert_eq!(forbidden.0, StatusCode::FORBIDDEN);
+    let too_early = upload_mittab_bundle(&app, &admin, no_results, &legacy).await;
+    assert_eq!(too_early.0, StatusCode::OK);
+    assert!(too_early.2.contains(
+        "Results must be imported for this tournament before uploading a Mit-Tab bundle."
+    ));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_tournamentimport")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+    let saved = upload_mittab_bundle(&app, &admin, event, &legacy).await;
+    assert_eq!(saved.0, StatusCode::FOUND, "{}", saved.2);
+    assert_eq!(saved.1[header::LOCATION], detail);
+    let governors: Vec<(String,i64,i64)> = sqlx::query_as(
+        "SELECT r.import_key,CAST(a.debater_id AS BIGINT),CAST(b.debater_id AS BIGINT)
+         FROM core_round r JOIN core_importedroundmetadata m ON m.round_id=r.id
+         JOIN core_debateralias a ON a.id=m.gov_1_alias_id JOIN core_debateralias b ON b.id=m.gov_2_alias_id
+         WHERE r.tournament_id=$1 ORDER BY r.import_key",
+    ).bind(event).fetch_all(&pool).await.unwrap();
+    assert_eq!(
+        governors,
+        [
+            ("legacy:1".into(), competing, exact),
+            ("legacy:2".into(), competing, exact)
+        ]
+    );
+    let government = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(x.debater_id AS BIGINT) FROM core_team_debaters x JOIN core_round r
+         ON r.gov_id=x.team_id WHERE r.tournament_id=$1 ORDER BY r.import_key,x.debater_id",
+    )
+    .bind(event)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(government, [competing, exact, competing, exact]);
+    assert!(!government.contains(&other) && !government.contains(&synthetic_duplicate));
+    let provenance: (i64,i64,i64) = sqlx::query_as(
+        "SELECT
+         (SELECT COUNT(*) FROM core_round r JOIN core_importedroundmetadata m ON m.round_id=r.id
+             JOIN core_debateralias a ON a.id=m.opp_2_alias_id JOIN core_debater d ON d.id=a.debater_id
+             WHERE r.tournament_id=$1 AND d.synthetic AND NOT d.temporary AND a.source_name='Drew Imported'),
+         (SELECT COUNT(*) FROM core_importedroundjudge j JOIN core_judge p ON p.id=j.judge_id
+             WHERE p.source_tournament_id=$1 AND j.original_name='Fixture Chair' AND j.is_chair),
+         (SELECT COUNT(*) FROM core_tournamentimport WHERE tournament_id=$1 AND import_type='mittab_bundle'
+             AND original_file_name='results.json')"
+    ).bind(event).fetch_one(&pool).await.unwrap();
+    assert_eq!(provenance, (2, 2, 1));
+}
+
 #[tokio::test]
 async fn mittab_bundle_upload_reuses_solo_rosters_and_preserves_valid_rounds_on_partial_reimport() {
     use serde_json::json;
@@ -797,49 +966,34 @@ async fn mittab_bundle_upload_reuses_solo_rosters_and_preserves_valid_rounds_on_
     .fetch_one(&pool)
     .await
     .unwrap();
-    let [(first, _), (second, _)] = fixture_members(&pool).await;
+    let [(first, first_school), (second, second_school)] = fixture_members(&pool).await;
+    let first_partner =
+        support::profile(&pool, "Bundle GovPartner", first_school, Some("2025")).await;
+    let second_partner =
+        support::profile(&pool, "Bundle OppPartner", second_school, Some("2025")).await;
     let router = support::router(pool.clone());
     let (browser, _) = Browser::signin(&router, false, "/").await;
-    let url = "/core/tournaments/mittab_bundle/upload";
-    let round = |name: &str, number| {
+    let round = |name: &str, number, gov_solo, opp_solo| {
         json!({
             "import_key":name,"round_number":number,"stage":"prelim","victor":1,
-            "gov":{"debater_ids":[1],"source_names":["First source name"]},
-            "opp":{"debater_ids":[2],"source_names":["Second source name"]}
+            "gov":if gov_solo { json!({"debater_ids":[1],"source_names":["First source name"]}) }
+                  else { json!({"debater_ids":[1,3],"source_names":["First source name","Gov Partner"]}) },
+            "opp":if opp_solo { json!({"debater_ids":[2],"source_names":["Second source name"]}) }
+                  else { json!({"debater_ids":[2,4],"source_names":["Second source name","Opp Partner"]}) }
         })
     };
     let mut bundle = json!({
         "source":"mit_tab_black_rod_bundle", "schema_version":1, "schools":[],
         "debaters":[{"id":1,"apda_id":first,"name":"First source name"},
-                    {"id":2,"apda_id":second,"name":"Second source name"}],
-        "rounds":[round("fixture:1", 1),round("fixture:2", 2),round("fixture:3", 3)]
+                    {"id":2,"apda_id":second,"name":"Second source name"},
+                    {"id":3,"apda_id":first_partner,"name":"Gov Partner"},
+                    {"id":4,"apda_id":second_partner,"name":"Opp Partner"}],
+        "rounds":[round("fixture:1", 1, false, false),round("fixture:2", 2, false, false),
+                  round("fixture:3", 3, true, true)]
     });
 
-    let upload = |bundle: &Value| {
-        let body = format!(
-            "--fixture\r\nContent-Disposition: form-data; name=\"csrfmiddlewaretoken\"\r\n\r\n{}\r\n\
-             --fixture\r\nContent-Disposition: form-data; name=\"tournament\"\r\n\r\n{event}\r\n\
-             --fixture\r\nContent-Disposition: form-data; name=\"bundle_file\"; filename=\"results.json\"\r\n\
-             Content-Type: application/json\r\n\r\n{bundle}\r\n--fixture--\r\n",
-            browser.csrf,
-        );
-        let router = router.clone();
-        let session = browser.cookie.clone();
-        async move {
-            support::send(
-                &router,
-                "POST",
-                url,
-                &[
-                    ("cookie", &session),
-                    ("content-type", "multipart/form-data; boundary=fixture"),
-                    ("origin", "http://127.0.0.1"),
-                ],
-                &body,
-            )
-            .await
-        }
-    };
+    let upload =
+        async |bundle: &Value| upload_mittab_bundle(&router, &browser, event, bundle).await;
     let rows = || {
         sqlx::query_as::<_, (String, i64, i64)>(
             "SELECT import_key,CAST(gov_id AS BIGINT),CAST(opp_id AS BIGINT) FROM core_round
@@ -854,11 +1008,67 @@ async fn mittab_bundle_upload_reuses_solo_rosters_and_preserves_valid_rounds_on_
     assert_eq!(original[0].1, original[1].1);
     assert_eq!(original[0].2, original[1].2);
 
-    let mut incomplete = round("fixture:2", 2);
+    let mut incomplete = round("fixture:2", 2, false, false);
     incomplete["opp"]["debater_ids"] = json!([]);
-    bundle["rounds"] = json!([round("fixture:1", 1), incomplete]);
+    incomplete["victor"] = json!(2);
+    bundle["rounds"] = json!([incomplete]);
     assert_eq!(upload(&bundle).await.0, StatusCode::FOUND);
-    assert_eq!(rows().await.unwrap(), original[..2]);
+    assert_eq!(rows().await.unwrap(), original);
+
+    bundle["rounds"] = json!([round("fixture:1", 1, true, false), incomplete]);
+    assert_eq!(upload(&bundle).await.0, StatusCode::FOUND);
+    let partial = rows().await.unwrap();
+    assert_eq!(partial.len(), 2);
+    assert_eq!(
+        partial[0],
+        ("fixture:1".into(), original[2].1, original[0].2)
+    );
+    assert_eq!(partial[1], original[1]);
+    let preserved_victor: i64 = sqlx::query_scalar(
+        "SELECT CAST(victor AS BIGINT) FROM core_round WHERE tournament_id=$1 AND import_key='fixture:2'",
+    ).bind(event).fetch_one(&pool).await.unwrap();
+    assert_eq!(preserved_victor, 1);
+
+    let mut revised = round("fixture:1", 1, true, true);
+    revised["label"] = json!("Revised solo round");
+    bundle["rounds"] = json!([revised, incomplete]);
+    assert_eq!(upload(&bundle).await.0, StatusCode::FOUND);
+    let solo = rows().await.unwrap();
+    assert_eq!(
+        solo,
+        [
+            ("fixture:1".into(), original[2].1, original[2].2),
+            original[1].clone()
+        ]
+    );
+    for (side, two_person, solo_team, first_member) in [
+        ("gov", original[0].1, solo[0].1, first),
+        ("opp", original[0].2, solo[0].2, second),
+    ] {
+        let original_members: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM core_team_debaters WHERE team_id=$1")
+                .bind(two_person)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(original_members, 2, "{side}");
+        let membership: Vec<i64> = sqlx::query_scalar(
+            "SELECT CAST(debater_id AS BIGINT) FROM core_team_debaters WHERE team_id=$1",
+        )
+        .bind(solo_team)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(membership, [first_member], "{side}");
+    }
+    let aliases: (i64,i64) = sqlx::query_as(
+        "SELECT CAST(a.debater_id AS BIGINT),CAST(b.debater_id AS BIGINT)
+         FROM core_round r JOIN core_importedroundmetadata m ON m.round_id=r.id
+         JOIN core_debateralias a ON a.id=m.gov_1_alias_id JOIN core_debateralias b ON b.id=m.opp_1_alias_id
+         WHERE r.tournament_id=$1 AND r.import_key='fixture:1' AND r.round_label='Revised solo round'
+           AND m.gov_2_alias_id IS NULL AND m.opp_2_alias_id IS NULL"
+    ).bind(event).fetch_one(&pool).await.unwrap();
+    assert_eq!(aliases, (first, second));
 
     let duplicate = upload(&bundle).await;
     assert_eq!(duplicate.0, StatusCode::OK);
@@ -867,7 +1077,7 @@ async fn mittab_bundle_upload_reuses_solo_rosters_and_preserves_valid_rounds_on_
             .2
             .contains("This exact Mit-Tab bundle was already uploaded")
     );
-    assert_eq!(rows().await.unwrap(), original[..2]);
+    assert_eq!(rows().await.unwrap(), solo);
 }
 
 fn elo_controls(season: &str) -> [(&'static str, &str); 12] {
@@ -1938,14 +2148,21 @@ async fn profile_claims_require_the_matching_school_and_a_privileged_review() {
 async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
     use serde_json::json;
 
-    let (_directory, pool) = support::sqlite_fixture().await;
+    let (_directory, pool) = support::empty_sqlite().await;
     support::create_staff(&pool).await;
-    let (tournament, gov, opp, speaker) = sqlx::query_as::<_, (i64, i64, i64, i64)>(
-        "SELECT CAST(r.tournament_id AS BIGINT), CAST(r.gov_id AS BIGINT),
-                CAST(r.opp_id AS BIGINT), CAST(d.debater_id AS BIGINT)
-         FROM core_round r JOIN core_team_debaters d ON d.team_id=r.gov_id
-         WHERE r.stage='prelim' ORDER BY r.id,d.debater_id LIMIT 1",
+    let host = support::school(&pool, "Ballot Source College").await;
+    let tournament = support::tournament(&pool, "Ballot Amendment Open", host).await;
+    let speaker = support::profile(&pool, "Alice Gov", host, Some("2025")).await;
+    let partner = support::profile(&pool, "Blair Gov", host, Some("2025")).await;
+    let opponent = support::profile(&pool, "Casey Opp", host, Some("2025")).await;
+    let second_opponent = support::profile(&pool, "Drew Opp", host, Some("2025")).await;
+    let source = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_tournamentimport
+         (tournament_id,import_type,original_file_name,source_hash,imported_at)
+         VALUES ($1,'file_backup','rounds.json','rounds-hash',CURRENT_TIMESTAMP)
+         RETURNING CAST(id AS BIGINT)",
     )
+    .bind(tournament)
     .fetch_one(&pool)
     .await
     .unwrap();
@@ -1956,37 +2173,28 @@ async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
         support::send(&router, "GET", path, &[], "").await.0,
         StatusCode::FOUND
     );
-    let upload = |document: Value| {
-        let browser = browser.clone();
-        let router = router.clone();
-        async move {
-            let form = format!(
-                "--fixture\r\nContent-Disposition: form-data; name=\"csrfmiddlewaretoken\"\r\n\r\n{}\r\n\
-                 --fixture\r\nContent-Disposition: form-data; name=\"amendment_file\"; filename=\"rounds.json\"\r\n\
-                 Content-Type: application/json\r\n\r\n{document}\r\n--fixture--\r\n",
-                browser.csrf
-            );
-            support::send(
-                &router,
-                "POST",
-                path,
-                &[
-                    ("cookie", &browser.cookie),
-                    ("content-type", "multipart/form-data; boundary=fixture"),
-                    ("origin", "http://127.0.0.1"),
-                ],
-                &form,
-            )
-            .await
-        }
-    };
+    let upload = async |document: Value| upload_round_amendments(&router, &browser, document).await;
     let key = "native-fixture-round-amendment";
+    let stats = json!([
+        {"debater_id":speaker,"debater_role":"PM","speaks":"28.5","ranks":"1"},
+        {"debater_id":partner,"debater_role":"MG","speaks":"28.0","ranks":"2"},
+        {"debater_id":opponent,"debater_role":"LO","speaks":"27.5","ranks":"3"},
+        {"debater_id":second_opponent,"debater_role":"MO","speaks":"27.0","ranks":"4"}
+    ]);
     let created = upload(json!({"rounds":{"create":[{
-            "tournament_id":tournament, "gov_team_id":gov, "opp_team_id":opp, "round_number":4,
-        "round_label":"Fixture Prelim 4", "division":"varsity", "victor":1, "import_key":key,
-        "stats":[{"debater_id":speaker,"debater_role":"PM","speaks":"28.5","ranks":"1"}],
-        "imported_metadata":{"raw_result_code":"3-0",
-            "judges":[{"original_name":"Fixture Chair","is_chair":true}]}
+        "tournament_id":tournament, "gov_debater_ids":[speaker,partner],
+        "opp_debater_ids":[opponent,second_opponent], "round_number":4,
+        "round_label":"Fixture Prelim 4", "stage":"prelim", "division":"varsity",
+        "victor":1, "import_origin":"file_backup", "import_key":key,
+        "metadata":{"source_round_name":"R4"}, "stats":stats,
+        "imported_metadata":{
+            "gov_1":{"debater_id":speaker,"source_name":"Alice G","role":"PM"},
+            "gov_2":{"debater_id":partner,"source_name":"Blair G","role":"MG"},
+            "opp_1":{"debater_id":opponent,"source_name":"Casey O","role":"LO"},
+            "opp_2":{"debater_id":second_opponent,"source_name":"Drew O","role":"MO"},
+            "raw_result_code":"3-0","source_import_ids":[source],
+            "judges":[{"original_name":"Fixture Chair","is_chair":true},
+                      {"original_name":"Fixture Wing","is_chair":false}]}
     }]}}))
     .await;
     assert_eq!(
@@ -2011,7 +2219,7 @@ async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
         &browser,
         &created.1,
         "/core/admin-tools/",
-        &["Applied 1 amendment actions."],
+        &["Applied 1 amendment actions.", "1 rounds created"],
     )
     .await;
     let audit = browser
@@ -2022,11 +2230,30 @@ async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
         .await;
     assert_eq!(audit.0, StatusCode::OK);
     assert!(audit.2.contains("Fixture Prelim 4"));
+    let relations: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM core_roundstats WHERE round_id=$1),
+                (SELECT COUNT(*) FROM core_importedroundmetadata_sources
+                 WHERE importedroundmetadata_id=$2 AND tournamentimport_id=$3),
+                (SELECT COUNT(*) FROM core_importedroundjudge WHERE round_metadata_id=$2),
+                (SELECT COUNT(*) FROM core_importedroundmetadata WHERE id=$2 AND
+                 gov_1_alias_id IS NOT NULL AND gov_2_alias_id IS NOT NULL AND
+                 opp_1_alias_id IS NOT NULL AND opp_2_alias_id IS NOT NULL)",
+    )
+    .bind(round)
+    .bind(meta)
+    .bind(source)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(relations, (4, 1, 2, 1));
 
+    let mut revised_stats = stats.clone();
+    revised_stats[0]["speaks"] = json!("29.0");
     let update = json!({"type":"update_round", "tournament_id":tournament, "import_key":key,
         "round_label":"Fixture Revised",
-        "stats":[{"debater_id":speaker,"debater_role":"PM","speaks":"29.0","ranks":"1"}],
-        "imported_metadata":{"judges":[{"original_name":"Replacement Chair","is_chair":true}]}
+        "stats":revised_stats,
+        "imported_metadata":{"raw_outcome_text":"Government won comfortably.",
+            "judges":[{"original_name":"Replacement Chair","is_chair":true}]}
     });
     let rejected = upload(json!({"actions":[update.clone(),{
         "type":"delete_round","tournament_id":tournament,"import_key":"missing-fixture-round"
@@ -2035,13 +2262,15 @@ async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
     assert_eq!(rejected.0, StatusCode::OK);
     assert!(rejected.2.contains("Round amendment upload failed"));
     let ballots = || {
-        sqlx::query_as::<_, (String, f64, String, String)>(
+        sqlx::query_as::<_, (String, f64, String, String, String)>(
             "SELECT r.round_label, CAST(s.speaks AS DOUBLE PRECISION), m.raw_result_code,
-                j.original_name FROM core_round r JOIN core_roundstats s ON s.round_id=r.id
+                m.raw_outcome_text,j.original_name FROM core_round r JOIN core_roundstats s ON s.round_id=r.id
              JOIN core_importedroundmetadata m ON m.round_id=r.id
-             JOIN core_importedroundjudge j ON j.round_metadata_id=m.id WHERE r.id=$1",
+             JOIN core_importedroundjudge j ON j.round_metadata_id=m.id
+             WHERE r.id=$1 AND s.debater_id=$2 AND j.is_chair",
         )
         .bind(round)
+        .bind(speaker)
         .fetch_all(&pool)
     };
     let original = ballots().await.unwrap();
@@ -2051,6 +2280,7 @@ async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
             "Fixture Prelim 4".into(),
             28.5,
             "3-0".into(),
+            "".into(),
             "Fixture Chair".into()
         )]
     );
@@ -2066,6 +2296,7 @@ async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
             "Fixture Revised".into(),
             29.0,
             "3-0".into(),
+            "Government won comfortably.".into(),
             "Replacement Chair".into()
         )]
     );
@@ -2080,6 +2311,7 @@ async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
         "SELECT (SELECT COUNT(*) FROM core_round WHERE id=$1)
               + (SELECT COUNT(*) FROM core_roundstats WHERE round_id=$1)
               + (SELECT COUNT(*) FROM core_importedroundmetadata WHERE round_id=$1)
+              + (SELECT COUNT(*) FROM core_importedroundmetadata_sources WHERE importedroundmetadata_id=$2)
               + (SELECT COUNT(*) FROM core_importedroundjudge WHERE round_metadata_id=$2)",
     )
     .bind(round)
@@ -2088,4 +2320,48 @@ async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
     .await
     .unwrap();
     assert_eq!(remaining, 0);
+
+    let quarterfinal = upload(json!({"rounds":{"create":[{
+        "tournament_id":tournament, "gov_debater_ids":[speaker,partner],
+        "opp_debater_ids":[opponent,second_opponent], "round_number":6,
+        "round_label":"Quarterfinal", "stage":"outround", "elim_size":8, "victor":1,
+        "import_key":"fixture-quarterfinal", "stats":stats
+    }]}}))
+    .await;
+    assert_eq!(quarterfinal.0, StatusCode::FOUND);
+    let clear_ballots: (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*),COUNT(CASE WHEN s.debater_role IS NULL AND s.speaks IS NULL AND
+                s.ranks IS NULL THEN 1 END)
+         FROM core_roundstats s JOIN core_round r ON r.id=s.round_id
+         WHERE r.import_key='fixture-quarterfinal' AND r.stage='outround' AND r.elim_size=8",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(clear_ballots, (4, 4));
+}
+
+pub(super) async fn upload_round_amendments(
+    router: &Router,
+    browser: &Browser,
+    document: Value,
+) -> (StatusCode, HeaderMap, String) {
+    let form = format!(
+        "--fixture\r\nContent-Disposition: form-data; name=\"csrfmiddlewaretoken\"\r\n\r\n{}\r\n\
+         --fixture\r\nContent-Disposition: form-data; name=\"amendment_file\"; filename=\"rounds.json\"\r\n\
+         Content-Type: application/json\r\n\r\n{document}\r\n--fixture--\r\n",
+        browser.csrf
+    );
+    support::send(
+        router,
+        "POST",
+        "/core/admin/round-amendments/",
+        &[
+            ("cookie", &browser.cookie),
+            ("content-type", "multipart/form-data; boundary=fixture"),
+            ("origin", "http://127.0.0.1"),
+        ],
+        &form,
+    )
+    .await
 }

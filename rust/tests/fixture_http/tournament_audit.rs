@@ -7,6 +7,8 @@ use sqlx::AnyPool;
 
 use crate::support::{self, Browser, profile, school, tournament};
 
+use super::{synthetic::assert_redirect_notices, workflows::upload_round_amendments};
+
 const AUDIT: &str = "/core/admin/tournament-audit";
 const SPEAKERS: [&str; 4] = [
     "Casey Prime",
@@ -494,6 +496,223 @@ async fn audit_import_actions_move_and_delete_linked_rounds() {
             .unwrap(),
         0
     );
+}
+
+#[tokio::test]
+async fn amendment_upload_moves_all_linked_sources_and_deletes_round_dependencies() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let host = school(&pool, "Amendment Host").await;
+    let source_event = tournament(&pool, "Amendment Source", host).await;
+    let destination = tournament(&pool, "Amendment Destination", host).await;
+    let roster = speakers(&pool, host).await;
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let fields = ballot(roster);
+    let new_round = format!("{AUDIT}/{source_event}/round/new/");
+    assert_eq!(
+        admin
+            .submit(&app, &new_round, &input_pairs(&fields))
+            .await
+            .0,
+        StatusCode::FOUND
+    );
+    let round = round_id(&pool, source_event, 2).await;
+    let primary = imported_source(&pool, source_event, round, "primary.json").await;
+    let secondary = imported_source(&pool, source_event, round, "secondary.json").await;
+    sqlx::query("UPDATE core_tournamentimport SET import_type='forum_post' WHERE id=$1")
+        .bind(secondary)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, headers, _) = upload_round_amendments(
+        &app,
+        &admin,
+        json!({
+            "tournament_imports":{"move":[{"id":primary, "target_tournament_id":destination}]}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_redirect_notices(
+        &app,
+        &admin,
+        &headers,
+        "/core/admin-tools/",
+        &[
+            "1 rounds moved",
+            "1 tournament import move actions",
+            "2 linked source imports moved",
+        ],
+    )
+    .await;
+    assert_eq!(round_id(&pool, destination, 2).await, round);
+    let attached = sqlx::query_as::<_,(i64,i64)>(
+        "SELECT CAST(i.id AS BIGINT),CAST(i.tournament_id AS BIGINT)
+         FROM core_tournamentimport i JOIN core_importedroundmetadata_sources s ON s.tournamentimport_id=i.id
+         JOIN core_importedroundmetadata m ON m.id=s.importedroundmetadata_id
+         WHERE m.round_id=$1 ORDER BY i.id"
+    ).bind(round).fetch_all(&pool).await.unwrap();
+    assert_eq!(attached, [(primary, destination), (secondary, destination)]);
+
+    let (status, headers, _) = upload_round_amendments(
+        &app,
+        &admin,
+        json!({
+            "tournament_imports":{"delete":[{"id":primary}]}
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_redirect_notices(
+        &app,
+        &admin,
+        &headers,
+        "/core/admin-tools/",
+        &["1 rounds deleted", "1 tournament imports deleted"],
+    )
+    .await;
+    let remaining: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM core_tournamentimport WHERE id=$1),
+                (SELECT COUNT(*) FROM core_round WHERE id=$2),
+                (SELECT COUNT(*) FROM core_importedroundmetadata WHERE round_id=$2),
+                (SELECT COUNT(*) FROM core_roundstats WHERE round_id=$2)",
+    )
+    .bind(primary)
+    .bind(round)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(remaining, (0, 0, 0, 0));
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT CAST(tournament_id AS BIGINT) FROM core_tournamentimport WHERE id=$1"
+        )
+        .bind(secondary)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        destination
+    );
+}
+
+#[tokio::test]
+async fn amendment_upload_creates_a_synthetic_ballot_alias_and_can_resolve_it() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let host = school(&pool, "Synthetic Ballot School").await;
+    let event = tournament(&pool, "Synthetic Ballot Open", host).await;
+    let roster = speakers(&pool, host).await;
+    let [first, target, third, fourth] = roster;
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let new_round = format!("{AUDIT}/{event}/round/new/");
+    assert_eq!(
+        admin
+            .submit(&app, &new_round, &input_pairs(&ballot(roster)))
+            .await
+            .0,
+        StatusCode::FOUND
+    );
+    let round = round_id(&pool, event, 2).await;
+    let (status, headers, _) = upload_round_amendments(
+        &app,
+        &admin,
+        json!({"actions":[{
+            "type":"update_round","round_id":round,
+            "imported_metadata":{
+                "gov_1":{"debater_id":first,"source_name":SPEAKERS[0],"role":"PM"},
+                "gov_2":{"source_name":"Elaine Fixture","create_synthetic":true,"role":"MG"},
+                "opp_1":{"debater_id":third,"source_name":SPEAKERS[2],"role":"LO"},
+                "opp_2":{"debater_id":fourth,"source_name":SPEAKERS[3],"role":"MO"}
+            },
+            "stats":[
+                {"debater_id":first,"debater_role":"PM","speaks":"29.0","ranks":"1"},
+                {"slot_ref":"gov_2","debater_role":"MG","speaks":"28.0","ranks":"2",
+                    "metadata":{"source":"tab_card","speaker_name":"Elaine Fixture"}},
+                {"debater_id":third,"debater_role":"LO","speaks":"27.0","ranks":"3"},
+                {"debater_id":fourth,"debater_role":"MO","speaks":"26.0","ranks":"4"}
+            ]
+        }]}),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_redirect_notices(
+        &app,
+        &admin,
+        &headers,
+        "/core/admin-tools/",
+        &["1 rounds updated"],
+    )
+    .await;
+    let synthetic = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(d.id AS BIGINT) FROM core_importedroundmetadata m
+         JOIN core_debateralias a ON a.id=m.gov_2_alias_id JOIN core_debater d ON d.id=a.debater_id
+         WHERE m.round_id=$1 AND a.source_name='Elaine Fixture' AND d.synthetic AND NOT d.temporary
+           AND d.first_name='Elaine' AND d.last_name='Fixture'",
+    )
+    .bind(round)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let gov_members = || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT CAST(m.debater_id AS BIGINT) FROM core_round r
+         JOIN core_team_debaters m ON m.team_id=r.gov_id WHERE r.id=$1 ORDER BY m.debater_id",
+        )
+        .bind(round)
+        .fetch_all(&pool)
+    };
+    assert_eq!(gov_members().await.unwrap(), [first, synthetic]);
+    let ballot: (String, f64, i64, String) = sqlx::query_as(
+        "SELECT debater_role,CAST(speaks AS DOUBLE PRECISION),CAST(ranks AS BIGINT),metadata
+         FROM core_roundstats WHERE round_id=$1 AND debater_id=$2",
+    )
+    .bind(round)
+    .bind(synthetic)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((ballot.0.as_str(), ballot.1, ballot.2), ("MG", 28.0, 2));
+    assert_eq!(
+        serde_json::from_str::<Value>(&ballot.3).unwrap(),
+        json!({
+            "source":"tab_card","speaker_name":"Elaine Fixture"
+        })
+    );
+
+    let (status, headers, _) = upload_round_amendments(
+        &app,
+        &admin,
+        json!({
+            "synthetic_resolutions":[{"entity_type":"debater","synthetic_id":synthetic,
+                "target_id":target,"reason":"bulk amendment"}]
+        }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::FOUND);
+    assert_redirect_notices(
+        &app,
+        &admin,
+        &headers,
+        "/core/admin-tools/",
+        &["1 synthetic resolutions"],
+    )
+    .await;
+    assert_eq!(gov_members().await.unwrap(), [first, target]);
+    let outcome: (i64, i64) = sqlx::query_as(
+        "SELECT (SELECT COUNT(*) FROM core_debater WHERE id=$1),
+                (SELECT COUNT(*) FROM core_syntheticresolutionlog
+                 WHERE synthetic_id=$1 AND resolved_to_id=$2 AND entity_type='debater'
+                   AND action='resolved' AND reason='bulk amendment')",
+    )
+    .bind(synthetic)
+    .bind(target)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(outcome, (0, 1));
 }
 
 #[test]
