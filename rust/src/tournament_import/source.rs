@@ -266,9 +266,9 @@ async fn publish(state: &AppState, url: &str, data: Arc<Value>) -> Result<(), Er
     Ok(())
 }
 
-async fn fetch_payload(url: &str) -> Result<(String, Arc<Value>), Error> {
+async fn fetch_payload(client: &reqwest::Client, url: &str) -> Result<(String, Arc<Value>), Error> {
     let url = api_url(url).ok_or_else(|| invalid("Enter a valid URL."))?;
-    let response = CLIENT
+    let response = client
         .get(format!("{url}/api/import-results"))
         .send()
         .await
@@ -299,7 +299,7 @@ async fn fetch_payload(url: &str) -> Result<(String, Arc<Value>), Error> {
 }
 
 pub(super) async fn fresh_or_cached(state: &AppState, url: &str) -> Result<Arc<Value>, Error> {
-    match fetch_payload(url).await {
+    match fetch_payload(&CLIENT, url).await {
         Ok((url, payload)) => {
             publish(state, &url, payload.clone()).await?;
             Ok(payload)
@@ -747,7 +747,7 @@ pub(super) async fn refresh(state: &AppState) -> Result<usize, &'static str> {
     let start = |workers: &mut tokio::task::JoinSet<_>, url: String| {
         let state = state.clone();
         workers.spawn(async move {
-            match fetch_payload(&url).await {
+            match fetch_payload(&CLIENT, &url).await {
                 Ok((url, payload)) => publish(&state, &url, payload).await.map(|_| Some(url)),
                 Err(_) => {
                     eprintln!("Could not fetch a tournament import snapshot during refresh");

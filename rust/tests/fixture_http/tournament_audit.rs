@@ -185,6 +185,74 @@ async fn round_storage_rejects_invalid_stages_duplicate_metadata_and_extra_chair
 }
 
 #[tokio::test]
+async fn round_storage_rejects_scores_and_positions_on_elimination_ballots() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let host = school(&pool, "Ballot Storage University").await;
+    let person = profile(&pool, "Casey Speaker", host, Some("2025")).await;
+    let event = tournament(&pool, "Ballot Storage Open", host).await;
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic)
+         VALUES (1,'Government','',FALSE),(2,'Opposition','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_round (id,round_number,victor,gov_id,opp_id,tournament_id,import_key,
+                                 import_origin,metadata,round_label,stage,elim_size)
+         VALUES (1,2,1,1,2,$1,'','manual','{}','P2','prelim',NULL),
+                (2,6,1,1,2,$1,'','manual','{}','QF','outround',8)",
+    )
+    .bind(event)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let insert = "INSERT INTO core_roundstats (debater_id,round_id,stage,score_index,
+                                                       speaks,ranks,debater_role,metadata,source_status)
+                  VALUES ($1,$2,$3,0,$4,$5,$6,'{}','')";
+    for (speaks, ranks, role) in [
+        (Some(28.5), None, None),
+        (None, Some(1.0), None),
+        (None, None, Some("PM")),
+    ] {
+        let error = sqlx::query(insert)
+            .bind(person)
+            .bind(2_i64)
+            .bind("outround")
+            .bind(speaks)
+            .bind(ranks)
+            .bind(role)
+            .execute(&pool)
+            .await
+            .unwrap_err();
+        assert!(error.as_database_error().unwrap().is_check_violation());
+    }
+    sqlx::query(insert)
+        .bind(person)
+        .bind(1_i64)
+        .bind("prelim")
+        .bind(27.0)
+        .bind(2.0)
+        .bind(None::<&str>)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let error = sqlx::query("UPDATE core_roundstats SET stage='outround' WHERE round_id=1")
+        .execute(&pool)
+        .await
+        .unwrap_err();
+    assert!(error.as_database_error().unwrap().is_check_violation());
+    let persisted: (String, f64, f64, Option<String>) = sqlx::query_as(
+        "SELECT stage,CAST(speaks AS DOUBLE PRECISION),CAST(ranks AS DOUBLE PRECISION),debater_role
+         FROM core_roundstats",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(persisted, ("prelim".into(), 27.0, 2.0, None));
+}
+
+#[tokio::test]
 async fn audit_round_forms_validate_and_preserve_ballot_source_names() {
     let (_directory, pool) = support::empty_sqlite().await;
     let admin = support::create_staff(&pool).await;

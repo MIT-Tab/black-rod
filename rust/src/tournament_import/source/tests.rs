@@ -2,9 +2,62 @@ use std::sync::RwLock;
 
 use super::*;
 
-use axum::{Json, Router, routing::get};
+use axum::{Json, Router, extract::Path, routing::get};
 use ring::rand::{SecureRandom, SystemRandom};
 use tokio::net::TcpListener;
+
+#[tokio::test]
+async fn import_snapshot_validates_the_source_response_and_times_out() {
+    let app = Router::new().route(
+        "/{scenario}/api/import-results",
+        get(|Path(scenario): Path<String>| async move {
+            match scenario.as_str() {
+                "forbidden" => (StatusCode::FORBIDDEN, "forbidden").into_response(),
+                "empty" => "   ".into_response(),
+                "timeout" => {
+                    tokio::time::sleep(Duration::from_secs(3)).await;
+                    StatusCode::OK.into_response()
+                }
+                "valid" => {
+                    let mut data = json!({
+                        "schema_version":1,
+                        "tournament":{"name":"City Invitational"},
+                        "import_ready":false,
+                        "debater_counts":{"teams":24,"novice":12}
+                    });
+                    for key in RESULT_KEYS {
+                        data[key] = json!([]);
+                    }
+                    Json(data).into_response()
+                }
+                _ => unreachable!("unexpected fixture request {scenario}"),
+            }
+        }),
+    );
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async { axum::serve(listener, app).await.unwrap() });
+    let client = reqwest::Client::builder()
+        .timeout(Duration::from_secs(1))
+        .build()
+        .unwrap();
+    let (url, snapshot) = fetch_payload(&client, &format!("  {base}/valid/ "))
+        .await
+        .unwrap();
+    assert_eq!(url, format!("{base}/valid"));
+    assert_eq!(snapshot["source_url"], url);
+    assert_eq!(snapshot["tournament"]["name"], "City Invitational");
+    assert_eq!(snapshot["debater_counts"], json!({"teams":24,"novice":12}));
+    for (scenario, expected) in [
+        ("forbidden", "The tournament import source is unavailable."),
+        ("empty", "Unsupported tournament import snapshot"),
+        ("timeout", "The tournament import source is unavailable."),
+    ] {
+        let actual = fetch_payload(&client, &format!("{base}/{scenario}")).await;
+        assert!(matches!(actual, Err(Error::Invalid(message)) if message == expected));
+    }
+    server.abort();
+}
 
 #[tokio::test]
 async fn source_refresh_retains_snapshots_until_confirmed_disappearance_expires() {

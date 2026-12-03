@@ -557,6 +557,19 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | Tie ranks and persistence for a 32-team import each stay within their query budgets | `ranking_ties_have_bounded_queries`, `import_persistence_query_budget_for_32_teams` | [Tie ranks][assertion-195], [32-team import budget][assertion-196] |
 | Saving a cached review while the source is offline preserves corrected identities on results and ballots. A one-person roster is retained and an empty roster produces a warning for the skipped ballot. | `review_save_imports_rounds_and_corrected_identity_without_network` | [Corrected result and ballot import][assertion-190] |
 
+### [test_round_import_models.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_round_import_models.py)
+
+14 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The database accepts a blank division and rejects elimination sizes on prelims and sizes below two | `round_allows_nullable_division`, `round_rejects_elim_size_on_prelim_stage`, `round_rejects_small_elim_size` | [Round storage constraints][assertion-197] |
+| Saving an elimination ballot clears speaker positions, speaks, and ranks. Corrections converting prelims to elimination rounds also update the stored statistic stage. | `roundstats_save_tracks_round_stage_for_outrounds`, `round_stage_change_syncs_existing_roundstats` | [Outround creation][assertion-144], [Protected journal and atomic round updates][assertion-151] |
+| An alias requires an existing debater. A ballot admits one metadata record and one chair alongside ordinary judges. | `debater_alias_requires_debater`, `imported_round_metadata_is_one_to_one_with_round`, `imported_round_judge_allows_only_one_chair_per_round` | [Alias, metadata, and judge constraints][assertion-197] |
+| The supported cutover starts after Django 0080. Rust preserves the earlier migration results for trusted manual ballots, blank elimination scores, and existing or backfilled prelim positions. | `round_import_migration_preserves_trusted_manual_rounds`, `outround_speaker_position_migration_clears_only_outrounds`, `imported_metadata_role_migration_backfills_only_blank_roundstats` | [Preserves corrected legacy ballots][assertion-10] |
+| Database writes cannot add speaks, ranks, or a speaker position to an elimination ballot, including during a stage update | `outround_speaker_position_rule_blocks_future_positions` | [Elimination ballot write constraints][assertion-198] |
+| Current forms clean markup and use the Removed fallback for an empty first name. The one-time Django name-cleanup migration and its diagnostic output precede the supported cutover. | `debater_name_sanitization_migration_cleans_existing_payloads`, `debater_name_sanitization_migration_logs_fallback_hits` | [Name cleanup through the create form][assertion-123], [Blank name fallback][assertion-130] |
+
 ## Archive inventory
 
 <details>
@@ -831,7 +844,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-125]: fixture_http/agent.rs#L127
 [assertion-126]: migrations.rs#L17
 [assertion-127]: fixture_http/people.rs#L1779
-[assertion-128]: fixture_http/tournament_audit.rs#L188
+[assertion-128]: fixture_http/tournament_audit.rs#L256
 [assertion-129]: fixture_http/site_admin.rs#L775
 [assertion-130]: ../src/claims/edit/tests.rs#L13
 [assertion-131]: fixture_http/workflows.rs#L500
@@ -846,10 +859,10 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-140]: fixture_http/workflows.rs#L1436
 [assertion-141]: fixture_http/synthetic.rs#L439
 [assertion-142]: fixture_http/synthetic.rs#L176
-[assertion-143]: fixture_http/tournament_audit.rs#L787
-[assertion-144]: fixture_http/tournament_audit.rs#L931
-[assertion-145]: fixture_http/tournament_audit.rs#L719
-[assertion-146]: fixture_http/tournament_audit.rs#L407
+[assertion-143]: fixture_http/tournament_audit.rs#L855
+[assertion-144]: fixture_http/tournament_audit.rs#L999
+[assertion-145]: fixture_http/tournament_audit.rs#L787
+[assertion-146]: fixture_http/tournament_audit.rs#L475
 [assertion-147]: fixture_http/site_admin.rs#L395
 [assertion-148]: fixture_http/site_admin.rs#L642
 [assertion-149]: fixture_http/site_admin.rs#L545
@@ -858,14 +871,14 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-152]: fixture_http/agent.rs#L530
 [assertion-153]: fixture_http/agent/record_workflows.rs#L194
 [assertion-154]: ../src/elo/ingestion/tests.rs#L93
-[assertion-155]: fixture_http/agent/record_workflows.rs#L381
-[assertion-156]: fixture_http/agent/record_workflows.rs#L726
+[assertion-155]: fixture_http/agent/record_workflows.rs#L389
+[assertion-156]: fixture_http/agent/record_workflows.rs#L734
 [assertion-157]: fixture_http/agent/record_workflows.rs#L255
-[assertion-158]: fixture_http/agent/record_workflows.rs#L537
-[assertion-159]: fixture_http/agent/record_workflows.rs#L450
-[assertion-160]: fixture_http/agent/record_workflows.rs#L495
-[assertion-161]: fixture_http/agent/record_workflows.rs#L652
-[assertion-162]: fixture_http/agent/record_workflows.rs#L750
+[assertion-158]: fixture_http/agent/record_workflows.rs#L545
+[assertion-159]: fixture_http/agent/record_workflows.rs#L458
+[assertion-160]: fixture_http/agent/record_workflows.rs#L503
+[assertion-161]: fixture_http/agent/record_workflows.rs#L660
+[assertion-162]: fixture_http/agent/record_workflows.rs#L758
 [assertion-163]: fixture_http/agent.rs#L231
 [assertion-164]: fixture_http/agent.rs#L196
 [assertion-165]: fixture_http.rs#L376
@@ -886,17 +899,19 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-180]: fixture_http/account_management.rs#L19
 [assertion-181]: ../src/oauth/provider/tests.rs#L11
 [assertion-182]: fixture_http/browser.rs#L176
-[assertion-183]: fixture_http/tournament_audit.rs#L502
-[assertion-184]: fixture_http/tournament_audit.rs#L601
+[assertion-183]: fixture_http/tournament_audit.rs#L570
+[assertion-184]: fixture_http/tournament_audit.rs#L669
 [assertion-185]: fixture_http/workflows.rs#L815
 [assertion-186]: ../src/tournament_import/bundle/tests.rs#L10
 [assertion-187]: fixture_http/workflows.rs#L955
 [assertion-188]: fixture_http/results_review.rs#L96
 [assertion-189]: fixture_http/results_review.rs#L251
 [assertion-190]: fixture_http/results_review.rs#L459
-[assertion-191]: ../src/tournament_import/source/tests.rs#L10
-[assertion-192]: ../src/tournament_import/source/tests.rs#L99
+[assertion-191]: ../src/tournament_import/source/tests.rs#L63
+[assertion-192]: ../src/tournament_import/source/tests.rs#L152
 [assertion-193]: fixture_http/results_review.rs#L191
 [assertion-194]: query_budgets.rs#L235
 [assertion-195]: query_budgets.rs#L366
 [assertion-196]: query_budgets.rs#L128
+[assertion-197]: fixture_http/tournament_audit.rs#L99
+[assertion-198]: fixture_http/tournament_audit.rs#L188

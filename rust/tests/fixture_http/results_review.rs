@@ -473,6 +473,12 @@ async fn review_corrected_result(roster_size: Option<usize>) {
     let opponent = profile(&pool, "Known Opponent", campus, Some("2025")).await;
     let partner = profile(&pool, "Known Partner", campus, Some("2025")).await;
     let event = tournament(&pool, "MIT-Tab Review Invitational", campus).await;
+    school(&pool, "").await;
+    sqlx::query("UPDATE core_tournament SET num_teams=32,num_novice_debaters=16 WHERE id=$1")
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
     let other_event = tournament(&pool, "Unrelated Invitational", campus).await;
     let recorded_round = json!({
         "import_key":"review-fixture-1","round_number":1,"stage":"prelim","victor":1,
@@ -492,10 +498,25 @@ async fn review_corrected_result(roster_size: Option<usize>) {
     }
     let source = ImportSource::serve(json!({
         "schema_version":1,"tournament":{"name":"Results from MIT-Tab"},"import_ready":true,
-        "new_schools":["Source Campus"],
-        "new_debater_data":[{"id":11,"name":"Incoming Speaker","school_id":-1,"school_name":"Source Campus"}],
-        "varsity_team_placements":[[{"id":11},{"apda_id":known}]],"novice_team_placements":[],"non_placing_teams":[],
-        "varsity_speaker_awards":[{"id":11}],"novice_speaker_awards":[],"debater_counts":{"teams":24,"novice":12},
+        "new_schools":["Source Campus","Existing Campus"],
+        "new_debater_data":[
+            {"id":11,"name":"Incoming Speaker","school_id":-1,"school_name":"Source Campus"},
+            {"debater_id":"22","name":"Existing Speaker","school_id":campus},
+            {"debater_id":91,"name":"   ","school_id":campus},
+        ],
+        "varsity_team_placements":[
+            [{"debater_id":11},{"apda_id":known,"tournament_id":11}],
+            [{"debater_id":22},{"apda_id":999999}],
+            [{"debater_id":22}],
+        ],
+        "novice_team_placements":[],"non_placing_teams":[],
+        "varsity_speaker_awards":[{"apda_id":-1,"tournament_id":"11"},null,{"tournament_id":404}],
+        "novice_speaker_awards":[],
+        "debater_counts":if roster_size == Some(1) {
+            json!({"teams":-24,"novice":-12})
+        } else {
+            json!({"teams":24,"novice":12})
+        },
         "bundle":{
             "schema_version":1,"source":"mit_tab_black_rod_bundle",
             "schools":[{"id":1,"name":"Source Campus"}],
@@ -561,6 +582,19 @@ async fn review_corrected_result(roster_size: Option<usize>) {
     assert_eq!(source.request_count(), 1);
     let provisional_person = field(&preview.2, "debaters-0-id");
     let provisional_school = field(&preview.2, "schools-0-id");
+    assert_eq!(field(&preview.2, "schools-INITIAL_FORMS"), "1");
+    assert_eq!(field(&preview.2, "debaters-INITIAL_FORMS"), "1");
+    assert_eq!(field(&preview.2, "varsity_teams-INITIAL_FORMS"), "1");
+    assert_eq!(field(&preview.2, "varsity_speakers-INITIAL_FORMS"), "1");
+    let preview_html = Html::parse_document(&preview.2);
+    for panel in ["varsity_teams", "varsity_speakers"] {
+        let points = Selector::parse(&format!(
+            "input[name='{panel}-0-counts_for_points'][checked]"
+        ))
+        .unwrap();
+        assert!(preview_html.select(&points).next().is_some());
+        assert_eq!(field(&preview.2, &format!("{panel}-0-ORDER")), "1");
+    }
     assert_eq!(
         field(&preview.2, "varsity_teams-0-debater_one"),
         provisional_person
@@ -578,6 +612,13 @@ async fn review_corrected_result(roster_size: Option<usize>) {
     .await
     .unwrap();
     assert_eq!(pending, (1, 1, 0));
+    let source_lookup: i64 = sqlx::query_scalar(
+        "SELECT CAST(school_id AS BIGINT) FROM core_schoollookup WHERE server_name='Source Campus'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(source_lookup.to_string(), provisional_school);
     let again = browser.get(&app, review_url).await;
     assert_eq!(again.0, StatusCode::OK);
     assert_eq!(field(&again.2, "debaters-0-id"), provisional_person);
@@ -588,10 +629,15 @@ async fn review_corrected_result(roster_size: Option<usize>) {
         ("tournament", event_id.as_str()),
         ("api_url", source.address.as_str()),
         ("review", token.as_str()),
-        ("schools-TOTAL_FORMS", "1"),
+        ("schools-TOTAL_FORMS", "3"),
         ("schools-INITIAL_FORMS", "1"),
         ("schools-0-id", provisional_school.as_str()),
         ("schools-0-name", "Existing Campus"),
+        ("schools-1-name", ""),
+        ("schools-1-included_in_oty", "on"),
+        ("schools-2-name", ""),
+        ("schools-2-server_name", "School from Server Name"),
+        ("schools-2-included_in_oty", "on"),
         ("debaters-TOTAL_FORMS", "1"),
         ("debaters-INITIAL_FORMS", "1"),
         ("debaters-0-id", provisional_person.as_str()),
@@ -618,6 +664,15 @@ async fn review_corrected_result(roster_size: Option<usize>) {
         .iter()
         .map(|(&key, &value)| (key, value))
         .collect::<Vec<_>>();
+    let missing_management = invalid_fields
+        .iter()
+        .copied()
+        .filter(|(name, _)| !name.starts_with("schools-") && !name.starts_with("debaters-"))
+        .collect::<Vec<_>>();
+    let missing = browser.submit(&app, ENTRY, &missing_management).await;
+    assert_eq!(missing.0, StatusCode::OK);
+    assert!(missing.2.contains("Missing fields: schools-TOTAL_FORMS."));
+    assert!(missing.2.contains("Missing fields: debaters-TOTAL_FORMS."));
     let invalid = browser.submit(&app, ENTRY, &invalid_fields).await;
     assert_eq!(invalid.0, StatusCode::OK);
     assert!(invalid.2.contains("School with this Name already exists."));
@@ -639,7 +694,31 @@ async fn review_corrected_result(roster_size: Option<usize>) {
     );
     let counts: (i64, i64) = sqlx::query_as("SELECT CAST(num_teams AS BIGINT),CAST(num_novice_debaters AS BIGINT) FROM core_tournament WHERE id=$1")
         .bind(event).fetch_one(&pool).await.unwrap();
-    assert_eq!(counts, (24, 12));
+    assert_eq!(
+        counts,
+        if roster_size == Some(1) {
+            (32, 16)
+        } else {
+            (24, 12)
+        }
+    );
+    let saved_schools: Vec<(String, String)> = sqlx::query_as(
+        "SELECT name,short_name FROM core_school
+         WHERE name IN ('','School from Server Name') ORDER BY name",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        saved_schools,
+        [
+            (String::new(), String::new()),
+            (
+                "School from Server Name".into(),
+                "School from Server Name".into()
+            )
+        ]
+    );
     let person = sqlx::query_as::<_, (String, String, i64, i64)>("SELECT first_name,last_name,CAST(school_id AS BIGINT),CAST(CASE WHEN temporary THEN 1 ELSE 0 END AS BIGINT) FROM core_debater WHERE id=$1")
         .bind(provisional_person.parse::<i64>().unwrap()).fetch_one(&pool).await.unwrap();
     assert_eq!(person, ("Confirmed".into(), "Speaker".into(), campus, 0));

@@ -330,6 +330,14 @@ async fn agent_round_stage_changes_are_atomic_idempotent_and_reversible() {
     for field in ["debater_role", "speaks", "ranks"] {
         assert!(stat[field].is_null(), "{field}: {stat}");
     }
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT stage FROM core_roundstats WHERE id=$1")
+            .bind(graph.stat)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        "outround"
+    );
     let amended = record(&app, "rounds", graph.round).await;
     assert_eq!(amended["stage"], "outround");
     assert_eq!(amended["elim_size"], 2);

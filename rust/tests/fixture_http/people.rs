@@ -1681,7 +1681,7 @@ async fn debater_forms_normalize_names_and_only_keep_regions_with_an_outreach_op
         let id = location.rsplit('/').next().unwrap().parse::<i64>().unwrap();
         (location, id)
     };
-    let (canonical, profile) = create("  Riley  ", "  West  ").await;
+    let (canonical, profile) = create("  <i title='a>b'>Riley</i>  ", "<b>West</b>").await;
     let (_, fallback) = create("<b></b>", "  <em>Entry</em>   ").await;
     assert_eq!(canonical, format!("/core/debaters/{profile}"));
     let public = async |id| directory_json(&app, &format!("/api/debaters/{id}/detail/")).await;
