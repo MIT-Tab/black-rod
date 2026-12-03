@@ -600,3 +600,6 @@ pub(crate) async fn standings_options() -> Response {
         "Return TOTY/COTY/SOTY/NOTY/Online standings in a machine-friendly format.\nRequires a season query parameter (defaults to CURRENT_SEASON).",
     )
 }
+
+#[cfg(test)]
+mod tests;

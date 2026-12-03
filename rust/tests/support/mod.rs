@@ -1,3 +1,8 @@
+mod browser;
+mod fixtures;
+pub use browser::{Browser, cookie};
+pub use fixtures::{profile, school, tournament};
+
 use std::{fs::File, io::BufReader, path::PathBuf};
 
 use axum::{
@@ -12,6 +17,8 @@ use sqlx::{AnyPool, any::install_default_drivers};
 use tower::ServiceExt;
 
 pub const SECRET: &str = "disposable-local-parity-key";
+const PASSWORD_HASH: &str =
+    "pbkdf2_sha256$260000$local-fixture$32rSUmNHKRcomGnp0mHL7NRZV+mVKwdvZycy7GN4G44=";
 
 pub fn data(name: &str) -> GzDecoder<BufReader<File>> {
     let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
@@ -31,6 +38,18 @@ pub async fn sqlite_fixture() -> (tempfile::TempDir, AnyPool) {
     install_default_drivers();
     let database = format!("sqlite://{}?mode=rw", database.display());
     let pool = migrations::connect_for_migration(&database).await.unwrap();
+    migrations::migrate(&pool).await.unwrap();
+    (directory, pool)
+}
+
+pub async fn empty_sqlite() -> (tempfile::TempDir, AnyPool) {
+    let directory = tempfile::tempdir().unwrap();
+    install_default_drivers();
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        directory.path().join("test.sqlite").display()
+    );
+    let pool = migrations::connect_for_migration(&url).await.unwrap();
     migrations::migrate(&pool).await.unwrap();
     (directory, pool)
 }
@@ -92,7 +111,21 @@ pub async fn create_staff(pool: &AnyPool) -> i64 {
          VALUES ('tab', $1, 'tab@example.invalid', 'Fixture', 'Staff',
             '2026-01-01 00:00:00', TRUE, TRUE, TRUE, FALSE) RETURNING CAST(id AS BIGINT)",
     )
-    .bind("pbkdf2_sha256$260000$local-fixture$32rSUmNHKRcomGnp0mHL7NRZV+mVKwdvZycy7GN4G44=")
+    .bind(PASSWORD_HASH)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+pub async fn create_user(pool: &AnyPool, username: &str) -> i64 {
+    sqlx::query_scalar(
+        "INSERT INTO core_user (username,password,email,first_name,last_name,date_joined,
+            is_active,is_staff,is_superuser,can_view_private_videos)
+         VALUES ($1,$2,$3,'','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(username)
+    .bind(PASSWORD_HASH)
+    .bind(format!("{username}@example.invalid"))
     .fetch_one(pool)
     .await
     .unwrap()

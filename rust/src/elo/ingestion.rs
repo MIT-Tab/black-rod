@@ -334,6 +334,7 @@ pub(super) async fn ingest(
     conn: &mut AnyConnection,
     people: &People,
     allowed: &BTreeSet<String>,
+    include_novice: bool,
 ) -> Result<Ingested, ApiError> {
     let rows=sqlx::query("SELECT CAST(r.id AS BIGINT) AS id,CAST(t.id AS BIGINT) AS tournament_id, t.name, t.short_name, t.manual_name,
         CAST(t.date AS TEXT) AS date,t.season,CAST(t.qual_type AS BIGINT) AS type,
@@ -350,8 +351,9 @@ pub(super) async fn ingest(
         LEFT JOIN core_importedroundmetadata m ON m.round_id=r.id
         LEFT JOIN core_debateralias g1 ON g1.id=m.gov_1_alias_id LEFT JOIN core_debateralias g2 ON g2.id=m.gov_2_alias_id
         LEFT JOIN core_debateralias o1 ON o1.id=m.opp_1_alias_id LEFT JOIN core_debateralias o2 ON o2.id=m.opp_2_alias_id
-        WHERE t.qual_type NOT IN (7,9,13) ORDER BY t.date,t.id,r.round_number,r.id")
-        .fetch_all(&mut *conn).await?;
+        WHERE t.qual_type NOT IN (7,13) AND (t.qual_type <> 9 OR $1)
+        ORDER BY t.date,t.id,r.round_number,r.id")
+        .bind(include_novice).fetch_all(&mut *conn).await?;
     let mut raw = Vec::new();
     let mut team_ids = BTreeSet::new();
     let mut manual_rounds = BTreeSet::new();
@@ -364,7 +366,7 @@ pub(super) async fn ingest(
         let mut ignored = false;
         for column in ["name", "short_name", "manual_name"] {
             let name = row.try_get::<&str, _>(column)?;
-            if PRO_AM.is_match(name) || NOVICE.is_match(name) {
+            if PRO_AM.is_match(name) || (!include_novice && NOVICE.is_match(name)) {
                 ignored = true;
                 break;
             }
@@ -523,3 +525,6 @@ pub(super) async fn fingerprint(
     }
     Ok(hex::encode(state.finish()))
 }
+
+#[cfg(test)]
+mod tests;

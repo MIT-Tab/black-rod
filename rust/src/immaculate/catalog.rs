@@ -980,3 +980,6 @@ pub(super) async fn load(
     });
     Ok(catalog)
 }
+
+#[cfg(test)]
+mod tests;

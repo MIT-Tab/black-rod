@@ -3,6 +3,7 @@ use axum::{
     http::{HeaderMap, Method, StatusCode},
     response::{IntoResponse, Response},
 };
+use chrono::NaiveDate;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -42,9 +43,8 @@ fn seed() -> Result<u128, ring::error::Unspecified> {
     Ok(u128::from_be_bytes(bytes))
 }
 
-async fn generate(state: &AppState) -> Result<Option<Board>, crate::ApiError> {
+async fn generate(state: &AppState, day: NaiveDate) -> Result<Option<Board>, crate::ApiError> {
     let id = seed().map_err(|_| crate::ApiError::Serialization)?;
-    let day = game_day();
     let mut conn = state.pool.acquire().await?;
     let catalog = catalog::load(&mut conn, day, &[]).await?;
     drop(conn);
@@ -54,6 +54,10 @@ async fn generate(state: &AppState) -> Result<Option<Board>, crate::ApiError> {
 }
 
 pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Response {
+    page_on(&state, request, game_day()).await
+}
+
+async fn page_on(state: &AppState, request: Request, day: NaiveDate) -> Response {
     let headers = request.headers();
     let Ok(user) = session::user(&state.pool, headers, state.secret.as_deref()).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -87,7 +91,7 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
     let post = request.method() == Method::POST;
     let (parts, body) = request.into_parts();
     let mut status = StatusCode::OK;
-    let mut data = json!({"day":game_day().to_string(), "infinite":true});
+    let mut data = json!({"day":day.to_string(), "infinite":true});
     if post {
         let fields = match login::parse_form(&parts.headers, body, 128 * 1024).await {
             Ok(fields) => fields,
@@ -100,7 +104,7 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
         ) {
             return login::csrf_failure();
         }
-        match generate(&state).await {
+        match generate(state, day).await {
             Ok(Some(board)) if clues_visible(&state.pool, &board).await.unwrap_or(false) => {
                 let Ok(value) = serde_json::value::to_raw_value(&Play {
                     board,
@@ -160,7 +164,7 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
     data["messages"] = json!(messages);
     data["practice_post_failed"] = json!(post);
     let mut response = render(
-        &state,
+        state,
         &user,
         &parts.uri,
         "immaculate_grid/grid.html",
@@ -381,96 +385,4 @@ pub(crate) async fn result(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use sqlx::any::{AnyPoolOptions, install_default_drivers};
-
-    #[tokio::test]
-    async fn completed_games_survive_sessions_and_share_only_public_results() {
-        install_default_drivers();
-        let pool = AnyPoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        for sql in [
-            "CREATE TABLE core_user (id BIGINT, username TEXT, first_name TEXT, last_name TEXT, grid_incognito_key TEXT)",
-            "INSERT INTO core_user VALUES (1, 'Private player', '', '', 'hidden')",
-            "CREATE TABLE core_immaculategridinfiniteplay (id INTEGER PRIMARY KEY, share_key TEXT UNIQUE, user_id BIGINT, board TEXT, guesses TEXT, completed_at TEXT)",
-        ] {
-            sqlx::query(sql).execute(&pool).await.unwrap();
-        }
-        let board = Board {
-            id: u128::MAX,
-            date: game_day(),
-            rows: (0..3)
-                .map(|i| super::super::scoring::Clue {
-                    key: i.to_string(),
-                    label: i.to_string(),
-                    subject: None,
-                })
-                .collect(),
-            columns: (0..3)
-                .map(|i| super::super::scoring::Clue {
-                    key: i.to_string(),
-                    label: i.to_string(),
-                    subject: None,
-                })
-                .collect(),
-            answers: vec![Default::default(); 9],
-            aliases: Default::default(),
-            clue_memberships: Default::default(),
-        };
-        let mut play = Play {
-            board,
-            guesses: Vec::new(),
-        };
-        let mut conn = pool.acquire().await.unwrap();
-        save(&mut conn, &play, 1).await.unwrap();
-        let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_immaculategridinfiniteplay")
-            .fetch_one(&mut *conn)
-            .await
-            .unwrap();
-        assert_eq!(count, 0);
-        play.guesses = (0..9)
-            .map(|cell| Guess {
-                cell,
-                person: format!("d{cell}"),
-                debater_id: None,
-                name: format!("Answer {cell}"),
-                score: Some(70),
-            })
-            .collect();
-        play.guesses.push(Guess {
-            cell: 0,
-            person: "miss".into(),
-            debater_id: None,
-            name: "Private incorrect guess".into(),
-            score: None,
-        });
-        save(&mut conn, &play, 1).await.unwrap();
-        save(&mut conn, &play, 1).await.unwrap();
-        drop(conn);
-        let leaders = rankings(&pool, 1).await.unwrap();
-        assert_eq!(leaders.len(), 1);
-        assert_eq!(leaders[0]["score"], 625);
-        assert_eq!(leaders[0]["name"], "Incognito");
-        let response = result(
-            State(AppState::new(pool, 2026)),
-            Path(format!("{:032x}", u128::MAX)),
-            OriginalUri("/immaculate-grid/infinite/results/test/".parse().unwrap()),
-            HeaderMap::new(),
-        )
-        .await;
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        let html = String::from_utf8(bytes.to_vec()).unwrap();
-        assert!(html.contains("625 total points"));
-        assert!(html.contains("Incognito"));
-        assert!(!html.contains("Private player"));
-        assert!(!html.contains("Private incorrect guess"));
-        assert!(!html.contains("data-review-cell"));
-    }
-}
+mod tests;

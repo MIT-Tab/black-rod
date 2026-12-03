@@ -1,10 +1,44 @@
 #[path = "fixture_http/account_delivery.rs"]
 mod account_delivery;
+#[path = "fixture_http/account_management.rs"]
+mod account_management;
 #[path = "fixture_http/agent.rs"]
 mod agent;
 #[path = "fixture_http/browser.rs"]
 mod browser;
+#[path = "fixture_http/editorial.rs"]
+mod editorial;
+#[path = "fixture_http/grid.rs"]
+mod grid;
+#[path = "fixture_http/live.rs"]
+mod live;
+#[path = "fixture_http/maintenance.rs"]
+mod maintenance;
+#[path = "fixture_http/partnership.rs"]
+mod partnership;
+#[path = "fixture_http/people.rs"]
+mod people;
+#[path = "fixture_http/qualification.rs"]
+mod qualification;
+#[path = "fixture_http/results_review.rs"]
+mod results_review;
+#[path = "fixture_http/school_roles.rs"]
+mod school_roles;
+#[path = "fixture_http/site_admin.rs"]
+mod site_admin;
+#[path = "fixture_http/speaker_positions.rs"]
+mod speaker_positions;
+#[path = "fixture_http/speaks_statistics.rs"]
+mod speaks_statistics;
+#[path = "fixture_http/statistics.rs"]
+mod statistics;
 mod support;
+#[path = "fixture_http/synthetic.rs"]
+mod synthetic;
+#[path = "fixture_http/tournament_audit.rs"]
+mod tournament_audit;
+#[path = "fixture_http/videos.rs"]
+mod videos;
 #[path = "fixture_http/workflows.rs"]
 mod workflows;
 
@@ -385,6 +419,7 @@ async fn postgres_http_responses_match_the_reference_fixture() {
     tx.commit().await.unwrap();
     black_rod::migrations::migrate(&pool).await.unwrap();
     compare(&support::router(pool.clone()), "http-postgres.json.gz").await;
+    grid::exercise_postgres_saved_daily_preview(&pool).await;
     agent::exercise(pool.clone()).await;
     let memcached = std::env::var("BLACK_ROD_TEST_MEMCACHED_ADDR")
         .ok()
@@ -392,8 +427,9 @@ async fn postgres_http_responses_match_the_reference_fixture() {
     workflows::exercise_results_and_rankings(pool.clone(), memcached).await;
     workflows::exercise_admin_import(pool.clone()).await;
     if let Some(cache) = memcached {
-        workflows::exercise_write_quotas(pool, cache).await;
+        workflows::exercise_write_quotas(pool.clone(), cache).await;
     }
+    people::exercise_profile_serialization(&pool).await;
 }
 
 #[test]
@@ -409,6 +445,80 @@ fn rust_registers_every_route_in_the_reference_inventory() {
         .filter(|route| !registered.contains(*route))
         .collect();
     assert!(missing.is_empty(), "Missing Rust routes: {missing:#?}");
+}
+
+#[tokio::test]
+async fn llm_proxy_wraps_team_and_school_data_and_preserves_the_request_host() {
+    use axum::{
+        body::Body,
+        http::{Request, StatusCode, header},
+    };
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+
+    let (_directory, pool) = support::empty_sqlite().await;
+    let school = support::school(&pool, "Proxy University").await;
+    let person = support::profile(&pool, "Fixture Debater", school, Some("2026")).await;
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic)
+                 VALUES (1,'Fixture Team','Fixture',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1)")
+        .bind(person)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let router = black_rod::app(support::state(pool).with_allowed_hosts("standings.example.test"));
+    let read = async |endpoint: &str| {
+        let mut path = url::Url::parse("http://standings.example.test/llm/").unwrap();
+        path.query_pairs_mut().append_pair("endpoint", endpoint);
+        let response = router
+            .clone()
+            .oneshot(
+                Request::get(path.as_str())
+                    .header(header::HOST, "standings.example.test")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{endpoint}");
+        assert!(
+            response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html")
+        );
+        let body = response.into_body().collect().await.unwrap().to_bytes();
+        proxy(std::str::from_utf8(&body).unwrap())
+    };
+    for query in ["", "?format=api"] {
+        let team = read(&format!("/api/teams/1/detail/{query}")).await;
+        assert_eq!(team["pre"]["team"]["id"], 1);
+        assert_eq!(team["pre"]["team"]["name"], "Fixture Team");
+    }
+    let debaters = read(&format!("/api/debaters/{school}/")).await;
+    assert_eq!(debaters["pre"]["school"]["name"], "Proxy University");
+    assert_eq!(debaters["pre"]["debaters"][0]["id"], person);
+    let schema = read("/.well-known/openapi.json").await;
+    assert_eq!(
+        schema["pre"]["servers"][0]["url"],
+        "https://standings.example.test"
+    );
+    assert!(
+        schema["pre"]["paths"]
+            .get("/api/standings/through-date/")
+            .is_some()
+    );
+    assert!(schema["pre"]["paths"].get("/api/oty-guide/").is_some());
+    let manifest = read("/.well-known/ai-plugin.json").await;
+    assert_eq!(
+        manifest["pre"]["api"]["url"],
+        "http://standings.example.test/.well-known/openapi.json"
+    );
 }
 
 #[tokio::test]
@@ -471,6 +581,135 @@ async fn fixture_and_generated_code_exports_follow_their_data_contracts() {
         format!("{:012X}", code["pk"].as_i64().unwrap())
     );
     assert!(records.iter().any(|row| row["model"] == "core.tournament"));
+}
+
+#[tokio::test]
+async fn development_fixture_export_rewrites_personal_fields_and_preserves_user_relations() {
+    use serde_json::json;
+
+    let (directory, pool) = support::empty_sqlite().await;
+    let requester = support::create_staff(&pool).await;
+    let reviewer: i64 = sqlx::query_scalar(
+        "INSERT INTO core_user (username,password,email,first_name,last_name,date_joined,
+            is_active,is_staff,is_superuser,can_view_private_videos)
+         SELECT 'reviewer',password,'reviewer@example.invalid','','',date_joined,TRUE,TRUE,FALSE,FALSE
+         FROM core_user WHERE id=$1 RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(requester)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let school = support::school(&pool, "Fixture University").await;
+    let person = support::profile(&pool, "Casey Example", school, Some("2026")).await;
+    let email = "private-registration@example.test";
+    sqlx::query("UPDATE core_debater SET user_id=$1,email=$2 WHERE id=$3")
+        .bind(requester)
+        .bind(email)
+        .bind(person)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO auth_group (id,name) VALUES (1,'Fixture Group')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_user_groups (user_id,group_id) VALUES ($1,1)")
+        .bind(requester)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let permission = sqlx::query(
+        "INSERT INTO core_user_user_permissions (user_id,permission_id)
+         SELECT $1,p.id FROM auth_permission p
+         JOIN django_content_type c ON c.id=p.content_type_id
+         WHERE p.codename='exclusive_pre_access' AND c.app_label='core' AND c.model='user'",
+    )
+    .bind(requester)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(permission.rows_affected(), 1);
+    sqlx::query(
+        "INSERT INTO core_claimdebaterrequest
+         (requested_by_id,processed_by_id,debater_id,status,created_at,denial_reason)
+         VALUES ($1,$2,$3,'denied',CURRENT_TIMESTAMP,'Needs more information')",
+    )
+    .bind(requester)
+    .bind(reviewer)
+    .bind(person)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_syntheticresolutionlog
+         (actor_id,entity_type,synthetic_id,synthetic_name,resolved_to_id,resolved_to_name,
+          reason,source_context,synthetic_snapshot,created_at,action)
+         VALUES ($1,'debater',9001,'Synthetic Casey',$2,'Casey Example',
+                 'Fixture cleanup','{}','{}',CURRENT_TIMESTAMP,'resolve')",
+    )
+    .bind(reviewer)
+    .bind(person)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let output = directory.path().join("fixture.json");
+    support::state(pool.clone())
+        .run_command(
+            "create_dev_fixtures",
+            &[format!("--output={}", output.display())],
+        )
+        .await
+        .unwrap();
+    let rows: Vec<Value> = serde_json::from_slice(&std::fs::read(output).unwrap()).unwrap();
+    let index = |model| rows.iter().position(|row| row["model"] == model).unwrap();
+    let records = |model| &rows[index(model)]["fields"];
+    let requester_name = format!("user_{requester}");
+    let reviewer_name = format!("user_{reviewer}");
+    let users: std::collections::BTreeMap<_, _> = rows
+        .iter()
+        .filter(|row| row["model"] == "core.user")
+        .map(|row| {
+            let fields = &row["fields"];
+            (fields["username"].as_str().unwrap(), fields)
+        })
+        .collect();
+    assert_eq!(users.len(), 2);
+    assert!(users.contains_key(reviewer_name.as_str()));
+    let user = users[requester_name.as_str()];
+    assert_eq!(user["groups"], json!([["Fixture Group"]]));
+    assert_eq!(
+        user["user_permissions"],
+        json!([["exclusive_pre_access", "core", "user"]])
+    );
+    assert_eq!(
+        records("core.claimdebaterrequest")["requested_by"],
+        json!([requester_name])
+    );
+    assert_eq!(
+        records("core.claimdebaterrequest")["processed_by"],
+        json!([reviewer_name])
+    );
+    assert_eq!(
+        records("core.syntheticresolutionlog")["actor"],
+        json!([reviewer_name])
+    );
+    assert_eq!(records("core.debater")["user"], json!([requester_name]));
+    assert_eq!(
+        records("core.debater")["email"],
+        format!("debater-{person}@example.invalid")
+    );
+    assert!(index("auth.group") < index("core.user"));
+    assert!(index("auth.permission") < index("core.user"));
+    assert!(index("core.user") < index("core.claimdebaterrequest"));
+    assert_eq!(
+        sqlx::query_scalar::<_, String>("SELECT email FROM core_debater WHERE id=$1")
+            .bind(person)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        email
+    );
 }
 
 #[test]

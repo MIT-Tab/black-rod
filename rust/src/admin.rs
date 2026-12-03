@@ -16,7 +16,7 @@ use axum::{
 use minijinja::context;
 
 use crate::{
-    AppState, login,
+    AppState, flash, login,
     session::{self, User},
     web,
 };
@@ -77,7 +77,13 @@ async fn render_tools(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let common = web::base_context(state, user, uri);
-    let bindings = context! {username, csrf=>token, round_amendment_errors=>errors, round_amendment_recording=>recording_context(state)};
+    let messages = state
+        .secret
+        .as_deref()
+        .map(|secret| flash::alerts(headers, secret))
+        .unwrap_or_default();
+    let bindings = context! {username, csrf=>token, messages=>&messages, round_amendment_errors=>errors,
+    round_amendment_recording=>recording_context(state)};
     let html = match web::render("admin/admin_tools.html", context! {..bindings,..common}) {
         Ok(html) => html,
         Err(reason) => {
@@ -90,5 +96,8 @@ async fn render_tools(
         .origin(headers)
         .is_some_and(|url| url.starts_with("https://"));
     login::set_csrf_cookie(&mut response, &csrf, secure);
+    if !messages.is_empty() {
+        flash::clear(&mut response, secure);
+    }
     response
 }

@@ -700,8 +700,10 @@ static TEMPLATES: LazyLock<Result<Environment<'static>, minijinja::Error>> = Laz
         asset
     });
     environment.add_filter("number", |number: minijinja::Value| {
-        f64::try_from(number)
-            .ok()
+        number
+            .as_str()
+            .and_then(|text| text.trim().parse::<f64>().ok())
+            .or_else(|| f64::try_from(number).ok())
             .map(|number| number.to_string())
             .unwrap_or_default()
     });
@@ -1160,21 +1162,4 @@ pub(crate) fn django_date(value: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn shared_templates_compile() {
-        for (name, template) in VIEWS {
-            let adapted = adapt_template(name, template);
-            let environment = Environment::new();
-            environment
-                .template_from_str(&adapted)
-                .unwrap_or_else(|error| {
-                    let line = error.line().and_then(|line| adapted.lines().nth(line - 1));
-                    panic!("{name}: {error}: {line:?}")
-                });
-        }
-        assert!(TEMPLATES.is_ok());
-    }
-}
+mod tests;

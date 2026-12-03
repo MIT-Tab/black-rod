@@ -325,3 +325,6 @@ pub(crate) async fn page(
     );
     response
 }
+
+#[cfg(test)]
+mod tests;
