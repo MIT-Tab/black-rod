@@ -31,10 +31,12 @@ jobs:
             rust/target/release/black-rod webpack-stats.json apda/assets rust/static/vendor \
             rust/assets/oty_guide.txt \
             -C "$RUNNER_TEMP" standings-revision
-      - name: Prepare the Rust release on Linode
+      - name: Prepare and activate the Rust release on Linode
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
           SSH_KEY: ${{ secrets.SSH_KEY }}
+          FORUM_PROFILE_API_TOKEN: ${{ secrets.FORUM_PROFILE_API_TOKEN }}
+          REQUIRE_PQ_SSH: ${{ vars.STANDINGS_REQUIRE_PQ_SSH }}
         run: |
           set -euo pipefail
           umask 077
@@ -45,38 +47,45 @@ jobs:
           ssh-keyscan -T 10 -t ed25519 "$SSH_HOST" > "$ssh_dir/known_hosts"
           fingerprint=$(ssh-keygen -lf "$ssh_dir/known_hosts" -E sha256 | awk '{print $2}' | sort -u)
           test "$fingerprint" = 'SHA256:5HeVlb0uLTqSGTsbdfmkp6v3k1rgbK6dviEqjeeilko'
+          supported_kex=$(ssh -Q kex)
+          hybrid_kex=()
+          for algorithm in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do
+            if grep -Fxq "$algorithm" <<< "$supported_kex"; then
+              hybrid_kex+=("$algorithm")
+            fi
+          done
+          test "${#hybrid_kex[@]}" -gt 0
+          kex=$(IFS=,; printf '%s' "${hybrid_kex[*]}")
+          if [[ "${REQUIRE_PQ_SSH:-}" != true ]]; then
+            kex="^${kex}"
+          fi
+          ssh_log="$ssh_dir/ssh.log"
           archive="$RUNNER_TEMP/standings-release.tar.gz"
           checksum=$(sha256sum "$archive" | awk '{print $1}')
           script_size=$(wc -c < deploy/prepare-rust-release.sh)
           remote=$(cat <<'REMOTE'
           set -euo pipefail
+          IFS= read -r FORUM_PROFILE_API_TOKEN
           installer=$(mktemp)
           trap 'rm -f -- "$installer"' EXIT
           head -c "$3" > "$installer"
           test "$(wc -c < "$installer")" -eq "$3"
           bash "$installer" "$1" "$2"
+          cd /home/rodda/black-rod
+          test "$(cat /var/lib/standings-rust/prepared/revision)" = "$1"
+          git fetch origin "$1"
+          git merge --ff-only "$1"
+          test "$(git rev-parse HEAD)" = "$1"
+          FORUM_PROFILE_API_TOKEN="$FORUM_PROFILE_API_TOKEN" deploy/activate-rust-release.sh "$1"
           REMOTE
           )
-          cat deploy/prepare-rust-release.sh "$archive" |
-            ssh -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+          if ! { printf '%s\n' "$FORUM_PROFILE_API_TOKEN"; cat deploy/prepare-rust-release.sh "$archive"; } |
+            ssh -v -E "$ssh_log" -o KexAlgorithms="$kex" \
+              -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" "root@$SSH_HOST" \
-              "bash -c $(printf '%q' "$remote") -- '$GITHUB_SHA' '$checksum' '$script_size'"
-
-      - name: Deploy over SSH
-        uses: appleboy/ssh-action@v1.0.3
-        env:
-          FORUM_PROFILE_API_TOKEN: ${{ secrets.FORUM_PROFILE_API_TOKEN }}
-          DEPLOY_REVISION: ${{ github.sha }}
-        with:
-          envs: FORUM_PROFILE_API_TOKEN,DEPLOY_REVISION
-          host: ${{ secrets.SSH_HOST }}
-          username: root
-          key: ${{ secrets.SSH_KEY }}
-          script: |
-            set -e
-            cd /home/rodda/black-rod
-            test "$(cat /var/lib/standings-rust/prepared/revision)" = "$DEPLOY_REVISION"
-            git fetch origin "$DEPLOY_REVISION"
-            git merge --ff-only "$DEPLOY_REVISION"
-            test "$(git rev-parse HEAD)" = "$DEPLOY_REVISION"
-            deploy/activate-rust-release.sh "$DEPLOY_REVISION"
+              "bash -c $(printf '%q' "$remote") -- '$GITHUB_SHA' '$checksum' '$script_size'"; then
+            tail -n 20 "$ssh_log" >&2
+            exit 1
+          fi
+          algorithm=$(awk '/^debug1: kex: algorithm: / { print $4; exit }' "$ssh_log")
+          printf 'Deployment SSH key exchange: `%s`\n' "$algorithm" >> "$GITHUB_STEP_SUMMARY"
