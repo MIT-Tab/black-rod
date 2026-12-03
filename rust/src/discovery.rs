@@ -229,6 +229,10 @@ pub(crate) async fn proxy(
     };
     // Dispatch against local routes so the proxy does not make an outbound connection.
     let Ok(response) = local_api(state).oneshot(request).await;
+    proxy_response(&endpoint, response).await
+}
+
+async fn proxy_response(endpoint: &str, response: Response) -> Response {
     let status = response.status();
     if status != StatusCode::OK {
         return proxy_error(
@@ -279,6 +283,9 @@ pub(crate) async fn proxy(
         Some(&payload),
     )
 }
+
+#[cfg(test)]
+mod tests;
 
 fn proxy_target(path: &str, query: &str) -> String {
     let mut params = Vec::<(_, _)>::new();

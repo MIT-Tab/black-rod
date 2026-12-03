@@ -41,7 +41,7 @@ async fn canonical_export_selects_current_results_and_preserves_related_identiti
          INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,ghost_points,counts_for_points)
             VALUES (1,2,1,1,FALSE,TRUE),(2,1,1,3,TRUE,TRUE);
          INSERT INTO core_qual (season,qual_type,debater_id,points,place,tournament_id,tied)
-            VALUES ('2022',0,4,8,0,2,FALSE);",
+            VALUES ('2022',1,4,-1,-1,2,FALSE);",
     )
     .execute(&pool)
     .await
@@ -78,19 +78,28 @@ async fn canonical_export_selects_current_results_and_preserves_related_identiti
     );
 
     let tournament = &export["tournaments"][0];
+    assert_eq!(tournament["id"], 2);
     assert_eq!(tournament["name"], "New Open");
+    assert_eq!(tournament["host_id"], 1);
     assert_eq!(tournament["host_profile_path"], "/core/schools/1");
     assert_eq!(tournament["profile_path"], "/core/tournaments/2");
     let [speaker] = tournament["speaker_results"].as_array().unwrap().as_slice() else {
         panic!("expected one speaker result");
     };
     assert_eq!(speaker["debater_profile_path"], "/core/debaters/1");
+    assert_eq!(speaker["debater_id"], 1);
+    assert_eq!(speaker["debater_name"], "Alex Smith");
     assert_eq!(speaker["debater_school_name"], "Host University");
+    assert_eq!(speaker["debater_first_season"], "2021");
+    assert_eq!(speaker["debater_latest_season"], "2024");
+    assert_eq!(speaker["debater_in_export"], true);
     assert_eq!(speaker["tie"], true);
     let [team] = tournament["team_results"].as_array().unwrap().as_slice() else {
         panic!("expected one team result");
     };
     assert_eq!(team["team_profile_path"], "/core/teams/1");
+    assert_eq!(team["team_id"], 1);
+    assert_eq!(team["team_name"], "Host University SJ");
     assert_eq!(team["ghost_points"], true);
     let team_members: Vec<_> = team["debaters"]
         .as_array()
@@ -101,11 +110,31 @@ async fn canonical_export_selects_current_results_and_preserves_related_identiti
     assert_eq!(team_members, [1, 2]);
     let alex = &export["debaters"][0];
     assert_eq!(alex["id"], 1);
+    assert_eq!(alex["school_name"], "Host University");
     assert_eq!(alex["same_name_debater_ids"], json!([1, 3]));
     assert_eq!(alex["linked_debater_ids"], json!([1, 4]));
+    assert_eq!(alex["year_start"], "2021");
     assert_eq!(alex["year_end"], "2024");
+    assert_eq!(alex["profile_path"], "/core/debaters/1");
+    assert_eq!(export["debaters"][3]["linked_debater_ids"], json!([1, 4]));
+    let ids = |model: &str| {
+        export[model]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|record| record["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids("debaters"), [1, 2, 3, 4]);
+    assert_eq!(ids("schools"), [1, 2]);
+    assert_eq!(ids("debater_alias_groups"), [1]);
     assert_eq!(export["school_lookups"][0]["server_name"], "hostu");
     assert_eq!(export["quals"][0]["debater_id"], 4);
+    assert_eq!(export["quals"][0]["season"], "2022");
+    assert_eq!(export["quals"][0]["qual_type"], 1);
+    assert_eq!(export["quals"][0]["qual_type_display"], "Brandeis IV");
+    assert_eq!(export["quals"][0]["tournament_id"], 2);
+    assert_eq!(export["quals"][0]["tournament_name"], "New Open");
     assert_eq!(
         export["quals"][0]["tournament_profile_path"],
         "/core/tournaments/2"

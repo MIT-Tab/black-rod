@@ -570,6 +570,67 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | Database writes cannot add speaks, ranks, or a speaker position to an elimination ballot, including during a stage update | `outround_speaker_position_rule_blocks_future_positions` | [Elimination ballot write constraints][assertion-198] |
 | Current forms clean markup and use the Removed fallback for an empty first name. The one-time Django name-cleanup migration and its diagnostic output precede the supported cutover. | `debater_name_sanitization_migration_cleans_existing_payloads`, `debater_name_sanitization_migration_logs_fallback_hits` | [Name cleanup through the create form][assertion-123], [Blank name fallback][assertion-130] |
 
+### [test_create_dev_fixtures_command.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_create_dev_fixtures_command.py)
+
+1 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Development export sanitizes users and contact information, preserves claim and correction actor links and permission memberships, orders dependencies before their users, and leaves source records intact | `CreateDevFixturesCommandTest.command_rewrites_user_foreign_keys_to_sanitized_usernames` | [Sanitized fixture relationships][assertion-199] |
+
+### [test_export_canonical_import_data_command.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_export_canonical_import_data_command.py)
+
+1 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The command filters by starting season and exports placements, links, school lookups, same-name alternatives, affiliation groups, and qualifications with the original profile paths | `ExportCanonicalImportDataCommandTest.command_exports_filtered_canonical_payload` | [Canonical export payload][assertion-200] |
+
+### [test_rebuild_synthetic_team_names_command.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_rebuild_synthetic_team_names_command.py)
+
+3 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The command rebuilds full and short labels for hybrid and synthetic-only rosters, preserves canonical labels, and skips writes in dry runs | `RebuildSyntheticTeamNamesCommandTest.command_rebuilds_synthetic_team_name_and_short_name`, `RebuildSyntheticTeamNamesCommandTest.command_dry_run_does_not_save_changes`, `RebuildSyntheticTeamNamesCommandTest.command_rebuilds_synthetic_team_with_only_synthetic_debaters` | [Synthetic team names][assertion-201] |
+
+### [test_module_imports.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_module_imports.py)
+
+10 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Django application and route import smoke tests correspond to constructing the Rust router and checking the archived route inventory | `APDAModuleBasicTest.apda_wsgi_import`, `APDAModuleBasicTest.apda_urls_import` | [Native router and route inventory][assertion-11] |
+| Native release configuration loads for commands invoked from another directory and accepts an explicit override | `APDAModuleBasicTest.apda_settings_staging_import` | [Configuration and command across working directories][assertion-178] |
+| The archived module introspection checks correspond to a native provider exchange and a complete OAuth flow | `APDAModuleBasicTest.apdaonline_adapter_attributes`, `APDAModuleBasicTest.apdaonline_provider_attributes`, `APDAModuleBasicTest.apdaonline_views_attributes` | [Provider exchange][assertion-181], [OAuth start, callback, and video access][assertion-177] |
+| Search indexing, initially tested by importing the index module, updates live search results across workers | `APDAModuleBasicTest.core_search_indexes_import` | [Search reindex and runtime updates][assertion-202] |
+| Native persistence and current-season rebuilds exercise the standings models covered by the archive import smoke tests | `APDAModuleBasicTest.standing_models_import_and_basic_usage` | [Season awards on result entry][assertion-189], [Online qualifications][assertion-23] |
+| Templates load and compile with native filters and context | `APDAModuleBasicTest.templatetags_import` | [Shared template compilation][assertion-203] |
+| The archived Django model import-export module is exercised through native admin imports and the canonical export command | `APDAModuleBasicTest.resources_import` | [Native admin import][assertion-204], [Canonical export payload][assertion-200] |
+
+### [test_apps_and_tags.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_apps_and_tags.py)
+
+2 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Django app configuration and ready-hook smoke checks correspond to the native schema initialization and idempotent startup migrations | `AppsTest.core_app_config`, `AppsTest.app_ready_method` | [Native initialization and permissions][assertion-126] |
+
+### [test_llm_proxy_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_llm_proxy_view.py)
+
+25 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The proxy requires an application-relative API path and rejects missing, external, unrelated, or malformed paths | `LLMProxyViewTest.missing_endpoint_parameter`, `LLMProxyViewTest.endpoint_not_starting_with_slash`, `LLMProxyViewTest.external_url_rejected`, `LLMProxyViewTest.non_api_path_rejected`, `LLMProxyViewTest.path_traversal_rejected` | [Proxy path validation][assertion-205] |
+| The proxy wraps indented JSON in a standalone HTML response, includes the endpoint in the title, and displays markup-like JSON values as text | `LLMProxyViewTest.valid_api_endpoint_returns_html`, `LLMProxyViewTest.json_is_pretty_printed`, `LLMProxyViewTest.html_title_includes_endpoint`, `LLMProxyViewTest.json_content_escaped` | [HTML wrapper and JSON formatting][assertion-206] |
+| Standings requests forward the selected season and limit from an encoded nested query | `LLMProxyViewTest.endpoint_with_query_parameters`, `LLMProxyViewTest.url_encoded_query_parameters` | [Encoded standings proxy request][assertion-207] |
+| The native proxy wraps actual school rosters and team detail JSON and ignores the browsable format selector. This also covers the output of the former DRF-only lazy-response tests. | `LLMProxyViewTest.endpoint_with_format_api_query_parameter`, `LLMProxyViewTest.school_debaters_endpoint`, `LLMProxyViewTest.team_detail_endpoint_renders_lazy_api_response`, `LLMProxyViewTest.llm_proxy_uses_drf_response_data_without_rendered_content` | [School and team proxy responses][assertion-208] |
+| Missing routes return an HTML error without a traceback. Markup-like characters in the endpoint remain text. | `LLMProxyViewTest.invalid_api_endpoint_returns_error`, `LLMProxyViewTest.xss_protection_in_endpoint` | [Proxy error markup][assertion-205] |
+| A successful downstream response without JSON returns a readable 502 response | `LLMProxyViewTest.llm_proxy_handles_non_json_success_response` | [Non-JSON downstream response][assertion-209] |
+| The recorded route tests compare crawler documentation, permissive robots rules, and the OTY guide in page and JSON formats | `LLMProxyViewTest.llms_documentation_endpoint`, `LLMProxyViewTest.robots_txt_permissive`, `LLMProxyViewTest.llm_oty_explainer`, `LLMProxyViewTest.api_oty_guide_endpoint` | [Discovery and guide responses][assertion-207] |
+| The proxy accepts the schema and manifest routes, forwards the approved request host, and exposes the standings through-date and scoring guide routes in the schema | `LLMProxyViewTest.llm_proxy_respects_allowed_hosts`, `LLMProxyViewTest.llm_proxy_allows_well_known_endpoints`, `LLMProxyViewTest.openapi_schema_includes_new_paths` | [Host and discovery schema][assertion-208] |
+
 ## Archive inventory
 
 <details>
@@ -732,14 +793,14 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-13]: fixture_http/workflows.rs#L13
 [assertion-14]: fixture_http/people.rs#L397
 [assertion-15]: fixture_http/people.rs#L1164
-[assertion-16]: fixture_http/maintenance.rs#L377
-[assertion-17]: fixture_http/maintenance.rs#L655
-[assertion-18]: fixture_http/maintenance.rs#L624
+[assertion-16]: fixture_http/maintenance.rs#L406
+[assertion-17]: fixture_http/maintenance.rs#L684
+[assertion-18]: fixture_http/maintenance.rs#L653
 [assertion-19]: ../src/standings/tests.rs#L4
-[assertion-20]: fixture_http/maintenance.rs#L809
-[assertion-21]: fixture_http/maintenance.rs#L945
-[assertion-22]: fixture_http/maintenance.rs#L446
-[assertion-23]: fixture_http/maintenance.rs#L307
+[assertion-20]: fixture_http/maintenance.rs#L838
+[assertion-21]: fixture_http/maintenance.rs#L974
+[assertion-22]: fixture_http/maintenance.rs#L475
+[assertion-23]: fixture_http/maintenance.rs#L336
 [assertion-24]: fixture_http/agent.rs#L650
 [assertion-25]: ../src/points/tests.rs#L92
 [assertion-26]: ../src/points/tests.rs#L4
@@ -915,3 +976,14 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-196]: query_budgets.rs#L128
 [assertion-197]: fixture_http/tournament_audit.rs#L99
 [assertion-198]: fixture_http/tournament_audit.rs#L188
+[assertion-199]: fixture_http.rs#L587
+[assertion-200]: fixture_http/maintenance.rs#L10
+[assertion-201]: fixture_http/maintenance.rs#L145
+[assertion-202]: fixture_http/people.rs#L889
+[assertion-203]: ../src/web/tests.rs#L4
+[assertion-204]: fixture_http/workflows.rs#L1727
+[assertion-205]: http.rs#L322
+[assertion-206]: http.rs#L429
+[assertion-207]: fixture_http.rs#L370
+[assertion-208]: fixture_http.rs#L451
+[assertion-209]: ../src/discovery/tests.rs#L4
