@@ -362,6 +362,25 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | Visibility changes apply to linked people. Attaching a new profile keeps an existing hidden group, and the raw ID widget provides a searchable lookup. | `AdminTestCase.debater_admin_checkbox_sets_and_clears_hidden_status_for_linked_names`, `AdminTestCase.linking_a_profile_does_not_accidentally_unhide_the_group`, `AdminTestCase.hidden_debater_admin_uses_searchable_lookup_instead_of_full_dropdown` | [Grid visibility and lookup widget][assertion-148] |
 | The admin shows the tournament, both teams, round label and number, stat count, and imported result details | `AdminTestCase.round_admin_queryset_includes_stats_count_and_import_summary`, `AdminTestCase.round_admin_changelist_shows_round_context` | [Round list and import detail][assertion-149] |
 
+### [test_agent_corrections.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_agent_corrections.py)
+
+20 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The API requires an active bearer credential with a stored hash, validates expiration and revocation, and enforces the owner and write permissions. Staff permissions and journal read-only access are tested through the web admin. | `auth_is_bearer_only_and_tokens_hashed`, `read_only_and_admin_permissions`, `admin_can_issue_token_once_and_revoke_through_browser` | [Browser permissions and credential lifecycle][assertion-150], [Protected journal and atomic round updates][assertion-151] |
+| Read-only console credentials require an active superuser and a valid duration. The emitted token works until revoked. | `expiry_validation_and_console_admin_requirement` | [Credential command and revocation][assertion-152], [Browser permissions and credential lifecycle][assertion-150] |
+| Scoped reads include synthetic records and imported metadata, paginate by cursor, and exclude private filters and fields | `reads_include_synthetic_members_provenance_and_pagination` | [Records, provenance, pagination, and privacy][assertion-153] |
+| A round-stage correction clears stored stats and records provenance atomically. Preview, repeat, conflicting request IDs, invalid values, stale revisions, and undo all preserve the expected state. | `atomic_bulk_idempotency_and_reversible_stage_side_effects`, `failure_and_stale_revisions_roll_back_whole_batch` | [Protected journal and atomic round updates][assertion-151], [ELO source fingerprint][assertion-154] |
+| Bulk references connect a new alias or empty import batch to another new record. Roster changes, provenance links, and deleted rounds, ballots, and judges can be restored. | `create_refs_membership_and_round_delete_restore_every_row`, `replacing_synthetic_team_members_is_complete_and_reversible`, `empty_create_and_bulk_references_for_missing_provenance` | [Referenced alias, roster, and round rollback][assertion-155], [Synthetic roster replacement][assertion-156], [Empty batch and dependent import][assertion-157] |
+| Debater, school, and team merges reverse and reapply changes to their graph. The journal excludes unrelated qualification points. | `synthetic_merge_undo_restores_complete_database_graph`, `merge_journal_keeps_whole_table_scope_after_narrow_watch` | [Synthetic identity merges, undo, and redo][assertion-158] |
+| Undo preserves a later round edit and keeps a created team still referenced by a result | `undo_refuses_later_edits_and_dependent_references` | [Conflicts and retained records][assertion-159] |
+| ELO fingerprints and public search respond to committed edits and undo. Preview leaves both unchanged. | `fingerprint_changes_on_in_place_correction_and_undo`, `search_is_unchanged_by_preview_and_updated_after_undo` | [ELO source fingerprint][assertion-154], [Search before, after, and after undo][assertion-160] |
+| A canonical merge reindexes colliding ballot scores, deduplicates shared aliases, and rewrites their metadata and judge references. Undo restores each record. | `canonical_merge_and_conflicting_scores_aliases_are_reversible` | [Alias and ballot collisions][assertion-161] |
+| The agent validates payload shapes and supported filters, and the public proxy requires bearer access for private reads | `malformed_payloads_and_public_proxy_do_not_bypass_controls` | [Input validation and proxy authorization][assertion-162], [Browser permissions and credential lifecycle][assertion-150] |
+| PostgreSQL tests serialize the correction against a concurrent writer and confirm that revocation is rechecked inside the write transaction | `revocation_is_rechecked_inside_write_transaction`, `postgres_serializes_ordinary_writers_with_agent_batch` | [Revocation during a write lock][assertion-163], [Correction after the ordinary writer][assertion-164], [PostgreSQL integration run][assertion-165] |
+| An agent can correct a hostless tournament while preserving the null host and can undo the edit | `tournament_without_host_can_be_corrected` | [Hostless date and round correction][assertion-125] |
+
 ## Archive inventory
 
 <details>
@@ -375,7 +394,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 | [tests/integration/test_admin_alias_suggestions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_alias_suggestions.py) | 4 | [people.rs][rust-test-2] |
 | [tests/integration/test_admin_tools.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_tools.py) | 22 | [synthetic.rs][rust-test-3], [workflows.rs][rust-test-14], [people.rs][rust-test-2], [maintenance.rs][rust-test-28] |
 | [tests/integration/test_admin_tournament_pipeline_audit.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_tournament_pipeline_audit.py) | 12 | [tournament_audit.rs][rust-test-5] |
-| [tests/integration/test_agent_corrections.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_agent_corrections.py) | 20 | [agent.rs][rust-test-6] |
+| [tests/integration/test_agent_corrections.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_agent_corrections.py) | 20 | [agent.rs][rust-test-6], [record_workflows.rs][rust-test-47], [elo/ingestion/tests.rs][rust-test-31] |
 | [tests/integration/test_api_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_api_views.py) | 23 | [people.rs][rust-test-2], [editorial.rs][rust-test-7], [fixture_http.rs][rust-test-8], [query_budgets.rs][rust-test-9], [http.rs][rust-test-10] |
 | [tests/integration/test_bp_autoquals.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_bp_autoquals.py) | 11 | [qualification.rs][rust-test-11], [agent.rs][rust-test-6], [live.rs][rust-test-12], [migrations.rs][rust-test-13] |
 | [tests/integration/test_claim_debater_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_claim_debater_views.py) | 3 | [workflows.rs][rust-test-14] |
@@ -506,11 +525,12 @@ The links identify the Rust tests used for review of each archived file. The cou
 [rust-test-44]: ../src/scheduling/inputs/tests.rs
 [rust-test-45]: ../src/admin/speaks/distribution/tests.rs
 [rust-test-46]: ../src/tournament_import/identity/tests.rs
+[rust-test-47]: fixture_http/agent/record_workflows.rs
 
 [assertion-1]: fixture_http/qualification.rs#L183
 [assertion-2]: fixture_http/qualification.rs#L243
 [assertion-3]: fixture_http/qualification.rs#L263
-[assertion-4]: fixture_http/agent.rs#L481
+[assertion-4]: fixture_http/agent.rs#L608
 [assertion-5]: fixture_http/qualification.rs#L352
 [assertion-6]: fixture_http/qualification.rs#L305
 [assertion-7]: fixture_http/qualification.rs#L418
@@ -530,7 +550,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-21]: fixture_http/maintenance.rs#L945
 [assertion-22]: fixture_http/maintenance.rs#L446
 [assertion-23]: fixture_http/maintenance.rs#L307
-[assertion-24]: fixture_http/agent.rs#L523
+[assertion-24]: fixture_http/agent.rs#L650
 [assertion-25]: ../src/points/tests.rs#L92
 [assertion-26]: ../src/points/tests.rs#L4
 [assertion-27]: ../src/points/tests.rs#L50
@@ -593,8 +613,8 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-84]: ../src/admin/speaks/distribution/tests.rs#L16
 [assertion-85]: ../src/tournament_import/identity/tests.rs#L6
 [assertion-86]: fixture_http/videos.rs#L7
-[assertion-87]: ../src/elo/ingestion/tests.rs#L160
-[assertion-88]: ../src/elo/ingestion/tests.rs#L90
+[assertion-87]: ../src/elo/ingestion/tests.rs#L230
+[assertion-88]: ../src/elo/ingestion/tests.rs#L160
 [assertion-89]: fixture_http/speaks_statistics.rs#L168
 [assertion-90]: fixture_http/speaks_statistics.rs#L392
 [assertion-91]: query_budgets.rs#L420
@@ -631,7 +651,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-122]: fixture_http/site_admin.rs#L129
 [assertion-123]: fixture_http/people.rs#L1646
 [assertion-124]: fixture_http/editorial.rs#L511
-[assertion-125]: fixture_http/agent.rs#L124
+[assertion-125]: fixture_http/agent.rs#L127
 [assertion-126]: migrations.rs#L17
 [assertion-127]: fixture_http/people.rs#L1769
 [assertion-128]: fixture_http/tournament_audit.rs#L186
@@ -656,3 +676,19 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-147]: fixture_http/site_admin.rs#L395
 [assertion-148]: fixture_http/site_admin.rs#L642
 [assertion-149]: fixture_http/site_admin.rs#L545
+[assertion-150]: fixture_http/agent.rs#L352
+[assertion-151]: fixture_http/agent/record_workflows.rs#L291
+[assertion-152]: fixture_http/agent.rs#L530
+[assertion-153]: fixture_http/agent/record_workflows.rs#L194
+[assertion-154]: ../src/elo/ingestion/tests.rs#L90
+[assertion-155]: fixture_http/agent/record_workflows.rs#L381
+[assertion-156]: fixture_http/agent/record_workflows.rs#L726
+[assertion-157]: fixture_http/agent/record_workflows.rs#L255
+[assertion-158]: fixture_http/agent/record_workflows.rs#L537
+[assertion-159]: fixture_http/agent/record_workflows.rs#L450
+[assertion-160]: fixture_http/agent/record_workflows.rs#L495
+[assertion-161]: fixture_http/agent/record_workflows.rs#L652
+[assertion-162]: fixture_http/agent/record_workflows.rs#L750
+[assertion-163]: fixture_http/agent.rs#L231
+[assertion-164]: fixture_http/agent.rs#L196
+[assertion-165]: fixture_http.rs#L376

@@ -1,4 +1,7 @@
-use std::time::Duration;
+#[path = "agent/record_workflows.rs"]
+mod record_workflows;
+
+use std::{fs, process::Command, time::Duration};
 
 use axum::{
     Router,
@@ -349,13 +352,25 @@ async fn sqlite_agent_batches_preview_apply_repeat_and_undo_atomically() {
 async fn browser_issued_agent_credentials_are_shown_once_read_only_and_revocable() {
     let (_directory, pool) = support::empty_sqlite().await;
     let actor = support::create_staff(&pool).await;
-    support::create_user(&pool, "ordinary-operator").await;
+    let ordinary_user = support::create_user(&pool, "ordinary-operator").await;
     let app = support::router(pool.clone());
     let (admin, _) = Browser::signin(&app, false, "/").await;
     let (ordinary, _) = Browser::signin_as(&app, "ordinary-operator", false, "/").await;
     let console = "/admin/core/agentcredential/";
     let add = format!("{console}add/");
     assert_eq!(ordinary.get(&app, &add).await.0, StatusCode::FOUND);
+    sqlx::query("UPDATE core_user SET is_staff=TRUE WHERE id=$1")
+        .bind(ordinary_user)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for path in [console, &add, "/admin/core/agentchangeset/"] {
+        assert_eq!(
+            ordinary.get(&app, path).await.0,
+            StatusCode::FORBIDDEN,
+            "{path}"
+        );
+    }
     let readable = "/api/agent/v1/";
     let anonymous = support::send(&app, "GET", readable, &[], "").await;
     assert_eq!(anonymous.0, StatusCode::UNAUTHORIZED);
@@ -417,6 +432,13 @@ async fn browser_issued_agent_credentials_are_shown_once_read_only_and_revocable
     let detail = admin.get(&app, &format!("{console}{id}/change/")).await;
     assert_eq!(detail.0, StatusCode::OK);
     assert!(!detail.2.contains(&token));
+    assert_eq!(
+        ordinary
+            .get(&app, &format!("{console}{id}/change/"))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
     let authorization = format!("Bearer {token}");
     let headers = [
         ("authorization", authorization.as_str()),
@@ -425,6 +447,7 @@ async fn browser_issued_agent_credentials_are_shown_once_read_only_and_revocable
     ];
     let response = support::send(&app, "GET", readable, &headers, "").await;
     assert_eq!(response.0, StatusCode::OK);
+    assert_eq!(response.1[header::CACHE_CONTROL], "no-store, private");
     assert_eq!(
         serde_json::from_str::<Value>(&response.2).unwrap()["can_write"],
         false
@@ -435,6 +458,32 @@ async fn browser_issued_agent_credentials_are_shown_once_read_only_and_revocable
             StatusCode::FORBIDDEN
         );
     }
+    for (expires, expected) in [
+        ("2000-01-01 00:00:00", StatusCode::UNAUTHORIZED),
+        ("2099-01-01 00:00:00", StatusCode::OK),
+    ] {
+        sqlx::query("UPDATE core_agentcredential SET expires_at=$1 WHERE id=$2")
+            .bind(expires)
+            .bind(id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert_eq!(
+            support::send(&app, "GET", readable, &headers, "").await.0,
+            expected
+        );
+    }
+    let journal = admin.get(&app, "/admin/core/agentchangeset/").await;
+    assert_eq!(journal.0, StatusCode::OK);
+    assert!(!journal.2.contains("Add agent change set"));
+    assert_eq!(
+        admin.get(&app, "/admin/core/agentchangeset/add/").await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        admin.get(&app, &format!("{console}{id}/delete/")).await.0,
+        StatusCode::FORBIDDEN
+    );
     sqlx::query("UPDATE core_user SET is_superuser=FALSE WHERE id=$1")
         .bind(actor)
         .execute(&pool)
@@ -474,6 +523,84 @@ async fn browser_issued_agent_credentials_are_shown_once_read_only_and_revocable
         .await
         .unwrap(),
         1
+    );
+}
+
+#[tokio::test]
+async fn agent_credential_cli_requires_an_active_superuser_and_can_revoke_a_reader() {
+    let (sandbox, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let ordinary = support::create_user(&pool, "fixture-staff").await;
+    sqlx::query("UPDATE core_user SET is_staff=TRUE WHERE id=$1")
+        .bind(ordinary)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let config = sandbox.path().join("empty.env");
+    fs::write(&config, "").unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_black-rod"))
+            .env("ENV", "test")
+            .env("DOT_ENV_FILE", &config)
+            .env(
+                "BLACK_ROD_DATABASE_URL",
+                pool.connect_options().database_url.as_str(),
+            )
+            .env("LIVE_MITTAB_DIRECTORY_URL", "")
+            .env("LIVE_MITTAB_SOURCES", "")
+            .args(["agent_credential"])
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    for username in ["missing-fixture", "fixture-staff"] {
+        let denied = run(&["--admin", username, "--name", "Unavailable"]);
+        assert!(!denied.status.success());
+        assert!(
+            String::from_utf8_lossy(&denied.stderr).contains("An active superuser is required.")
+        );
+    }
+    let invalid = run(&["--admin", "tab", "--name", "Expired", "--days", "0"]);
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("between 1 and 90"));
+
+    let issued = run(&["--admin", "tab", "--name", "CLI Reader"]);
+    assert!(
+        issued.status.success(),
+        "{}",
+        String::from_utf8_lossy(&issued.stderr)
+    );
+    let stdout = String::from_utf8(issued.stdout).unwrap();
+    let token = stdout
+        .lines()
+        .find(|line| line.starts_with("br_agent_"))
+        .unwrap();
+    let (id, hash, write) = sqlx::query_as::<_, (i64, String, i64)>(
+        "SELECT CAST(id AS BIGINT),token_hash,CAST(can_write AS BIGINT)
+         FROM core_agentcredential WHERE name='CLI Reader'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(hash, hex::encode(digest(&SHA256, token.as_bytes())));
+    assert_eq!(write, 0);
+    let app = support::router(pool.clone());
+    let authorization = format!("Bearer {token}");
+    let headers = [("authorization", authorization.as_str())];
+    let path = "/api/agent/v1/";
+    assert_eq!(
+        support::send(&app, "GET", path, &headers, "").await.0,
+        StatusCode::OK
+    );
+    let revoked = run(&["--admin", "tab", "--revoke", &id.to_string()]);
+    assert!(
+        revoked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&revoked.stderr)
+    );
+    assert_eq!(
+        support::send(&app, "GET", path, &headers, "").await.0,
+        StatusCode::UNAUTHORIZED
     );
 }
 

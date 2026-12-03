@@ -87,6 +87,76 @@ const RATING_SETTINGS: rating::Settings = rating::Settings {
 };
 
 #[tokio::test]
+async fn agent_commit_and_undo_each_advance_the_elo_fingerprint_while_preview_does_not() {
+    use axum::{
+        body::Body,
+        extract::{Request, State},
+        http::StatusCode,
+    };
+    use http_body_util::BodyExt;
+    use serde_json::json;
+    use uuid::Uuid;
+
+    let pool = round_fixtures().await;
+    let actor = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_user (username,password,email,first_name,last_name,date_joined,
+            is_active,is_staff,is_superuser,can_view_private_videos)
+         VALUES ('elo-fixture','','','','',CURRENT_TIMESTAMP,TRUE,TRUE,TRUE,FALSE)
+         RETURNING CAST(id AS BIGINT)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let (token, hash) = crate::agent::new_credential().unwrap();
+    sqlx::query("INSERT INTO core_agentcredential (name,token_hash,created_by_id,expires_at,can_write,created_at)
+        VALUES ('ELO fixture',$1,$2,'2099-01-01 00:00:00',TRUE,CURRENT_TIMESTAMP)")
+        .bind(hash).bind(actor).execute(&pool).await.unwrap();
+    let state = AppState::new(pool.clone(), 2025);
+    let send = async |path: &str, payload: Option<&Value>| {
+        let request = Request::builder()
+            .method(if payload.is_some() { "POST" } else { "GET" })
+            .uri(format!("/api/agent/v1/{path}"))
+            .header("authorization", format!("Bearer {token}"))
+            .header("content-type", "application/json")
+            .body(payload.map_or_else(Body::empty, |payload| Body::from(payload.to_string())))
+            .unwrap();
+        let response = crate::agent::endpoint(State(state.clone()), request).await;
+        let (parts, body) = response.into_parts();
+        let bytes = body.collect().await.unwrap().to_bytes();
+        assert_eq!(
+            parts.status,
+            StatusCode::OK,
+            "{}",
+            String::from_utf8_lossy(&bytes)
+        );
+        serde_json::from_slice::<Value>(&bytes).unwrap()
+    };
+    let current_fingerprint = async || {
+        let mut conn = pool.acquire().await.unwrap();
+        let people = People::load(&mut conn).await.unwrap();
+        fingerprint(&mut conn, &people).await.unwrap()
+    };
+    let before = current_fingerprint().await;
+    let round = send("records/rounds/1/", None).await;
+    let mut payload = json!({
+        "request_id": Uuid::new_v4(), "reason":"Fixture outcome correction", "dry_run":true,
+        "operations":[{"op":"update","resource":"rounds","id":1,"revision":round["revision"],"data":{"victor":2}}]
+    });
+    let preview = send("batches/", Some(&payload)).await;
+    assert_eq!(current_fingerprint().await, before);
+    payload["dry_run"] = json!(false);
+    payload["expected_change_hash"] = preview["change_hash"].clone();
+    let applied = send("batches/", Some(&payload)).await;
+    let changed = current_fingerprint().await;
+    assert_ne!(changed, before);
+    assert_eq!(send("records/rounds/1/", None).await["victor"], 2);
+    let reverse = json!({"request_id":Uuid::new_v4(),"reason":"Restore the fixture outcome"});
+    send(&format!("batches/{}/undo/", applied["id"]), Some(&reverse)).await;
+    assert_ne!(current_fingerprint().await, changed);
+    assert_eq!(send("records/rounds/1/", None).await, round);
+}
+
+#[tokio::test]
 async fn round_ingestion_respects_linked_speakers_import_sources_and_rated_outcomes() {
     let pool = round_fixtures().await;
     let mut conn = pool.acquire().await.unwrap();
