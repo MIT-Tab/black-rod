@@ -313,10 +313,21 @@ async fn result_entry_prefills_all_five_panels_and_preserves_historical_awards()
             .await
             .unwrap();
         }
+        let hidden_team_result: i64 = sqlx::query_scalar(
+            "INSERT INTO core_teamresult_hidden_from_debaters (teamresult_id,debater_id)
+             SELECT id,$1 FROM core_teamresult WHERE tournament_id=$2 AND team_id=$3
+             RETURNING CAST(teamresult_id AS BIGINT)",
+        )
+        .bind(varsity)
+        .bind(event)
+        .bind(teams[0])
+        .fetch_one(&pool)
+        .await
+        .unwrap();
         sqlx::query(
             "INSERT INTO core_speakerresult
             (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
-            VALUES ($1,$2,1,3,TRUE,TRUE,FALSE),($1,$3,0,1,FALSE,TRUE,FALSE)",
+            VALUES ($1,$2,1,3,TRUE,TRUE,TRUE),($1,$3,0,1,FALSE,TRUE,FALSE)",
         )
         .bind(event)
         .bind(varsity)
@@ -415,6 +426,29 @@ async fn result_entry_prefills_all_five_panels_and_preserves_historical_awards()
             teams_saved,
             [(teams[0], 1, 1), (teams[1], 0, 1), (teams[2], 1, -1)]
         );
+        let saved_visibility: Vec<(i64, i64)> = sqlx::query_as(
+            "SELECT CAST(h.teamresult_id AS BIGINT),CAST(h.debater_id AS BIGINT)
+             FROM core_teamresult_hidden_from_debaters h
+             JOIN core_teamresult r ON r.id=h.teamresult_id
+             WHERE r.tournament_id=$1 AND r.team_id=$2",
+        )
+        .bind(event)
+        .bind(teams[0])
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(saved_visibility.len(), 1);
+        assert_ne!(saved_visibility[0].0, hidden_team_result);
+        assert_eq!(saved_visibility[0].1, varsity);
+        let hidden_speakers: Vec<i64> = sqlx::query_scalar(
+            "SELECT CAST(debater_id AS BIGINT) FROM core_speakerresult
+             WHERE tournament_id=$1 AND hidden_from_profile",
+        )
+        .bind(event)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(hidden_speakers, [varsity]);
         let speakers_saved: Vec<(i64, i64, i64, i64)> = sqlx::query_as(
             "SELECT CAST(debater_id AS BIGINT),CAST(type_of_place AS BIGINT),CAST(place AS BIGINT),
                     CAST(CASE WHEN tie THEN 1 ELSE 0 END AS BIGINT)
@@ -436,11 +470,14 @@ async fn result_entry_prefills_all_five_panels_and_preserves_historical_awards()
             .unwrap(),
             0
         );
-        let points: (f64,f64,f64) = sqlx::query_as(
+        let ranking_points = || {
+            sqlx::query_as::<_, (f64,f64,f64)>(
             "SELECT (SELECT CAST(points AS DOUBLE PRECISION) FROM core_toty WHERE team_id=$1 AND season=$4),
                     (SELECT CAST(points AS DOUBLE PRECISION) FROM core_soty WHERE debater_id=$2 AND season=$4),
                     (SELECT CAST(points AS DOUBLE PRECISION) FROM core_noty WHERE debater_id=$3 AND season=$4)",
-        ).bind(teams[0]).bind(varsity).bind(novice).bind(season).fetch_one(&pool).await.unwrap();
+        ).bind(teams[0]).bind(varsity).bind(novice).bind(season).fetch_one(&pool)
+        };
+        let points = ranking_points().await.unwrap();
         if current {
             for value in [points.0, points.1, points.2] {
                 assert!(value > 0.0 && value < 99.0, "{points:?}");
@@ -449,6 +486,23 @@ async fn result_entry_prefills_all_five_panels_and_preserves_historical_awards()
                 "SELECT CAST(points AS DOUBLE PRECISION) FROM core_coty WHERE school_id=$1 AND season=$2",
             ).bind(host).bind(season).fetch_one(&pool).await.unwrap();
             assert!(club > 0.0, "{club}");
+            sqlx::query("DELETE FROM core_teamresult_hidden_from_debaters WHERE teamresult_id=$1")
+                .bind(saved_visibility[0].0)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "UPDATE core_speakerresult SET hidden_from_profile=FALSE
+                         WHERE tournament_id=$1 AND debater_id=$2",
+            )
+            .bind(event)
+            .bind(varsity)
+            .execute(&pool)
+            .await
+            .unwrap();
+            let (status, _, body) = admin.submit(&app, ENTRY, &fields).await;
+            assert_eq!(status, StatusCode::FOUND, "{body}");
+            assert_eq!(ranking_points().await.unwrap(), points);
         } else {
             assert_eq!(points, (99.0, 99.0, 99.0));
         }

@@ -679,7 +679,42 @@ async fn agent_canonical_merge_deduplicates_aliases_and_reindexes_scores_then_re
     .execute(&pool)
     .await
     .unwrap();
-    let app = support::router(pool);
+    let result: i64 = sqlx::query_scalar(
+        "INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,ghost_points,counts_for_points)
+         VALUES ($1,$2,1,1,FALSE,TRUE) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(graph.tournament)
+    .bind(graph.government)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_teamresult_hidden_from_debaters (teamresult_id,debater_id) VALUES ($1,$2)")
+        .bind(result).bind(graph.synthetic).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+         VALUES ($1,$2,1,1,FALSE,TRUE,TRUE)",
+    )
+    .bind(graph.tournament)
+    .bind(graph.synthetic)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let hidden_awards = || {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT CAST(h.debater_id AS BIGINT),CAST(s.debater_id AS BIGINT)
+             FROM core_teamresult_hidden_from_debaters h JOIN core_speakerresult s
+             ON s.tournament_id=$2 AND s.hidden_from_profile
+             WHERE h.teamresult_id=$1",
+        )
+        .bind(result)
+        .bind(graph.tournament)
+        .fetch_all(&pool)
+    };
+    assert_eq!(
+        hidden_awards().await.unwrap(),
+        [(graph.synthetic, graph.synthetic)]
+    );
+    let app = support::router(pool.clone());
     let before = correction_graph(&app).await;
     let source = record(&app, "debaters", graph.synthetic).await;
     let target = record(&app, "debaters", graph.canonical).await;
@@ -689,6 +724,10 @@ async fn agent_canonical_merge_deduplicates_aliases_and_reindexes_scores_then_re
     })]);
     let committed = request(&app, "batches/", Some(&payload), StatusCode::OK).await;
     assert_eq!(committed["results"][0]["source_id"], graph.synthetic);
+    assert_eq!(
+        hidden_awards().await.unwrap(),
+        [(graph.canonical, graph.canonical)]
+    );
     let aliases = request(&app, "records/aliases/", None, StatusCode::OK).await;
     let aliases = aliases["results"].as_array().unwrap();
     assert_eq!(aliases.len(), 1);
@@ -724,6 +763,10 @@ async fn agent_canonical_merge_deduplicates_aliases_and_reindexes_scores_then_re
     assert_eq!(scores, [(1, "28.0000"), (2, "27.5000")]);
     undo(&app, &committed, StatusCode::OK).await;
     assert_eq!(correction_graph(&app).await, before);
+    assert_eq!(
+        hidden_awards().await.unwrap(),
+        [(graph.synthetic, graph.synthetic)]
+    );
     assert_eq!(
         record(&app, "aliases", graph.alias).await["debater_id"],
         graph.synthetic

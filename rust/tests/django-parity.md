@@ -631,6 +631,31 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | The recorded route tests compare crawler documentation, permissive robots rules, and the OTY guide in page and JSON formats | `LLMProxyViewTest.llms_documentation_endpoint`, `LLMProxyViewTest.robots_txt_permissive`, `LLMProxyViewTest.llm_oty_explainer`, `LLMProxyViewTest.api_oty_guide_endpoint` | [Discovery and guide responses][assertion-207] |
 | The proxy accepts the schema and manifest routes, forwards the approved request host, and exposes the standings through-date and scoring guide routes in the schema | `LLMProxyViewTest.llm_proxy_respects_allowed_hosts`, `LLMProxyViewTest.llm_proxy_allows_well_known_endpoints`, `LLMProxyViewTest.openapi_schema_includes_new_paths` | [Host and discovery schema][assertion-208] |
 
+### [test_video_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_video_views.py)
+
+19 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The video directory serves the archived query shapes and applies its supported tournament and round filters, ordered newest first across pages | `VideoViewsTest.video_list_view`, `VideoViewsTest.video_search_view`, `VideoViewsTest.video_filter_by_tournament`, `VideoViewsTest.video_filter_by_round`, `VideoViewsTest.video_filter_by_debater`, `VideoViewsTest.video_ordering`, `VideoViewsTest.video_pagination` | [Video list filters and pages][assertion-210] |
+| Video details expose public case information, guard restricted videos and passwords, and return 404 for a removed video | `VideoViewsTest.video_detail_view`, `VideoViewsTest.nonexistent_video_404`, `VideoViewsTest.video_permissions_all`, `VideoViewsTest.video_permissions_accounts_only`, `VideoViewsTest.video_permissions_debaters_in_round`, `VideoViewsTest.video_with_case_information`, `VideoViewsTest.video_with_password` | [Video details and permission levels][assertion-86] |
+| Open details label varsity semifinals, varsity finals, novice finals, and demo rounds | `VideoViewsTest.video_different_rounds` | [Elimination and demo round details][assertion-210] |
+| The random route honors round and tag filters and restricts selection according to the account’s video permission | `VideoViewsTest.video_random_redirect_respects_filters`, `VideoViewsTest.video_random_redirect_respects_account_level` | [Random selection and visibility][assertion-86] |
+| The empty random route returns to the list with filters intact and displays a one-time warning | `VideoViewsTest.video_random_redirect_falls_back_to_filtered_list_when_empty`, `VideoViewsTest.video_random_no_results_shows_warning_message` | [Preserved filters and warning][assertion-210] |
+
+### [test_result_visibility.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_result_visibility.py)
+
+14 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Team results are public by default. Individual hiding preserves the partner’s award without exposing the team, peer, or ballot through HTML or nested JSON, and stays scoped when other awards are added or hiding is reversed. | `results_are_public_by_default`, `one_hidden_member_preserves_partner_award_without_pairing`, `profile_apis_hide_award_and_redact_nested_team`, `hiding_is_per_result_and_reversible` | [Award privacy, redaction, and restoration][assertion-211] |
+| An independently hidden speaker award leaves other divisions visible, removes an empty tournament, and can be restored | `speaker_visibility_is_independent_and_preserves_other_awards`, `standalone_hidden_speaker_result_does_not_leave_empty_tournament` | [Speaker awards by division][assertion-212] |
+| Hiding suppresses standings markers and team affiliations in profile histories while preserving speaker and team standings totals | `profile_standings_keep_totals_without_hidden_markers_or_team` | [Redacted team standings][assertion-211], [Redacted speaker standings][assertion-212] |
+| Only users with change permission can edit visibility. Read-only staff can inspect it, and team visibility choices are limited to its members. | `admin_form_limits_visibility_choices_to_team_members`, `admin_can_toggle_individual_team_and_speaker_results`, `regular_users_cannot_edit_visibility`, `staff_with_view_permission_can_inspect_but_not_change_visibility` | [Admin visibility choices and permissions][assertion-213] |
+| Replacing a team or speaker award preserves who it is hidden from. Normal ranking rebuilds yield the same points before and after restoring public display. | `tournament_data_entry_preserves_visibility_after_replacing_results`, `hidden_results_still_count_towards_rankings` | [Result replacement and rankings][assertion-189] |
+| A canonical merge reassigns both kinds of visibility settings to the retained debater, and undo reinstates them for the original record | `debater_merge_preserves_visibility` | [Merge and undo keep visibility settings][assertion-161] |
+
 ## Archive inventory
 
 <details>
@@ -863,7 +888,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-83]: ../src/admin/speaks/distribution/tests.rs#L4
 [assertion-84]: ../src/admin/speaks/distribution/tests.rs#L16
 [assertion-85]: ../src/tournament_import/identity/tests.rs#L6
-[assertion-86]: fixture_http/videos.rs#L7
+[assertion-86]: fixture_http/videos.rs#L113
 [assertion-87]: ../src/elo/ingestion/tests.rs#L398
 [assertion-88]: ../src/elo/ingestion/tests.rs#L163
 [assertion-89]: fixture_http/speaks_statistics.rs#L168
@@ -908,16 +933,16 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-128]: fixture_http/tournament_audit.rs#L256
 [assertion-129]: fixture_http/site_admin.rs#L775
 [assertion-130]: ../src/claims/edit/tests.rs#L13
-[assertion-131]: fixture_http/workflows.rs#L500
+[assertion-131]: fixture_http/workflows.rs#L641
 [assertion-132]: fixture_http/synthetic.rs#L118
 [assertion-133]: fixture_http/synthetic.rs#L668
-[assertion-134]: fixture_http/workflows.rs#L2148
+[assertion-134]: fixture_http/workflows.rs#L2289
 [assertion-135]: fixture_http/people.rs#L1378
 [assertion-136]: fixture_http/synthetic.rs#L278
 [assertion-137]: fixture_http/synthetic.rs#L246
 [assertion-138]: fixture_http/synthetic.rs#L546
 [assertion-139]: fixture_http/synthetic.rs#L565
-[assertion-140]: fixture_http/workflows.rs#L1436
+[assertion-140]: fixture_http/workflows.rs#L1577
 [assertion-141]: fixture_http/synthetic.rs#L439
 [assertion-142]: fixture_http/synthetic.rs#L176
 [assertion-143]: fixture_http/tournament_audit.rs#L855
@@ -933,19 +958,19 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-153]: fixture_http/agent/record_workflows.rs#L194
 [assertion-154]: ../src/elo/ingestion/tests.rs#L93
 [assertion-155]: fixture_http/agent/record_workflows.rs#L389
-[assertion-156]: fixture_http/agent/record_workflows.rs#L734
+[assertion-156]: fixture_http/agent/record_workflows.rs#L777
 [assertion-157]: fixture_http/agent/record_workflows.rs#L255
 [assertion-158]: fixture_http/agent/record_workflows.rs#L545
 [assertion-159]: fixture_http/agent/record_workflows.rs#L458
 [assertion-160]: fixture_http/agent/record_workflows.rs#L503
 [assertion-161]: fixture_http/agent/record_workflows.rs#L660
-[assertion-162]: fixture_http/agent/record_workflows.rs#L758
+[assertion-162]: fixture_http/agent/record_workflows.rs#L801
 [assertion-163]: fixture_http/agent.rs#L231
 [assertion-164]: fixture_http/agent.rs#L196
 [assertion-165]: fixture_http.rs#L376
-[assertion-166]: fixture_http/workflows.rs#L1189
+[assertion-166]: fixture_http/workflows.rs#L1330
 [assertion-167]: ../src/elo/ingestion/tests.rs#L317
-[assertion-168]: fixture_http/workflows.rs#L1224
+[assertion-168]: fixture_http/workflows.rs#L1365
 [assertion-169]: ../src/elo/ingestion/tests.rs#L233
 [assertion-170]: query_budgets.rs#L575
 [assertion-171]: ../src/elo/ingestion/tests.rs#L279
@@ -954,20 +979,20 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-174]: fixture_http/people.rs#L768
 [assertion-175]: http.rs#L154
 [assertion-176]: http.rs#L194
-[assertion-177]: fixture_http/workflows.rs#L506
+[assertion-177]: fixture_http/workflows.rs#L647
 [assertion-178]: runtime_configuration.rs#L30
-[assertion-179]: fixture_http/workflows.rs#L1962
+[assertion-179]: fixture_http/workflows.rs#L2103
 [assertion-180]: fixture_http/account_management.rs#L19
 [assertion-181]: ../src/oauth/provider/tests.rs#L11
 [assertion-182]: fixture_http/browser.rs#L176
 [assertion-183]: fixture_http/tournament_audit.rs#L570
 [assertion-184]: fixture_http/tournament_audit.rs#L669
-[assertion-185]: fixture_http/workflows.rs#L815
+[assertion-185]: fixture_http/workflows.rs#L956
 [assertion-186]: ../src/tournament_import/bundle/tests.rs#L10
-[assertion-187]: fixture_http/workflows.rs#L955
+[assertion-187]: fixture_http/workflows.rs#L1096
 [assertion-188]: fixture_http/results_review.rs#L96
 [assertion-189]: fixture_http/results_review.rs#L251
-[assertion-190]: fixture_http/results_review.rs#L459
+[assertion-190]: fixture_http/results_review.rs#L513
 [assertion-191]: ../src/tournament_import/source/tests.rs#L63
 [assertion-192]: ../src/tournament_import/source/tests.rs#L152
 [assertion-193]: fixture_http/results_review.rs#L191
@@ -981,9 +1006,13 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-201]: fixture_http/maintenance.rs#L145
 [assertion-202]: fixture_http/people.rs#L889
 [assertion-203]: ../src/web/tests.rs#L4
-[assertion-204]: fixture_http/workflows.rs#L1727
+[assertion-204]: fixture_http/workflows.rs#L1868
 [assertion-205]: http.rs#L322
 [assertion-206]: http.rs#L429
 [assertion-207]: fixture_http.rs#L370
 [assertion-208]: fixture_http.rs#L451
 [assertion-209]: ../src/discovery/tests.rs#L4
+[assertion-210]: fixture_http/videos.rs#L7
+[assertion-211]: fixture_http/workflows.rs#L264
+[assertion-212]: fixture_http/workflows.rs#L405
+[assertion-213]: fixture_http/site_admin.rs#L16

@@ -261,6 +261,147 @@ async fn hidden_team_results_do_not_reveal_the_other_member_or_remove_public_sta
 }
 
 #[tokio::test]
+async fn result_visibility_is_per_award_across_public_profiles_and_team_history() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_user(&pool, "visibility-reader").await;
+    let school = support::school(&pool, "Tournament Visibility University").await;
+    let first = support::profile(&pool, "Casey Hidden", school, Some("2025")).await;
+    let partner = support::profile(&pool, "Morgan Visible", school, Some("2025")).await;
+    let event = support::tournament(&pool, "Privacy Invitational", school).await;
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES
+        (1,'Mixed Visibility Team','',FALSE),(2,'Other Team','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(1,$2)")
+        .bind(first)
+        .bind(partner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,import_key,
+                                 import_origin,metadata,round_label,stage)
+         VALUES (1,1,1,2,$1,'','manual','{}','P1','prelim')",
+    )
+    .bind(event)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let varsity: i64 = sqlx::query_scalar(
+        "INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,ghost_points,counts_for_points)
+         VALUES ($1,1,1,1,FALSE,TRUE) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(event)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_toty (team_id,season,points,place,tied,marker_one,marker_two,marker_three,
+                                marker_four,marker_five,marker_six,tournament_one_id)
+         VALUES (1,'2025',12,1,FALSE,12,0,0,0,0,0,$1)",
+    )
+    .bind(event)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = support::router(pool.clone());
+    let api = async |path: &str| {
+        let (status, _, body) =
+            support::send(&app, "GET", path, &[("accept", "application/json")], "").await;
+        assert_eq!(status, StatusCode::OK);
+        serde_json::from_str::<Value>(&body).unwrap()
+    };
+    let profile = |id| format!("/api/debaters/{id}/detail/");
+    let team_path = "/api/teams/1/detail/";
+    for id in [first, partner] {
+        let before = api(&profile(id)).await;
+        assert_eq!(
+            before["season_summaries"][0]["tournaments"][0]["team"]["id"],
+            1
+        );
+        assert_eq!(before["teams"][0]["team"]["id"], 1);
+    }
+    sqlx::query("INSERT INTO core_teamresult_hidden_from_debaters (teamresult_id,debater_id) VALUES ($1,$2)")
+        .bind(varsity).bind(first).execute(&pool).await.unwrap();
+    let (reader, _) = Browser::signin_as(&app, "visibility-reader", false, "/").await;
+    for auth in [None, Some(reader.cookie.as_str())] {
+        let headers = auth.map(|value| [("cookie", value)]);
+        for suffix in ["", "?all=1"] {
+            for (path, exposed) in [
+                (format!("/core/debaters/{first}{suffix}"), false),
+                (format!("/core/debaters/{partner}{suffix}"), true),
+                (format!("/core/teams/1{suffix}"), false),
+            ] {
+                let (status, _, html) = support::send(
+                    &app,
+                    "GET",
+                    &path,
+                    headers.as_ref().map_or(&[], |value| value.as_slice()),
+                    "",
+                )
+                .await;
+                assert_eq!(status, StatusCode::OK);
+                assert_eq!(html.contains("Privacy Invitational"), exposed);
+                if exposed {
+                    assert!(!html.contains("Casey Hidden"));
+                    assert!(!html.contains("Mixed Visibility Team"));
+                }
+                assert!(!html.contains("Manage Team Results"));
+            }
+        }
+    }
+    let hidden = api(&profile(first)).await;
+    assert_eq!(hidden["season_summaries"], serde_json::json!([]));
+    assert_eq!(hidden["teams"], serde_json::json!([]));
+    assert_eq!(hidden["standings"]["toty"], serde_json::json!([]));
+    let visible = api(&profile(partner)).await;
+    let tournament_row = &visible["season_summaries"][0]["tournaments"][0];
+    assert!(tournament_row["team"].is_null());
+    assert!(tournament_row["team_results"][0]["team"].is_null());
+    assert_eq!(tournament_row["team_results"][0]["place"], 1);
+    assert_eq!(tournament_row["tab_card"], serde_json::json!([]));
+    assert_eq!(tournament_row["record"], "");
+    assert_eq!(visible["teams"], serde_json::json!([]));
+    let team = api(team_path).await;
+    assert_eq!(team["tournaments"], serde_json::json!([]));
+    assert_eq!(team["toty_history"][0]["points"].as_f64(), Some(12.0));
+    assert_eq!(team["toty_history"][0]["markers"], serde_json::json!([]));
+    let retained: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM core_round r JOIN core_teamresult a
+         ON a.team_id=r.gov_id AND a.tournament_id=r.tournament_id
+         WHERE a.id=$1 AND a.place=1 AND a.counts_for_points",
+    )
+    .bind(varsity)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(retained, 1);
+
+    sqlx::query("INSERT INTO core_teamresult_hidden_from_debaters (teamresult_id,debater_id) VALUES ($1,$2)")
+        .bind(varsity).bind(partner).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,ghost_points,counts_for_points)
+                VALUES ($1,1,0,2,FALSE,TRUE)")
+        .bind(event).execute(&pool).await.unwrap();
+    let novice = api(&profile(first)).await;
+    let awards = &novice["season_summaries"][0]["tournaments"][0]["team_results"];
+    assert_eq!(awards.as_array().unwrap().len(), 1);
+    assert_eq!(awards[0]["place"], 2);
+    sqlx::query("DELETE FROM core_teamresult_hidden_from_debaters WHERE teamresult_id=$1")
+        .bind(varsity)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let restored = api(&profile(first)).await;
+    let restored = &restored["season_summaries"][0]["tournaments"][0];
+    assert_eq!(restored["team"]["id"], 1);
+    assert_eq!(restored["team_results"].as_array().unwrap().len(), 2);
+    assert_eq!(api(&profile(partner)).await["teams"][0]["team"]["id"], 1);
+}
+
+#[tokio::test]
 async fn hidden_speaker_awards_keep_standings_totals_and_other_divisions_public() {
     let (_directory, pool) = support::empty_sqlite().await;
     let school = support::school(&pool, "Visibility University").await;

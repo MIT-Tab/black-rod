@@ -1,7 +1,113 @@
 use axum::http::{StatusCode, header};
 use scraper::{Html, Selector};
 
-use crate::support::{self, Browser, profile, school};
+use crate::support::{self, Browser, profile, school, tournament};
+
+#[tokio::test]
+async fn video_directory_paginates_and_filters_and_displays_a_one_time_empty_notice() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Recorded Debate University").await;
+    let person = profile(&pool, "Recorded Debater", campus, Some("2025")).await;
+    let open = tournament(&pool, "Autumn Open", campus).await;
+    let invitational = tournament(&pool, "Winter Invitational", campus).await;
+    let insert = async |event: i64, round: i64| {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO core_video (round,\"case\",description,link,password,permissions,
+                                     lo_id,mg_id,mo_id,pm_id,tournament_id)
+             VALUES ($1,'','','https://example.invalid/round','',0,$2,$2,$2,$2,$3)
+             RETURNING CAST(id AS BIGINT)",
+        )
+        .bind(round)
+        .bind(person)
+        .bind(event)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let mut open_videos = Vec::new();
+    for _ in 0..26 {
+        open_videos.push(insert(open, 1).await);
+    }
+    let app = support::router(pool.clone());
+    let get = async |path: &str| support::send(&app, "GET", path, &[], "").await;
+    let mut elimination_videos = Vec::new();
+    for (round, label) in [
+        (8, "Varsity Semifinals"),
+        (9, "Varsity Finals"),
+        (12, "Novice Finals"),
+        (13, "Demo Round"),
+    ] {
+        let video = insert(invitational, round).await;
+        let opened = get(&format!("/core/videos/{video}")).await;
+        assert_eq!(opened.0, StatusCode::OK);
+        assert!(opened.2.contains(label), "{label}");
+        elimination_videos.push(video);
+    }
+    let links = Selector::parse("tbody a[href^='/core/videos/']").unwrap();
+    let ids = |page: &str| {
+        Html::parse_document(page)
+            .select(&links)
+            .filter_map(|link| link.attr("href")?.rsplit('/').next()?.parse::<i64>().ok())
+            .collect::<Vec<_>>()
+    };
+    let first = get("/core/videos/").await;
+    let second = get("/core/videos/?page=2").await;
+    assert_eq!(first.0, StatusCode::OK);
+    assert_eq!(second.0, StatusCode::OK);
+    let expected: Vec<_> = open_videos
+        .iter()
+        .chain(&elimination_videos)
+        .rev()
+        .copied()
+        .collect();
+    assert_eq!(ids(&first.2), expected[..25]);
+    assert_eq!(ids(&second.2), expected[25..]);
+    let filtered = get("/core/videos/?tournament__name__icontains=winter").await;
+    assert_eq!(filtered.0, StatusCode::OK);
+    assert_eq!(
+        ids(&filtered.2),
+        elimination_videos.iter().rev().copied().collect::<Vec<_>>()
+    );
+    let round = get("/core/videos/?round=9").await;
+    assert_eq!(ids(&round.2), [elimination_videos[1]]);
+
+    for query in [
+        "search=Autumn".to_owned(),
+        format!("tournament={open}"),
+        format!("debater={person}"),
+    ] {
+        assert_eq!(
+            get(&format!("/core/videos/?{query}")).await.0,
+            StatusCode::OK
+        );
+    }
+    let random = get("/core/videos/random?tournament__name__icontains=NoSuchTournament").await;
+    assert_eq!(random.0, StatusCode::FOUND);
+    let back = random.1[header::LOCATION].to_str().unwrap();
+    assert_eq!(
+        back,
+        "/core/videos/?tournament__name__icontains=NoSuchTournament"
+    );
+    let (message, _) = support::cookie(&random.1, "br_media_random_empty").unwrap();
+    let cookie = format!("br_media_random_empty={message}");
+    let warned = support::send(&app, "GET", back, &[("cookie", &cookie)], "").await;
+    let notice = "No results found, or you don't have access to any matching videos.";
+    let warned_page = Html::parse_document(&warned.2);
+    assert!(
+        warned_page
+            .root_element()
+            .text()
+            .collect::<String>()
+            .contains(notice)
+    );
+    assert!(
+        support::cookie(&warned.1, "br_media_random_empty")
+            .unwrap()
+            .1
+            .contains("Max-Age=0")
+    );
+    assert!(!get(back).await.2.contains("No results found, or you don"));
+}
 
 #[tokio::test]
 async fn video_forms_and_public_directory_enforce_visibility_and_filters() {
