@@ -182,6 +182,18 @@ fn partner(clue: &Category) -> bool {
     matches!(clue.kind().0, "partner" | "partner_school")
 }
 
+fn partner_from_school(catalog: &Catalog, named: &Category, school: &Category) -> bool {
+    if let Some(person) = named.display.key.strip_prefix("partner:")
+        && let Some(school) = school.display.key.strip_prefix("partner_school:")
+    {
+        return catalog
+            .clues
+            .get(&format!("school:{school}"))
+            .is_some_and(|affiliation| affiliation.people.contains(person));
+    }
+    false
+}
+
 fn answer_rarity(catalog: &Catalog, first: &Category, second: &Category, person: &str) -> f64 {
     let discount =
         |clue: &Category| (if partner(clue) { 8.0 } else { 2.0 }) * clue.frequency(person).log2();
@@ -203,7 +215,10 @@ fn top_two(scores: impl Iterator<Item = f64>) -> (f64, f64, f64) {
 }
 
 fn compatible(catalog: &Catalog, first: &Category, second: &Category) -> bool {
-    if first.topic == second.topic {
+    if first.topic == second.topic
+        || partner_from_school(catalog, first, second)
+        || partner_from_school(catalog, second, first)
+    {
         return false;
     }
     let partnered = partner(first) || partner(second);
@@ -457,16 +472,7 @@ pub(super) fn build(
 mod tests {
     use super::*;
 
-    #[test]
-    fn board_allows_two_partnerships_and_a_repeated_type() {
-        let keys = [
-            "partner:d1",
-            "partner:d2",
-            "host:1:8",
-            "event:Nationals:8",
-            "SOTY:10",
-            "school:9",
-        ];
+    fn board_catalog(keys: [&str; 6]) -> Catalog {
         let mut catalog = Catalog::default();
         for index in 0..15 {
             let person = format!("d{}", index + 10);
@@ -483,6 +489,19 @@ mod tests {
             catalog.rarity.insert(person.clone(), 20.0);
             catalog.plain(key.into(), key.into(), None, &person, []);
         }
+        catalog
+    }
+
+    #[test]
+    fn board_allows_two_partnerships_and_a_repeated_type() {
+        let catalog = board_catalog([
+            "partner:d1",
+            "partner:d2",
+            "host:1:8",
+            "event:Nationals:8",
+            "SOTY:10",
+            "school:9",
+        ]);
         let date = "2026-12-02".parse().unwrap();
         let board = build(date, catalog, &[], Some(0)).unwrap();
         assert!([&board.rows, &board.columns].iter().any(|axis| {
@@ -500,6 +519,30 @@ mod tests {
             );
         }
         assert!(board.answers.iter().all(|square| square.len() == 15));
+    }
+
+    #[test]
+    fn board_rejects_a_named_partner_and_their_school() {
+        let date = "2026-12-02".parse().unwrap();
+        for school in [1, 2] {
+            let school_partner = format!("partner_school:{school}");
+            let mut catalog = board_catalog([
+                "partner:d1",
+                school_partner.as_str(),
+                "host:1:8",
+                "event:Nationals:8",
+                "SOTY:10",
+                "school:9",
+            ]);
+            catalog.plain(
+                "school:1".into(),
+                "Debated for Columbia".into(),
+                None,
+                "d1",
+                [],
+            );
+            assert_eq!(build(date, catalog, &[], Some(0)).is_some(), school == 2);
+        }
     }
 
     #[test]
