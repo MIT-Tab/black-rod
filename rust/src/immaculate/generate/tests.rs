@@ -257,3 +257,32 @@ fn matches_the_reference_calendar_shuffle_and_practice_random_stream() {
         [428166794, 1532370037, 4026953653, 344029587, 2687824893]
     );
 }
+
+#[test]
+fn board_rejects_a_named_partner_and_their_school() {
+    let date = "2026-12-02".parse().unwrap();
+    for school in [1, 2] {
+        let school_partner = format!("partner_school:{school}");
+        let mut catalog = catalog(
+            [
+                "partner:d1",
+                school_partner.as_str(),
+                "host:1:8",
+                "event:Nationals:8",
+                "SOTY:10",
+                "school:9",
+            ],
+            15,
+            15,
+            [35., 30.],
+        );
+        catalog.plain(
+            "school:1".into(),
+            "Debated for Columbia".into(),
+            None,
+            "d1",
+            [],
+        );
+        assert_eq!(build(date, catalog, &[], Some(0)).is_some(), school == 2);
+    }
+}

@@ -182,6 +182,18 @@ fn partner(clue: &Category) -> bool {
     matches!(clue.kind().0, "partner" | "partner_school")
 }
 
+fn partner_from_school(catalog: &Catalog, named: &Category, school: &Category) -> bool {
+    if let Some(person) = named.display.key.strip_prefix("partner:")
+        && let Some(school) = school.display.key.strip_prefix("partner_school:")
+    {
+        return catalog
+            .clues
+            .get(&format!("school:{school}"))
+            .is_some_and(|affiliation| affiliation.people.contains(person));
+    }
+    false
+}
+
 fn answer_rarity(catalog: &Catalog, first: &Category, second: &Category, person: &str) -> f64 {
     let discount =
         |clue: &Category| (if partner(clue) { 8.0 } else { 2.0 }) * clue.frequency(person).log2();
@@ -203,7 +215,10 @@ fn top_two(scores: impl Iterator<Item = f64>) -> (f64, f64, f64) {
 }
 
 fn compatible(catalog: &Catalog, first: &Category, second: &Category) -> bool {
-    if first.topic == second.topic {
+    if first.topic == second.topic
+        || partner_from_school(catalog, first, second)
+        || partner_from_school(catalog, second, first)
+    {
         return false;
     }
     let partnered = partner(first) || partner(second);
