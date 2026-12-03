@@ -226,6 +226,23 @@ async fn audit_round_forms_validate_and_preserve_ballot_source_names() {
     assert_eq!(status, StatusCode::FOUND);
     assert_eq!(headers[header::LOCATION], detail);
     let round = round_id(&pool, event, 2).await;
+    let stored: (i64, i64, i64, i64) = sqlx::query_as(
+        "SELECT CAST(tournament_id AS BIGINT),CAST(gov_id AS BIGINT),CAST(opp_id AS BIGINT),CAST(round_number AS BIGINT)
+         FROM core_round WHERE id=$1",
+    ).bind(round).fetch_one(&pool).await.unwrap();
+    assert_eq!((stored.0, stored.3), (event, 2));
+    let sides: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT CAST(team_id AS BIGINT),CAST(debater_id AS BIGINT) FROM core_team_debaters WHERE team_id IN ($1,$2) ORDER BY team_id,debater_id",
+    ).bind(stored.1).bind(stored.2).fetch_all(&pool).await.unwrap();
+    for (side, debaters) in [(stored.1, &ids[..2]), (stored.2, &ids[2..])] {
+        assert_eq!(
+            sides
+                .iter()
+                .filter_map(|(team, debater)| (*team == side).then_some(*debater))
+                .collect::<Vec<_>>(),
+            debaters
+        );
+    }
     let (label, stage, size, metadata) = sqlx::query_as::<_, (String,String,Option<i64>,String)>(
         "SELECT round_label,stage,CAST(elim_size AS BIGINT),metadata FROM core_round WHERE id=$1",
     ).bind(round).fetch_one(&pool).await.unwrap();
@@ -241,6 +258,8 @@ async fn audit_round_forms_validate_and_preserve_ballot_source_names() {
     let edit = format!("{detail}round/{round}/");
     let detail_page = admin.get(&app, &detail).await;
     assert_eq!(detail_page.0, StatusCode::OK);
+    assert!(detail_page.2.contains("Audit Invitational"));
+    assert!(detail_page.2.contains("P2"));
     assert!(has_destination(&detail_page.2, "a[href]", "href", &edit));
     assert!(has_destination(
         &detail_page.2,

@@ -506,3 +506,87 @@ async fn tournament_forms_validate_and_apply_host_naming_and_scoring_rules() {
             .contains("Fixture College (Main Campus) (Elections)")
     );
 }
+
+#[tokio::test]
+async fn tournament_creation_persists_defaults_types_names_and_autoqual_cutoffs() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = school(&pool, "Fixture Host University").await;
+    let host = campus.to_string();
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let create = async |season: &str, day: &str, kind: &str, manual: &str| {
+        let (status, headers, form) = admin
+            .submit(
+                &app,
+                "/core/tournaments/create",
+                &[
+                    ("host", host.as_str()),
+                    ("season", season),
+                    ("date", day),
+                    ("num_teams", "32"),
+                    ("num_novice_debaters", "0"),
+                    ("qual_type", kind),
+                    ("name_suffix", "0"),
+                    ("manual_name", manual),
+                ],
+            )
+            .await;
+        assert_eq!(status, StatusCode::FOUND, "{season} type {kind}: {form}");
+        let location = headers[header::LOCATION].to_str().unwrap().to_owned();
+        let id = location.rsplit('/').next().unwrap().parse::<i64>().unwrap();
+        (location, id)
+    };
+    let read = async |id| {
+        sqlx::query_as::<_, (String, String, i64, i64, String, i64, i64, i64)>(
+            "SELECT name,manual_name,CAST(host_id AS BIGINT),CAST(num_rounds AS BIGINT),season,
+                    CAST(qual_type AS BIGINT),CAST(autoqual_bar AS BIGINT),
+                    CAST(CASE WHEN qual AND NOT (toty OR soty OR noty OR online_qual_points) THEN 1 ELSE 0 END AS BIGINT)
+             FROM core_tournament WHERE id=$1",
+        ).bind(id).fetch_one(&pool).await.unwrap()
+    };
+    let (detail, first) = create("2024", "2024-10-01", "0", "").await;
+    assert_eq!(
+        read(first).await,
+        (
+            "Fixture Host University".into(),
+            String::new(),
+            campus,
+            5,
+            "2024".into(),
+            0,
+            0,
+            0
+        )
+    );
+    let view = admin.get(&app, &detail).await;
+    assert_eq!(view.0, StatusCode::OK);
+    assert!(view.2.contains("2024-25"));
+    let (_, second) = create("2024", "2024-10-02", "0", "").await;
+    let (_, third) = create("2024", "2024-10-03", "0", "").await;
+    assert_eq!(read(second).await.0, "Fixture Host University II");
+    assert_eq!(read(third).await.0, "Fixture Host University III");
+
+    let (_, brandeis) = create("2024", "2024-10-04", "1", "").await;
+    let record = read(brandeis).await;
+    assert_eq!(
+        (record.0.as_str(), record.5, record.6),
+        ("Fixture Host University IV", 1, 4)
+    );
+    let (_, nationals) = create("2024", "2024-10-05", "8", "Fixture Nationals").await;
+    let record = read(nationals).await;
+    assert_eq!(
+        (record.0.as_str(), record.1.as_str(), record.2, record.5),
+        ("Fixture Nationals", "Fixture Nationals", campus, 8)
+    );
+    for (season, expected_bar) in [("2024", 0), ("2025", 2)] {
+        for (kind, day) in [("10", "06"), ("15", "07")] {
+            let (_, event) = create(season, &format!("{season}-10-{day}"), kind, "").await;
+            let record = read(event).await;
+            assert_eq!(
+                (record.4.as_str(), record.5, record.6, record.7),
+                (season, kind.parse().unwrap(), expected_bar, 1)
+            );
+        }
+    }
+}

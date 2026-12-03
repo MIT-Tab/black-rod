@@ -74,6 +74,44 @@ async fn video_forms_and_public_directory_enforce_visibility_and_filters() {
     let created = editor.submit(&app, create, &public).await;
     assert_eq!(created.0, StatusCode::FOUND);
     let public_path = created.1[header::LOCATION].to_str().unwrap();
+    let video_id = public_path
+        .rsplit('/')
+        .next()
+        .unwrap()
+        .parse::<i64>()
+        .unwrap();
+    let stored: (i64, i64, i64, i64, i64, i64, i64, String, String) = sqlx::query_as(
+        "SELECT CAST(tournament_id AS BIGINT),CAST(pm_id AS BIGINT),CAST(mg_id AS BIGINT),CAST(lo_id AS BIGINT),CAST(mo_id AS BIGINT),
+          CAST(round AS BIGINT),CAST(permissions AS BIGINT),link,description FROM core_video WHERE id=$1",
+    ).bind(video_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(stored.0, tournament);
+    let roster: Vec<i64> = participants
+        .iter()
+        .map(|(_, id)| id.parse().unwrap())
+        .collect();
+    assert_eq!([stored.1, stored.2, stored.3, stored.4], roster.as_slice());
+    assert_eq!((stored.5, stored.6), (1, 0));
+    assert_eq!(stored.7, "https://www.youtube.com/watch?v=coverage-fixture");
+    assert_eq!(stored.8, "Coverage public round");
+    let (status, _, listing) = editor
+        .get(&app, "/admin/core/video/?q=Coverage+Video+Invitational")
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let mark = Selector::parse(&format!(
+        "#result_list input.action-select[value='{video_id}']"
+    ))
+    .unwrap();
+    let page = Html::parse_document(&listing);
+    let label = page
+        .select(&mark)
+        .next()
+        .unwrap()
+        .attr("aria-label")
+        .unwrap();
+    assert!(
+        label.contains("Coverage Video Invitational / 2025-26 / 1"),
+        "{label}"
+    );
     let opened = support::send(&app, "GET", public_path, &[], "").await;
     assert_eq!(opened.0, StatusCode::OK);
     assert_eq!(opened.1[header::VARY], "Cookie");

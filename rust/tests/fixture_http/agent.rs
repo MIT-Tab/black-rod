@@ -132,6 +132,7 @@ async fn correct_hostless_tournament(pool: &AnyPool, router: &Router, host: i64)
     let path = format!("records/tournaments/{id}/");
     let original = request(router, &path, None, StatusCode::OK).await;
     assert!(original["host_id"].is_null());
+    assert_eq!(original["num_rounds"], 5);
     let matching = request(
         router,
         "records/tournaments/?name=Hostless+Correction+Fixture&host_id=null&date=2025-10-12",
@@ -151,14 +152,16 @@ async fn correct_hostless_tournament(pool: &AnyPool, router: &Router, host: i64)
     )
     .await;
     let change = batch(vec![json!({"op":"update","resource":"tournaments","id":id,
-        "revision":original["revision"],"data":{"date":"2025-10-02"}})]);
+        "revision":original["revision"],"data":{"date":"2025-10-02","num_rounds":3}})]);
     let applied = request(router, "batches/", Some(&change), StatusCode::OK).await;
     let after = request(router, &path, None, StatusCode::OK).await;
     assert_eq!(after["date"], "2025-10-02");
+    assert_eq!(after["num_rounds"], 3);
     assert!(after["host_id"].is_null());
     assert_ne!(after["revision"], original["revision"]);
     let undo = format!("batches/{}/undo/", applied["id"]);
-    let payload = json!({"request_id":Uuid::new_v4(),"reason":"Restore the tournament date"});
+    let payload =
+        json!({"request_id":Uuid::new_v4(),"reason":"Restore the tournament date and rounds"});
     request(router, &undo, Some(&payload), StatusCode::OK).await;
     assert_eq!(request(router, &path, None, StatusCode::OK).await, original);
 }

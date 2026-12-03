@@ -264,6 +264,61 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | Committing reviewed rankings invalidates the live snapshot generation. A stale in-flight request can finish without replacing the refreshed snapshot. | `reviewed_rankings_update_clears_live_standings_after_commit`, `in_flight_refresh_cannot_publish_to_a_new_live_generation` | [Commit and refresh race][assertion-120] |
 | Known and feed-supplied profiles honor school eligibility for provisional team, club, and varsity speaker awards. The archived test enabled provisional NOTY with a mock flag. Every production tournament type had that flag disabled, and the Rust feed keeps it disabled. | `all_live_standings_respect_school_oty_eligibility` | [School eligibility and novice feed behavior][assertion-121], [Team, speaker, and novice awards][assertion-20] |
 
+### [test_models.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_models.py)
+
+26 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| School names are unique, public URLs identify the stored school, and the form starts with standings eligibility selected | `SchoolModelTest.school_creation`, `SchoolModelTest.school_unique_name_constraint`, `SchoolModelTest.school_get_absolute_url`, `SchoolModelTest.school_included_in_oty_default`, `SchoolModelTest.school_included_in_oty_can_be_false` | [School constraints and removal][assertion-122], [Serialization fixture][assertion-72] |
+| A school lookup belongs to its school and its server name is unique across schools | `SchoolLookupModelTest.school_lookup_creation`, `SchoolLookupModelTest.school_lookup_unique_server_name` | [School constraints and removal][assertion-122] |
+| Debater creation defaults to varsity. Stored and rendered names trim whitespace and remove tags, and status choices serialize with their labels. | `DebaterModelTest.debater_creation`, `DebaterModelTest.debater_name_property`, `DebaterModelTest.debater_name_property_strips_whitespace`, `DebaterModelTest.debater_str_method`, `DebaterModelTest.debater_status_choices`, `DebaterModelTest.debater_save_strips_html_from_names` | [Debater form, status and outreach][assertion-123], [Serialization fixture][assertion-72] |
+| Profile saves clear the stored regions without an outreach opt-in, and the outreach directory filters by region | `DebaterModelTest.region_is_cleared_when_outreach_disabled`, `DebaterModelTest.region_not_saved_without_opt_in`, `DebaterOutreachFilterTest.filter_by_region` | [Debater form, status and outreach][assertion-123] |
+| The profile allows a missing school and provides the canonical URL | `DebaterOutreachFilterTest.debater_without_school`, `DebaterOutreachFilterTest.debater_get_absolute_url` | [Serialization fixture][assertion-72] |
+| Tournament creation preserves the host, derives the first and repeated event names, and defaults to five rounds with support for custom round counts | `TournamentModelTest.tournament_creation`, `TournamentModelTest.tournament_custom_rounds`, `TournamentModelTest.tournament_name_suffix_logic` | [Tournament defaults and cutoffs][assertion-124], [Custom tournament rounds][assertion-125] |
+| Manual names override generated names. The archived case named without_host actually supplied a host; the native correction test also covers an absent host. | `TournamentModelTest.tournament_without_host`, `TournamentModelTest.tournament_manual_name_override` | [Tournament defaults and cutoffs][assertion-124], [Custom tournament rounds][assertion-125] |
+| Gender Minority and BIPOC events score qualification points, and finals autoqualification starts in 2025 | `TournamentModelTest.gm_and_bipoc_defaults`, `TournamentModelTest.gm_bipoc_autoqual_cutoff` | [Tournament defaults and cutoffs][assertion-124] |
+| The archived placeholder asserts a literal True. The native migration smoke test verifies that the test runner can initialize the schema. | `example_model` | [Schema initialization][assertion-126] |
+
+### [test_additional_models.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_additional_models.py)
+
+20 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The archived discovery placeholder asserts a literal True. Native CI runs the migration smoke test. | `simple_import` | [Schema initialization][assertion-126] |
+| Persisted choices retain Points, Nationals, Novice, and public first-round video codes | `model_constants`, `tournament_qual_types`, `TestModelEdgeCases.tournament_different_qual_types` | [Tournament defaults and cutoffs][assertion-124], [Serialization fixture][assertion-72], [Video storage and access][assertion-86] |
+| The team directory renders one and two members, keeps team display names, and escapes markup from external writers | `team_creation`, `team_display_escapes_names_stored_by_other_writers`, `team_string_representation`, `team_with_single_debater` | [Team names and rosters][assertion-127] |
+| A saved round links both team rosters to its tournament and displays its label on the audit page | `TestRoundModel.round_creation`, `TestRoundModel.round_string_representation` | [Round storage and label][assertion-128] |
+| A video stores its tournament, roles, round and visibility, and renders a label with the event and round | `TestVideoModel.video_creation`, `TestVideoModel.video_string_representation` | [Video storage and access][assertion-86] |
+| Site settings persist and update one row per key. The native admin reports absence through an empty lookup and renders stored values as key and value. The archived fallback argument belonged to an unused Django accessor. | `TestSiteSettingModel.site_setting_creation`, `TestSiteSettingModel.site_setting_get_setting_method`, `TestSiteSettingModel.site_setting_set_setting_method`, `TestSiteSettingModel.site_setting_string_representation` | [Site setting lifecycle][assertion-129] |
+| Blank names use the model fallback; formatted profile creation stores a normalized name and its school | `TestModelEdgeCases.debater_name_with_empty_strings`, `TestModelEdgeCases.debater_save_method`, `model_field_validation` | [Blank name fallback][assertion-130], [Debater form, status and outreach][assertion-123], [School constraints and removal][assertion-122] |
+| The event keeps its stored season and renders the season range | `TestModelEdgeCases.tournament_season_display` | [Tournament defaults and cutoffs][assertion-124] |
+
+### [test_model_coverage.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_model_coverage.py)
+
+17 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Tournament names reflect qualification type, host sequence and manual overrides, and the detail renders the season | `AdditionalModelTest.tournament_save_method_edge_cases`, `AdditionalModelTest.tournament_get_season_display`, `AdditionalModelTest.tournament_name_generation_with_multiple_tournaments`, `AdditionalModelTest.tournament_manual_name_override` | [Tournament defaults and cutoffs][assertion-124] |
+| Debater data retains status choices and school relations. Last-name-only records have a readable public name. | `AdditionalModelTest.debater_status_choices`, `AdditionalModelTest.debater_name_with_edge_cases`, `AdditionalModelTest.debater_school_relationship` | [Debater form, status and outreach][assertion-123], [Serialization fixture][assertion-72] |
+| Teams report one and two members, including partnerships across different schools | `AdditionalModelTest.team_methods_and_properties`, `AdditionalModelTest.team_with_single_debater`, `AdditionalModelTest.team_hybrid_detection` | [Team names and rosters][assertion-127], [Hybrid team profile][assertion-75] |
+| Video URLs, event and round labels, stored permissions, and authenticated access | `AdditionalModelTest.video_model_properties`, `AdditionalModelTest.video_permissions_and_access` | [Video storage and access][assertion-86] |
+| The editor stores both team and speaker placings and rejects a duplicate submission without losing existing results. The archive’s database uniqueness assertion caught any exception; neither baseline declares uniqueness for that placement tuple. | `AdditionalModelTest.result_models`, `AdditionalModelTest.model_unique_constraints` | [Persisted placements and duplicate rejection][assertion-131] |
+| The admin can create and read a stored setting | `AdditionalModelTest.site_settings_model` | [Site setting lifecycle][assertion-129] |
+| School, tournament, debater, and team names are rendered. The directory orders schools and includes each matching record. | `AdditionalModelTest.model_str_representations`, `AdditionalModelTest.model_ordering` | [School constraints and removal][assertion-122], [Tournament defaults and cutoffs][assertion-124], [Debater form, status and outreach][assertion-123], [Team names and rosters][assertion-127], [School ordering][assertion-74] |
+
+### [test_database.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_database.py)
+
+9 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| School and lookup identifiers are unique. A school deletion clears its debater and tournament links and deletes the lookup. | `DatabaseTestCase.school_unique_constraint`, `DatabaseTestCase.school_lookup_unique_constraint`, `DatabaseTestCase.foreign_key_relationships`, `DatabaseTestCase.cascade_behaviors` | [School constraints and removal][assertion-122] |
+| Native save paths normalize debater data and preserve default school eligibility, varsity status, and five tournament rounds | `DatabaseTestCase.model_save_methods`, `DatabaseTestCase.model_defaults` | [School constraints and removal][assertion-122], [Debater form, status and outreach][assertion-123], [Tournament defaults and cutoffs][assertion-124] |
+| Stored school eligibility, roster school membership, and varsity or novice status can each select the proper records | `QueryTestCase.school_filtering`, `QueryTestCase.debater_filtering`, `QueryTestCase.related_queries` | [School constraints and removal][assertion-122], [Debater form, status and outreach][assertion-123] |
+
 ## Archive inventory
 
 <details>
@@ -412,7 +467,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-1]: fixture_http/qualification.rs#L183
 [assertion-2]: fixture_http/qualification.rs#L243
 [assertion-3]: fixture_http/qualification.rs#L263
-[assertion-4]: fixture_http/agent.rs#L478
+[assertion-4]: fixture_http/agent.rs#L481
 [assertion-5]: fixture_http/qualification.rs#L352
 [assertion-6]: fixture_http/qualification.rs#L305
 [assertion-7]: fixture_http/qualification.rs#L418
@@ -432,7 +487,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-21]: fixture_http/maintenance.rs#L945
 [assertion-22]: fixture_http/maintenance.rs#L446
 [assertion-23]: fixture_http/maintenance.rs#L307
-[assertion-24]: fixture_http/agent.rs#L520
+[assertion-24]: fixture_http/agent.rs#L523
 [assertion-25]: ../src/points/tests.rs#L92
 [assertion-26]: ../src/points/tests.rs#L4
 [assertion-27]: ../src/points/tests.rs#L50
@@ -530,3 +585,13 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-119]: ../src/live/tests.rs#L104
 [assertion-120]: fixture_http/live.rs#L439
 [assertion-121]: fixture_http/live.rs#L840
+[assertion-122]: fixture_http/site_admin.rs#L129
+[assertion-123]: fixture_http/people.rs#L1646
+[assertion-124]: fixture_http/editorial.rs#L511
+[assertion-125]: fixture_http/agent.rs#L124
+[assertion-126]: migrations.rs#L17
+[assertion-127]: fixture_http/people.rs#L1769
+[assertion-128]: fixture_http/tournament_audit.rs#L186
+[assertion-129]: fixture_http/site_admin.rs#L487
+[assertion-130]: ../src/claims/edit/tests.rs#L13
+[assertion-131]: fixture_http/workflows.rs#L463

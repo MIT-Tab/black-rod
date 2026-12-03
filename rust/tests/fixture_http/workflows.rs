@@ -404,6 +404,15 @@ pub(super) async fn exercise_results_and_rankings(
     .fetch_one(&pool)
     .await
     .unwrap();
+    let speaker: i64 = sqlx::query_scalar(
+        "SELECT CAST(debater_id AS BIGINT) FROM core_speakerresult WHERE tournament_id=$1
+         AND type_of_place=1 AND place=1 AND counts_for_points",
+    )
+    .bind(tournament)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(speaker, first);
     assert_eq!(sqlx::query_scalar::<_, i64>(
         "SELECT COUNT(*) FROM core_toty WHERE season='2026' AND team_id=$1 AND points>0 AND tournament_one_id=$2",
     ).bind(team).bind(tournament).fetch_one(&pool).await.unwrap(), 1);

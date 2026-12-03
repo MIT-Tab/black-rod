@@ -1641,3 +1641,190 @@ async fn school_admin_merge_request_requires_privileged_review_and_preserves_aud
             .unwrap();
     assert_eq!(remaining, [primary]);
 }
+
+#[tokio::test]
+async fn debater_forms_normalize_names_and_only_keep_regions_with_an_outreach_opt_in() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = school(&pool, "Fixture Directory University").await;
+    let another = school(&pool, "Fixture Other Campus").await;
+    let alternate = profile(&pool, "Jamie North", another, Some("2026")).await;
+    sqlx::query("UPDATE core_debater SET status=2, dino_to_contact_opt_in=TRUE,region='[\"north\"]' WHERE id=$1")
+        .bind(alternate).execute(&pool).await.unwrap();
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let campus_id = campus.to_string();
+    let create = async |first: &str, last: &str| {
+        let result = admin
+            .submit(
+                &app,
+                "/core/debaters/create",
+                &[
+                    ("first_name", first),
+                    ("last_name", last),
+                    ("school", campus_id.as_str()),
+                ],
+            )
+            .await;
+        assert_eq!(result.0, StatusCode::FOUND, "{}", result.2);
+        let location = result.1[header::LOCATION].to_str().unwrap().to_owned();
+        let id = location.rsplit('/').next().unwrap().parse::<i64>().unwrap();
+        (location, id)
+    };
+    let (canonical, profile) = create("  Riley  ", "  West  ").await;
+    let (_, fallback) = create("<b></b>", "  <em>Entry</em>   ").await;
+    assert_eq!(canonical, format!("/core/debaters/{profile}"));
+    let public = async |id| directory_json(&app, &format!("/api/debaters/{id}/detail/")).await;
+    let created = public(profile).await;
+    assert_eq!(created["debater"]["name"], "Riley West");
+    assert_eq!(created["debater"]["first_name"], "Riley");
+    assert_eq!(created["debater"]["last_name"], "West");
+    assert_eq!(created["debater"]["status_code"], 1);
+    assert_eq!(created["debater"]["school"]["id"], campus);
+    assert_eq!(public(fallback).await["debater"]["name"], "Removed Entry");
+
+    sqlx::query("UPDATE core_debater SET status=0 WHERE id=$1")
+        .bind(fallback)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rows = Selector::parse("table tbody a[href]").unwrap();
+    for (status, id) in [(0, fallback), (1, profile)] {
+        let (code, _, markup) = admin
+            .get(
+                &app,
+                &format!("/core/debaters/?school={campus}&status={status}"),
+            )
+            .await;
+        assert_eq!(code, StatusCode::OK);
+        let page = Html::parse_document(&markup);
+        let paths: BTreeSet<_> = page
+            .select(&rows)
+            .filter_map(|link| link.attr("href"))
+            .filter(|path| path.starts_with("/core/debaters/"))
+            .collect();
+        let found = format!("/core/debaters/{id}");
+        assert_eq!(paths, BTreeSet::from([found.as_str()]));
+    }
+
+    let edit = format!("/core/debater/{profile}/edit-profile/");
+    let update = async |opted_in| {
+        let mut fields = vec![
+            ("first_name", "Riley"),
+            ("last_name", "West"),
+            ("status", "2"),
+            ("first_season", "2026"),
+            ("latest_season", "2026"),
+            ("region", "west"),
+        ];
+        if opted_in {
+            fields.push(("dino_to_contact_opt_in", "on"));
+        }
+        let (status, _, body) = admin.submit(&app, &edit, &fields).await;
+        assert_eq!(status, StatusCode::FOUND, "{body}");
+    };
+    let stored = async || {
+        let (flag, regions): (i64, String) = sqlx::query_as(
+            "SELECT CAST(dino_to_contact_opt_in AS BIGINT),CAST(region AS TEXT) FROM core_debater WHERE id=$1",
+        ).bind(profile).fetch_one(&pool).await.unwrap();
+        (flag, serde_json::from_str::<Value>(&regions).unwrap())
+    };
+    update(false).await;
+    assert_eq!(stored().await, (0, json!([])));
+    update(true).await;
+    assert_eq!(stored().await, (1, json!(["west"])));
+    assert_eq!(public(profile).await["debater"]["region_display"], "West");
+    for (region, id) in [("west", profile), ("north", alternate)] {
+        let (status, _, markup) = admin
+            .get(&app, &format!("/core/dino-tos/?region={region}"))
+            .await;
+        assert_eq!(status, StatusCode::OK);
+        let page = Html::parse_document(&markup);
+        let paths: BTreeSet<_> = page
+            .select(&rows)
+            .filter_map(|link| link.attr("href"))
+            .filter(|path| path.starts_with("/core/debaters/"))
+            .collect();
+        let found = format!("/core/debaters/{id}");
+        assert_eq!(paths, BTreeSet::from([found.as_str()]));
+    }
+    update(false).await;
+    assert_eq!(stored().await, (0, json!([])));
+    let final_profile = public(profile).await;
+    assert!(final_profile["debater"].get("region_display").is_none());
+    assert!(final_profile["debater"].get("regions").is_none());
+    let last_only = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_debater (first_name,last_name,status,school_id,dino_judge_contact_opt_in,
+            dino_to_contact_opt_in,region,temporary,elo_manual_opt,synthetic)
+         VALUES ('','Only Last',1,$1,FALSE,FALSE,'[]',FALSE,'',FALSE) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(campus)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(public(last_only).await["debater"]["name"], "Only Last");
+}
+
+#[tokio::test]
+async fn team_directory_escapes_stored_names_and_keeps_single_and_two_person_rosters() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Fixture Team School").await;
+    let first = profile(&pool, "Example Speaker", campus, Some("2026")).await;
+    let other = profile(&pool, "Plain Partner", campus, Some("2026")).await;
+    let literal = "<b>Example</b> & Co";
+    sqlx::query("UPDATE core_debater SET first_name=$1,last_name='' WHERE id=$2")
+        .bind(literal)
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::raw_sql("INSERT INTO core_team (id,name,short_name,synthetic) VALUES (1,'Solo Fixture','',FALSE),(2,'Duo Fixture','',FALSE)")
+        .execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(2,$1),(2,$2)")
+        .bind(first)
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = support::router(pool);
+    let (status, _, markup) = support::send(&app, "GET", "/core/teams/", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let page = Html::parse_document(&markup);
+    let team_rows = Selector::parse("table tbody tr").unwrap();
+    let links = Selector::parse("a[href]").unwrap();
+    let tags = Selector::parse("b").unwrap();
+    let debater_link = format!("/core/debaters/{first}");
+    for (team_id, name, count) in [(1, "Solo Fixture", 1), (2, "Duo Fixture", 2)] {
+        let team_link = format!("/core/teams/{team_id}");
+        let row = page
+            .select(&team_rows)
+            .find(|row| {
+                row.select(&links).any(|link| {
+                    link.attr("href") == Some(team_link.as_str())
+                        && link.text().collect::<String>() == name
+                })
+            })
+            .unwrap();
+        let roster: Vec<_> = row
+            .select(&links)
+            .filter(|link| link.attr("href").unwrap().starts_with("/core/debaters/"))
+            .collect();
+        assert_eq!(roster.len(), count);
+        let stored = roster
+            .iter()
+            .find(|link| link.attr("href") == Some(debater_link.as_str()))
+            .unwrap();
+        assert_eq!(stored.text().collect::<String>(), literal);
+        assert!(stored.select(&tags).next().is_none());
+        if count == 2 {
+            assert!(
+                roster
+                    .iter()
+                    .any(|link| link.text().collect::<String>() == "Plain Partner")
+            );
+        }
+        let api = directory_json(&app, &format!("/api/teams/{team_id}/detail/")).await;
+        assert_eq!(api["team"]["name"], name);
+        assert_eq!(api["team"]["debaters"].as_array().unwrap().len(), count);
+    }
+}

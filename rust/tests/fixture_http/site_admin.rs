@@ -141,6 +141,16 @@ async fn school_admin_validates_changes_and_previews_cascades_before_deleting() 
     );
     let (admin, _) = Browser::signin(&app, false, "/admin/").await;
 
+    let (status, _, public_form) = admin.get(&app, "/core/schools/create").await;
+    assert_eq!(status, StatusCode::OK);
+    let checked = Selector::parse("input[name=included_in_oty][checked]").unwrap();
+    assert!(
+        Html::parse_document(&public_form)
+            .select(&checked)
+            .next()
+            .is_some()
+    );
+
     let form = admin.get(&app, add).await;
     assert_eq!(form.0, StatusCode::OK);
     let markup = Html::parse_document(&form.2);
@@ -163,6 +173,21 @@ async fn school_admin_validates_changes_and_previews_cascades_before_deleting() 
     let created = admin.submit(&app, add, &form_fields).await;
     assert_eq!(created.0, StatusCode::FOUND);
     let id = school_id(&pool, name).await.unwrap();
+    let stored: (String, i64) =
+        sqlx::query_as("SELECT name,CAST(included_in_oty AS BIGINT) FROM core_school WHERE id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored, (name.into(), 1));
+    let repeated = admin
+        .submit(&app, "/core/schools/create", &form_fields)
+        .await;
+    assert_eq!(repeated.0, StatusCode::OK);
+    assert!(repeated.2.contains("School with this Name already exists."));
+    let duplicate = sqlx::query("INSERT INTO core_school (name,short_name,included_in_oty,temporary,synthetic) VALUES ($1,'',TRUE,FALSE,FALSE)")
+        .bind(name).execute(&pool).await.unwrap_err();
+    assert!(duplicate.as_database_error().unwrap().is_unique_violation());
     let record = format!("/admin/core/school/{id}/");
     let change = format!("{record}change/");
     assert_eq!(created.1[header::LOCATION], change);
@@ -218,13 +243,44 @@ async fn school_admin_validates_changes_and_previews_cascades_before_deleting() 
         "missing changes"
     );
     let lookup = sqlx::query_scalar::<_, i64>(
-        "INSERT INTO core_schoollookup (server_name,school_id) VALUES ('Coverage lookup fixture',$1)
+        "INSERT INTO core_schoollookup (server_name,school_id) VALUES ('campus.example.invalid',$1)
          RETURNING CAST(id AS BIGINT)",
     )
     .bind(id)
     .fetch_one(&pool)
     .await
     .unwrap();
+    let affiliated = profile(&pool, "Fixture Affiliate", id, Some("2025")).await;
+    let hosted = tournament(&pool, "Fixture Hosted Open", id).await;
+    let other = school(&pool, "Coverage Alternate School").await;
+    for (included, expected) in [(true, other), (false, id)] {
+        let selected: Vec<i64> = sqlx::query_scalar(
+            "SELECT CAST(id AS BIGINT) FROM core_school WHERE included_in_oty=$1 AND id IN ($2,$3)",
+        )
+        .bind(included)
+        .bind(id)
+        .bind(other)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(selected, [expected]);
+    }
+    let duplicate_lookup = sqlx::query("INSERT INTO core_schoollookup (server_name,school_id) VALUES ('campus.example.invalid',$1)")
+        .bind(other).execute(&pool).await.unwrap_err();
+    assert!(
+        duplicate_lookup
+            .as_database_error()
+            .unwrap()
+            .is_unique_violation()
+    );
+    let related_records = async || {
+        sqlx::query_as::<_, (Option<i64>, Option<i64>, Option<i64>)>(
+            "SELECT (SELECT CAST(school_id AS BIGINT) FROM core_debater WHERE id=$1),
+                    (SELECT CAST(host_id AS BIGINT) FROM core_tournament WHERE id=$2),
+                    (SELECT CAST(school_id AS BIGINT) FROM core_schoollookup WHERE id=$3 AND server_name='campus.example.invalid')",
+        ).bind(affiliated).bind(hosted).bind(lookup).fetch_one(&pool).await.unwrap()
+    };
+    assert_eq!(related_records().await, (Some(id), Some(id), Some(id)));
     let deletion = format!("{record}delete/");
     let preview = admin.get(&app, &deletion).await;
     assert_eq!(preview.0, StatusCode::OK);
@@ -238,11 +294,17 @@ async fn school_admin_validates_changes_and_previews_cascades_before_deleting() 
             .any(|link| link.attr("href") == Some(&related))
     );
     assert_eq!(school_id(&pool, renamed).await, Some(id));
+    assert_eq!(related_records().await, (Some(id), Some(id), Some(id)));
     assert_eq!(
         admin.submit(&app, &deletion, &[("post", "yes")]).await.0,
         StatusCode::FOUND
     );
     assert_eq!(school_id(&pool, renamed).await, None);
+    assert_eq!(related_records().await, (None, None, None));
+    let retained: (String, String) = sqlx::query_as(
+        "SELECT d.first_name,t.name FROM core_debater d CROSS JOIN core_tournament t WHERE d.id=$1 AND t.id=$2",
+    ).bind(affiliated).bind(hosted).fetch_one(&pool).await.unwrap();
+    assert_eq!(retained, ("Fixture".into(), "Fixture Hosted Open".into()));
     let lookups: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_schoollookup WHERE id=$1")
         .bind(lookup)
         .fetch_one(&pool)
@@ -419,4 +481,66 @@ async fn debater_admin_updates_grid_visibility_across_linked_names() {
     .await
     .unwrap();
     assert_eq!(still_hidden, 0);
+}
+
+#[tokio::test]
+async fn site_setting_forms_write_read_and_update_one_record_per_key() {
+    const LIST: &str = "/admin/core/sitesetting/";
+    const ADD: &str = "/admin/core/sitesetting/add/";
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/admin/").await;
+    let key = "fixture-display-setting";
+    let read = async || {
+        sqlx::query_as::<_, (i64, String)>(
+            "SELECT CAST(id AS BIGINT),value FROM core_sitesetting WHERE key=$1",
+        )
+        .bind(key)
+        .fetch_optional(&pool)
+        .await
+        .unwrap()
+    };
+    assert!(read().await.is_none());
+    let saved = admin
+        .submit(
+            &app,
+            ADD,
+            &[
+                ("key", key),
+                ("value", "initial value"),
+                ("_continue", "Save and continue editing"),
+            ],
+        )
+        .await;
+    assert_eq!(saved.0, StatusCode::FOUND, "{}", saved.2);
+    let (id, value) = read().await.unwrap();
+    assert_eq!(value, "initial value");
+    let change = format!("{LIST}{id}/change/");
+    assert_eq!(saved.1[header::LOCATION], change);
+    let fields = [("key", key), ("value", "revised value")];
+    let duplicate = admin.submit(&app, ADD, &fields).await;
+    assert_eq!(duplicate.0, StatusCode::OK);
+    assert!(duplicate.2.contains("already exists"));
+    assert_eq!(read().await, Some((id, "initial value".into())));
+    assert_eq!(
+        admin.submit(&app, &change, &fields).await.0,
+        StatusCode::FOUND
+    );
+    assert_eq!(read().await, Some((id, "revised value".into())));
+
+    let (status, _, listing) = admin.get(&app, LIST).await;
+    assert_eq!(status, StatusCode::OK);
+    let page = Html::parse_document(&listing);
+    let labels = Selector::parse("#result_list input.action-select[aria-label]").unwrap();
+    assert!(page.select(&labels).any(|field| {
+        field
+            .attr("aria-label")
+            .unwrap()
+            .ends_with("fixture-display-setting: revised value")
+    }));
+    let (status, _, form) = admin.get(&app, &change).await;
+    assert_eq!(status, StatusCode::OK);
+    let values = Selector::parse("input[name=value][value='revised value']").unwrap();
+    assert!(Html::parse_document(&form).select(&values).next().is_some());
 }
