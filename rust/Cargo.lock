@@ -297,6 +297,7 @@ dependencies = [
  "reqwest 0.12.28",
  "ring",
  "rust_decimal",
+ "rustls",
  "ryu",
  "scraper",
  "scrypt",

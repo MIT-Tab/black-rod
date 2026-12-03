@@ -25,7 +25,14 @@ fn release_root() -> std::io::Result<Option<PathBuf>> {
         .map(Path::to_path_buf))
 }
 
+fn install_tls_provider() -> Result<(), &'static str> {
+    rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .map_err(|_| "The TLS provider was already configured.")
+}
+
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    install_tls_provider()?;
     let root = release_root()?;
     if let Some(config) = env::var_os("DOT_ENV_FILE")
         .map(PathBuf::from)
@@ -271,4 +278,27 @@ fn database_url(production: bool) -> Result<String, Box<dyn std::error::Error>> 
             .map_err(|_| "Invalid database password")?;
     }
     Ok(url.into())
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn outbound_tls_prefers_hybrid_key_exchange() {
+        super::install_tls_provider().expect("install outbound TLS provider");
+        let provider =
+            rustls::crypto::CryptoProvider::get_default().expect("outbound TLS provider");
+        assert_eq!(
+            provider.kx_groups[0].name(),
+            rustls::NamedGroup::X25519MLKEM768
+        );
+        assert!(
+            provider
+                .kx_groups
+                .iter()
+                .any(|group| group.name() == rustls::NamedGroup::X25519)
+        );
+        reqwest::Client::builder()
+            .build()
+            .expect("build HTTPS client");
+    }
 }
