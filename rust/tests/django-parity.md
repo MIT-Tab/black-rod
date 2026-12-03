@@ -195,6 +195,29 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | --- | --- | --- |
 | Novice tournament type and name honor the inclusion setting. Pro-Am type and names are always excluded before rating even when Pro-Am rounds may receive ratings. | `elo_excludes_novice_tournament_by_qual_type`, `elo_excludes_proam_tournament_by_qual_type`, `elo_still_honors_include_novice_for_qual_type_filters`, `elo_always_excludes_proam_qual_type_even_if_flag_is_true`, `elo_still_excludes_by_name_when_qual_type_is_points` | [Type and name filters][assertion-87], [Rated Pro-Am rounds][assertion-88] |
 
+### [test_speaks_statistics.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_speaks_statistics.py)
+
+40 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| All nine tournament metrics, both seed groups, record and chart markup, and the admin-tools link | `SpeaksStatisticsTests.all_metrics_and_both_seed_groups`, `SpeaksStatisticsTests.page_and_admin_tools_link` | [Tournament metrics and chart][assertion-89], [Admin tools link][assertion-90] |
+| Guests and signed-in users with exclusive preview access receive the expected login or denial response. Denied requests execute only authorization queries. | `SpeaksStatisticsTests.anonymous_regular_staff_and_preaccess_users_cannot_access` | [Access checks][assertion-90], [Query isolation][assertion-91] |
+| Deleting the last usable scores leaves the page empty with no chart | `SpeaksStatisticsTests.empty_page_and_missing_metrics` | [Empty report][assertion-90] |
+| Scored seasons appear newest first and maintain independent distributions even when a newer unscored tournament exists | `SpeaksStatisticsTests.seasons_are_dynamic_and_newest_first`, `SpeaksStatisticsTests.round_distributions_are_separate_for_each_season` | [Season ordering and separate means][assertion-92] |
+| Panel ballots average into a single sample before tournament totals. Correspondence includes fractional scores, ties, and unobserved whole scores. | `SpeaksStatisticsTests.panels_are_averaged_before_totalling`, `SpeaksStatisticsTests.panel_ballots_count_as_one_individual_speak_sample`, `SpeaksStatisticsTests.correspondence_includes_ties_and_unobserved_whole_scores` | [Panel averaging and correspondence][assertion-89] |
+| Missing or zero scores affect the relevant cards. Individual observations still group by final record and retain known scores from incomplete cards and unknown records. | `SpeaksStatisticsTests.missing_scores_exclude_only_the_affected_candidates`, `SpeaksStatisticsTests.zero_speaks_are_not_complete_team_scores`, `SpeaksStatisticsTests.unknown_outcomes_exclude_only_the_affected_seed_candidates`, `SpeaksStatisticsTests.individual_speaks_group_by_final_record_with_counts_and_means`, `SpeaksStatisticsTests.individual_samples_from_incomplete_cards_are_retained`, `SpeaksStatisticsTests.unknown_records_remain_in_the_overall_distribution` | [Qualifying cards, record counts, and quartiles][assertion-93] |
+| Duplicate preliminary round numbers exclude the affected cards and suppress duplicate speaker observations | `SpeaksStatisticsTests.duplicate_round_numbers_are_not_complete_cards`, `SpeaksStatisticsTests.duplicate_speaker_round_numbers_do_not_inflate_the_distribution` | [Duplicate cards and observations][assertion-94] |
+| Varsity and novice elimination appearances identify distinct breakers and exclude explicit, legacy, and canonical elimination scores | `SpeaksStatisticsTests.eliminations_identify_breakers_without_polluting_prelim_totals`, `SpeaksStatisticsTests.novice_elimination_appearances_are_counted_once`, `SpeaksStatisticsTests.canonical_stage_excludes_elimination_speaks` | [Breaking partnerships and elimination scores][assertion-95] |
+| Tied official speaker places include both scores. Seed ranking uses complete rank totals and retains unresolved ties. | `SpeaksStatisticsTests.speaker_ties_follow_displayed_places`, `SpeaksStatisticsTests.seed_rank_tiebreak_and_unresolved_ties` | [Official ties and seed rankings][assertion-96] |
+| Reported field size permits scores from available cards, with each contributing tournament counted in all four seed metrics | `SpeaksStatisticsTests.reported_field_size_does_not_discard_available_seed_samples`, `SpeaksStatisticsTests.multiple_partially_scored_tournaments_each_contribute_seed_samples` | [Available fields and tournament counts][assertion-97] |
+| Round and result records match by partnership, duplicate award partnerships count once, and imported side aliases resolve placeholder teams | `SpeaksStatisticsTests.results_match_rounds_by_partnership_instead_of_team_record_id`, `SpeaksStatisticsTests.duplicate_result_partnerships_are_not_counted_twice`, `SpeaksStatisticsTests.rounds_for_duplicate_team_records_form_one_complete_card`, `SpeaksStatisticsTests.imported_side_aliases_resolve_placeholder_round_teams` | [Partnership and alias resolution][assertion-98] |
+| Linked speaker profiles share a total, and canonical import metadata establishes winning sides and rosters through conflicting legacy fields | `SpeaksStatisticsTests.linked_speaker_profiles_share_one_tournament_total`, `SpeaksStatisticsTests.canonical_metadata_provides_partnerships_and_winners`, `SpeaksStatisticsTests.canonical_winner_takes_precedence_over_the_legacy_victor_field` | [Canonical winners and speaker totals][assertion-99] |
+| Novice partnerships can earn varsity breaking recognition. The earliest linked profile determines novice eligibility. | `SpeaksStatisticsTests.novice_partnerships_breaking_in_varsity_are_included`, `SpeaksStatisticsTests.linked_profiles_do_not_restart_novice_eligibility` | [First-season eligibility][assertion-100] |
+| Absent awards can be reconstructed from complete totals, including the tenth speaker. An official winner with missing scores appears blank. | `SpeaksStatisticsTests.missing_awards_are_reconstructed_from_summed_speaker_scores`, `SpeaksStatisticsTests.tenth_speaker_can_be_reconstructed_without_awards`, `SpeaksStatisticsTests.missing_official_winner_scores_do_not_substitute_another_speaker` | [Award reconstruction and blank scores][assertion-101] |
+| Round distributions show every scheduled record, distinguish tournament lengths, and retain observations in seasons with only incomplete cards | `SpeaksStatisticsTests.seasons_with_only_partial_cards_still_show_individual_distribution`, `SpeaksStatisticsTests.different_tournament_lengths_have_separate_record_columns`, `SpeaksStatisticsTests.five_round_table_includes_all_six_records` | [Scheduled-round columns][assertion-102], [Partial cards][assertion-103] |
+| Empty tournament samples have null quartiles, and two distinct scores define an interpolated first quartile | `SpeaksStatisticsTests.empty_and_interpolated_samples` | [Empty and interpolated quartiles][assertion-104] |
+
 ## Archive inventory
 
 <details>
@@ -229,7 +252,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 | [tests/integration/test_scheduling_dashboard.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_scheduling_dashboard.py) | 8 | [workflows.rs][rust-test-14], [scheduling/tests.rs][rust-test-25] |
 | [tests/integration/test_school_admin_security.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_school_admin_security.py) | 32 | [workflows.rs][rust-test-14], [school_roles.rs][rust-test-26] |
 | [tests/integration/test_school_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_school_views.py) | 16 | [people.rs][rust-test-2], [fixture_http.rs][rust-test-8], [query_budgets.rs][rust-test-9] |
-| [tests/integration/test_speaks_statistics.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_speaks_statistics.py) | 40 | [speaks_statistics.rs][rust-test-27] |
+| [tests/integration/test_speaks_statistics.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_speaks_statistics.py) | 40 | [speaks_statistics.rs][rust-test-27], [admin/speaks/distribution/tests.rs][rust-test-45], [query_budgets.rs][rust-test-9] |
 | [tests/integration/test_standings_replay.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_standings_replay.py) | 8 | [statistics.rs][rust-test-15], [browser.rs][rust-test-1], [fixture_http.rs][rust-test-8] |
 | [tests/integration/test_team_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_team_views.py) | 13 | [people.rs][rust-test-2], [statistics.rs][rust-test-15], [fixture_http.rs][rust-test-8] |
 | [tests/integration/test_tournament_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_tournament_views.py) | 9 | [editorial.rs][rust-test-7], [statistics.rs][rust-test-15], [fixture_http.rs][rust-test-8] |
@@ -410,7 +433,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-68]: ../src/immaculate/practice/tests.rs#L140
 [assertion-69]: fixture_http/people.rs#L178
 [assertion-70]: fixture_http/people.rs#L243
-[assertion-71]: query_budgets.rs#L421
+[assertion-71]: query_budgets.rs#L445
 [assertion-72]: fixture_http/people.rs#L26
 [assertion-73]: fixture_http/editorial.rs#L24
 [assertion-74]: fixture_http/people.rs#L330
@@ -428,3 +451,19 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-86]: fixture_http/videos.rs#L7
 [assertion-87]: ../src/elo/ingestion/tests.rs#L160
 [assertion-88]: ../src/elo/ingestion/tests.rs#L90
+[assertion-89]: fixture_http/speaks_statistics.rs#L168
+[assertion-90]: fixture_http/speaks_statistics.rs#L392
+[assertion-91]: query_budgets.rs#L420
+[assertion-92]: fixture_http/speaks_statistics.rs#L1030
+[assertion-93]: fixture_http/speaks_statistics.rs#L444
+[assertion-94]: fixture_http/speaks_statistics.rs#L518
+[assertion-95]: fixture_http/speaks_statistics.rs#L533
+[assertion-96]: fixture_http/speaks_statistics.rs#L588
+[assertion-97]: fixture_http/speaks_statistics.rs#L639
+[assertion-98]: fixture_http/speaks_statistics.rs#L698
+[assertion-99]: fixture_http/speaks_statistics.rs#L812
+[assertion-100]: fixture_http/speaks_statistics.rs#L886
+[assertion-101]: fixture_http/speaks_statistics.rs#L915
+[assertion-102]: fixture_http/speaks_statistics.rs#L967
+[assertion-103]: fixture_http/speaks_statistics.rs#L1004
+[assertion-104]: ../src/admin/speaks/distribution/tests.rs#L43

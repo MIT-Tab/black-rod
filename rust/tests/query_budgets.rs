@@ -417,6 +417,30 @@ async fn doty_preview_is_read_only_and_keeps_the_same_query_count(statements: &A
     assert!(tools.contains("href=\"/DOTY\""));
 }
 
+async fn denied_speaks_statistics_do_not_load_the_report(pool: &AnyPool, statements: &AtomicUsize) {
+    support::create_user(pool, "stats-reader").await;
+    let router = support::router(pool.clone());
+    let (member, _) = support::Browser::signin_as(&router, "stats-reader", false, "/").await;
+    let (authorization, control) =
+        measure(pool, statements, member.get(&router, "/core/admin-tools/")).await;
+    let (statistics, report) = measure(
+        pool,
+        statements,
+        member.get(&router, "/core/admin/speaks-stats/"),
+    )
+    .await;
+    assert_eq!(control.0, StatusCode::FORBIDDEN);
+    assert_eq!(report.0, StatusCode::FORBIDDEN);
+    assert!(
+        authorization > 0,
+        "expect SQLx to report the authorization queries"
+    );
+    assert_eq!(
+        statistics, authorization,
+        "a denied request should only check authorization"
+    );
+}
+
 #[tokio::test]
 async fn standings_directories_and_result_entry_keep_database_queries_bounded() {
     // This integration test has its own process so unrelated SQLx events cannot affect the count.
@@ -468,4 +492,5 @@ async fn standings_directories_and_result_entry_keep_database_queries_bounded() 
     import_results_within_the_query_budget(&statements).await;
     rank_tied_awards_in_a_fixed_number_of_queries(&statements).await;
     doty_preview_is_read_only_and_keeps_the_same_query_count(&statements).await;
+    denied_speaks_statistics_do_not_load_the_report(&pool, &statements).await;
 }

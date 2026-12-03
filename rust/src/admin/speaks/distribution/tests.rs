@@ -38,3 +38,16 @@ fn a_single_round_score_defines_the_quartile_mean_and_full_percentile() {
     assert_eq!(chart_points.len(), 1);
     assert_eq!(chart_points[0]["percentile"], json!(hundred));
 }
+
+#[test]
+fn tournament_quartiles_handle_empty_samples_and_interpolate_two_scores() {
+    let empty = summary("Empty tournament", &[]);
+    assert_eq!(empty["sample_size"], 0);
+    for quantile in ["p25", "p50", "p75"] {
+        assert!(empty.get(quantile).unwrap().is_null(), "{quantile}");
+    }
+    let pair = summary("Two scores", &[Decimal::from(10), Decimal::from(20)]);
+    assert_eq!(pair["sample_size"], 2);
+    let lower_quartile = serde_json::from_value::<Decimal>(pair["p25"].clone()).unwrap();
+    assert_eq!(lower_quartile, Decimal::new(125, 1));
+}
