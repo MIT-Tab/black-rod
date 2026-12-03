@@ -221,7 +221,11 @@ async fn audit_round_forms_validate_and_preserve_ballot_source_names() {
         0
     );
 
-    let fields = ballot(ids);
+    let mut fields = ballot(ids);
+    fields.extend([
+        ("canonical_round_name".into(), String::new()),
+        ("source_round_name".into(), String::new()),
+    ]);
     let (status, headers, _) = admin.submit(&app, &new, &input_pairs(&fields)).await;
     assert_eq!(status, StatusCode::FOUND);
     assert_eq!(headers[header::LOCATION], detail);
@@ -250,10 +254,10 @@ async fn audit_round_forms_validate_and_preserve_ballot_source_names() {
         (label.as_str(), stage.as_str(), size),
         ("P2", "prelim", None)
     );
-    assert_eq!(
-        serde_json::from_str::<Value>(&metadata).unwrap()["team_a_names"],
-        json!(&SPEAKERS[..2])
-    );
+    let metadata = serde_json::from_str::<Value>(&metadata).unwrap();
+    assert_eq!(metadata["round_label"], "P2");
+    assert_eq!(metadata["team_a_names"], json!(&SPEAKERS[..2]));
+    assert_eq!(metadata["team_b_names"], json!(&SPEAKERS[2..]));
 
     let edit = format!("{detail}round/{round}/");
     let detail_page = admin.get(&app, &detail).await;
@@ -297,6 +301,7 @@ async fn audit_round_forms_validate_and_preserve_ballot_source_names() {
     fields.extend(
         [
             ("outround_stage", "4"),
+            ("canonical_round_name", "Semifinal"),
             ("source_round_name", "Semis from tab"),
             ("gov_1_source_name", "Lee in tab"),
             ("gov_1_role", "MG"),
@@ -309,10 +314,34 @@ async fn audit_round_forms_validate_and_preserve_ballot_source_names() {
         StatusCode::FOUND
     );
     assert_eq!(round_id(&pool, event, 3).await, round);
-    let (label, size, winner, metadata): (String, i64, i64, String) = sqlx::query_as(
-        "SELECT round_label,CAST(elim_size AS BIGINT),CAST(victor AS BIGINT),metadata FROM core_round WHERE id=$1",
+    let (stage, label, size, winner, metadata): (String, String, i64, i64, String) = sqlx::query_as(
+        "SELECT stage,round_label,CAST(elim_size AS BIGINT),CAST(victor AS BIGINT),metadata FROM core_round WHERE id=$1",
     ).bind(round).fetch_one(&pool).await.unwrap();
-    assert_eq!((label.as_str(), size, winner), ("Semifinal", 4, 2));
+    assert_eq!(
+        (stage.as_str(), label.as_str(), size, winner),
+        ("outround", "Semifinal", 4, 2)
+    );
+    let stored_members = sqlx::query_as::<_, (String, i64)>(
+        "SELECT 'Gov',CAST(gov.debater_id AS BIGINT) FROM core_round r
+         JOIN core_team_debaters gov ON gov.team_id=r.gov_id WHERE r.id=$1
+         UNION ALL
+         SELECT 'Opp',CAST(opp.debater_id AS BIGINT) FROM core_round r
+         JOIN core_team_debaters opp ON opp.team_id=r.opp_id WHERE r.id=$1
+         ORDER BY 1,2",
+    )
+    .bind(round)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        stored_members,
+        [
+            ("Gov".into(), ids[2]),
+            ("Gov".into(), ids[3]),
+            ("Opp".into(), ids[0]),
+            ("Opp".into(), ids[1]),
+        ]
+    );
     let metadata: Value = serde_json::from_str(&metadata).unwrap();
     assert_eq!(metadata["source_round_name"], "Semis from tab");
     assert_eq!(metadata["team_a_ids"], json!(&ids[2..]));
@@ -340,10 +369,13 @@ async fn audit_round_forms_validate_and_preserve_ballot_source_names() {
             (ids[3], "Sam Member".into(), 1),
         ]
     );
-    let aliases: (String, String, Option<String>) = sqlx::query_as(
-        "SELECT gov.source_name,opp.source_name,m.raw_result_code FROM core_importedroundmetadata m
-         JOIN core_debateralias gov ON gov.id=m.gov_1_alias_id
-         JOIN core_debateralias opp ON opp.id=m.opp_1_alias_id WHERE m.round_id=$1",
+    let aliases: (String, String, String, String, Option<String>) = sqlx::query_as(
+        "SELECT gov1.source_name,gov2.source_name,opp1.source_name,opp2.source_name,m.raw_result_code
+         FROM core_importedroundmetadata m
+         JOIN core_debateralias gov1 ON gov1.id=m.gov_1_alias_id
+         JOIN core_debateralias gov2 ON gov2.id=m.gov_2_alias_id
+         JOIN core_debateralias opp1 ON opp1.id=m.opp_1_alias_id
+         JOIN core_debateralias opp2 ON opp2.id=m.opp_2_alias_id WHERE m.round_id=$1",
     )
     .bind(round)
     .fetch_one(&pool)
@@ -353,7 +385,9 @@ async fn audit_round_forms_validate_and_preserve_ballot_source_names() {
         aliases,
         (
             "Lee in tab".into(),
+            "Sam Member".into(),
             "Casey in tab".into(),
+            "Morgan Government".into(),
             Some("2-1".into())
         )
     );
@@ -482,7 +516,11 @@ fn development_records_round_changes_for_replay() {
     let actions = document["actions"].as_array().unwrap();
     let create = actions
         .iter()
-        .find(|action| action["type"] == "create_round")
+        .find(|action| action["type"] == "create_round" && action["round_label"] == "P2")
+        .unwrap();
+    let outround_create = actions
+        .iter()
+        .find(|action| action["type"] == "create_round" && action["round_label"] == "Quarterfinal")
         .unwrap();
     let update = actions
         .iter()
@@ -492,13 +530,22 @@ fn development_records_round_changes_for_replay() {
         .iter()
         .find(|action| action["type"] == "delete_round")
         .unwrap();
-    assert_eq!(create["round_label"], "P2");
+    assert!(create["tournament_id"].as_i64().is_some_and(|id| id > 0));
+    assert_eq!(create["gov"]["debater_ids"].as_array().unwrap().len(), 2);
     assert!(
         create["import_key"]
             .as_str()
             .unwrap()
             .starts_with("manual-amendment-")
     );
+    assert_eq!(outround_create["stage"], "outround");
+    assert_eq!(outround_create["elim_size"], 8);
+    let stats = outround_create["stats"].as_array().unwrap();
+    assert_eq!(stats.len(), 4);
+    for stat in stats {
+        assert_eq!(stat["debater_role"], "");
+        assert!(stat["speaks"].is_null() && stat["ranks"].is_null());
+    }
     assert_eq!(update["round_label"], "Semifinal");
     assert!(
         actions.iter().any(|action| action["type"] == "create_round"
@@ -515,4 +562,194 @@ fn development_records_round_changes_for_replay() {
     );
     assert!(delete.get("round_id").is_none());
     assert!(document["last_updated_at"].as_str().is_some());
+}
+
+#[tokio::test]
+async fn pipeline_audit_shows_completeness_and_filters_the_tournament_list() {
+    const OVERVIEW: &str = "/core/admin/tournament-pipeline-audit/";
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    support::create_user(&pool, "audit-viewer").await;
+    let campus = school(&pool, "Audit Fixture University").await;
+    let mut tracked = 0;
+    for (name, season, size, kind, day) in [
+        ("Legacy Tournament", "2016", 24, 0, "01"),
+        ("Audit Tournament", "2017", 4, 0, "01"),
+        ("Online No Points", "2017", 20, 11, "02"),
+        ("Zero Team Tournament", "2017", 0, 0, "03"),
+    ] {
+        let event = tournament(&pool, name, campus).await;
+        sqlx::query("UPDATE core_tournament SET season=$1,date=$2,num_rounds=2,num_teams=$3,qual_type=$4 WHERE id=$5")
+            .bind(season).bind(format!("{season}-10-{day}")).bind(size).bind(kind).bind(event).execute(&pool).await.unwrap();
+        if name == "Audit Tournament" {
+            tracked = event;
+        }
+    }
+    let mut teams = [0; 4];
+    for (index, team) in teams.iter_mut().enumerate() {
+        let place = index as i64 + 1;
+        let id: i64 = sqlx::query_scalar("INSERT INTO core_team (name,short_name,synthetic) VALUES ($1,'',FALSE) RETURNING CAST(id AS BIGINT)")
+            .bind(format!("Audit Team {place}")).fetch_one(&pool).await.unwrap();
+        sqlx::query("INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,ghost_points,counts_for_points)
+            VALUES ($1,$2,1,$3,FALSE,TRUE)").bind(tracked).bind(id).bind(place).execute(&pool).await.unwrap();
+        *team = id;
+    }
+    let [first, second, third, fourth] = teams;
+    let mut rounds = Vec::new();
+    for (number, stage, label, origin, size, gov, opp) in [
+        (1, "prelim", "P1", "forum_post", None, first, second),
+        (2, "prelim", "P2", "manual", None, third, fourth),
+        (3, "outround", "Final", "forum_post", Some(2), first, third),
+    ] {
+        let round: i64 = sqlx::query_scalar("INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,import_key,import_origin,metadata,round_label,stage,elim_size)
+            VALUES ($1,1,$2,$3,$4,'',$5,'{}',$6,$7,$8) RETURNING CAST(id AS BIGINT)")
+            .bind(number).bind(gov).bind(opp).bind(tracked).bind(origin).bind(label).bind(stage).bind(size)
+            .fetch_one(&pool).await.unwrap();
+        rounds.push(round);
+    }
+    let linked = imported_source(&pool, tracked, rounds[0], "recorded-results.json").await;
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let (viewer, _) = Browser::signin_as(&app, "audit-viewer", false, "/").await;
+    assert_eq!(viewer.get(&app, OVERVIEW).await.0, StatusCode::FORBIDDEN);
+    let (status, _, html) = admin.get(&app, OVERVIEW).await;
+    assert_eq!(status, StatusCode::OK);
+    for label in [
+        "Tournament Data Audit",
+        "Show Incomplete Only",
+        "Tournaments: 1",
+        "Incomplete: 1",
+        "Linked Imports: 1",
+    ] {
+        assert!(html.contains(label), "{label}");
+    }
+    let table = Html::parse_document(&html);
+    let rows = Selector::parse(".compact-audit-table tbody tr").unwrap();
+    let cells = Selector::parse("td").unwrap();
+    let report: Vec<Vec<_>> = table
+        .select(&rows)
+        .map(|row| {
+            row.select(&cells)
+                .map(|cell| cell.text().collect::<String>().trim().to_owned())
+                .collect()
+        })
+        .collect();
+    assert_eq!(report.len(), 1);
+    assert_eq!(
+        &report[0][..8],
+        [
+            "2017-18",
+            "2017-10-01",
+            "Audit Tournament",
+            "Regular (Points)",
+            "4",
+            "2",
+            "2",
+            "4"
+        ]
+    );
+    assert_eq!(&report[0][9..11], ["1", "3"]);
+    for (cell, completeness) in [(8, 50.0), (11, 33.3), (12, 42.9)] {
+        assert_eq!(
+            report[0][cell].strip_suffix('%').unwrap().parse::<f64>(),
+            Ok(completeness)
+        );
+    }
+    assert_eq!(report[0][13], "1");
+    let detail = format!("{AUDIT}/{tracked}/");
+    assert!(has_destination(&html, "a[href]", "href", &detail));
+    let (status, _, page) = admin.get(&app, &detail).await;
+    assert_eq!(status, StatusCode::OK);
+    for label in [
+        "Imported Rounds: 2",
+        "Manual Rounds: 1",
+        "Forum Post",
+        "Modify Round",
+        "Delete Round",
+        "Linked Tournament Imports",
+        "recorded-results.json",
+        "Move Import",
+        "Delete Import",
+    ] {
+        assert!(page.contains(label), "{label}");
+    }
+    assert!(has_destination(
+        &page,
+        "a[href]",
+        "href",
+        &format!("{detail}round/{}/", rounds[0])
+    ));
+    for action in ["move", "delete"] {
+        assert!(has_destination(
+            &page,
+            "form[action]",
+            "action",
+            &format!("{detail}imports/{linked}/{action}/")
+        ));
+    }
+
+    let complete = tournament(&pool, "Complete Audit Tournament", campus).await;
+    sqlx::query("UPDATE core_tournament SET num_teams=2,num_rounds=1 WHERE id=$1")
+        .bind(complete)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,import_key,import_origin,metadata,round_label,stage)
+        VALUES (1,1,$1,$2,$3,'','manual','{}','P1','prelim')").bind(first).bind(second).bind(complete).execute(&pool).await.unwrap();
+    let filtered = admin
+        .get(
+            &app,
+            &format!("{OVERVIEW}?incomplete_only=1&sort=total_pct&dir=desc"),
+        )
+        .await;
+    assert_eq!(filtered.0, StatusCode::OK);
+    assert!(filtered.2.contains("Show All Tournaments"));
+    assert!(filtered.2.contains("Audit Tournament"));
+    assert!(!filtered.2.contains("Complete Audit Tournament"));
+}
+
+#[tokio::test]
+async fn audit_round_create_derives_the_outround_label_and_blanks_ballot_scores() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = school(&pool, "Round Label University").await;
+    let event = tournament(&pool, "Round Label Invitational", campus).await;
+    let roster = speakers(&pool, campus).await;
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let mut fields = ballot(roster);
+    fields
+        .iter_mut()
+        .find(|(name, _)| name == "stage")
+        .unwrap()
+        .1 = "outround".into();
+    fields.extend([
+        ("outround_stage".into(), "8".into()),
+        ("canonical_round_name".into(), String::new()),
+        ("source_round_name".into(), String::new()),
+    ]);
+    let result = admin
+        .submit(
+            &app,
+            &format!("{AUDIT}/{event}/round/new/"),
+            &input_pairs(&fields),
+        )
+        .await;
+    assert_eq!(result.0, StatusCode::FOUND, "{}", result.2);
+    let round = round_id(&pool, event, 2).await;
+    let stored: (String, i64, String) = sqlx::query_as(
+        "SELECT round_label,CAST(elim_size AS BIGINT),metadata FROM core_round WHERE id=$1",
+    )
+    .bind(round)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((stored.0.as_str(), stored.1), ("Quarterfinal", 8));
+    assert_eq!(
+        serde_json::from_str::<Value>(&stored.2).unwrap()["round_label"],
+        "Quarterfinal"
+    );
+    let stats: (i64, i64) = sqlx::query_as("SELECT COUNT(*),COUNT(CASE WHEN speaks IS NOT NULL OR ranks IS NOT NULL OR debater_role IS NOT NULL THEN 1 END) FROM core_roundstats WHERE round_id=$1")
+        .bind(round).fetch_one(&pool).await.unwrap();
+    assert_eq!(stats, (4, 0));
 }

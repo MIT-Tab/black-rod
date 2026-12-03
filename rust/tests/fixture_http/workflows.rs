@@ -7,6 +7,8 @@ use sqlx::AnyPool;
 
 use crate::support::{self, Browser, cookie};
 
+use super::synthetic::assert_redirect_notices;
+
 #[tokio::test]
 async fn login_continuation_expiry_and_logout_follow_the_http_contract() {
     let (_directory, pool) = support::sqlite_fixture().await;
@@ -1269,10 +1271,21 @@ async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
             WHERE r.tournament_id=$1 AND r.round_number=1 ORDER BY m.debater_id LIMIT 1")
             .bind(event).bind(team).execute(&pool).await.unwrap();
     }
+    let cached = browser.get(&router, path).await;
+    assert_eq!(cached.0, StatusCode::OK);
+    assert_eq!(rankings(&cached.2), computed);
     let invalidated = browser
         .submit(&router, "/core/admin/elo-cache/invalidate/", &[])
         .await;
     assert_eq!(invalidated.0, StatusCode::FOUND);
+    assert_redirect_notices(
+        &router,
+        &browser,
+        &invalidated.1,
+        "/core/admin-tools/",
+        &["ELO cache invalidated successfully."],
+    )
+    .await;
     let filtered = browser.submit(&router, path, &controls).await;
     assert_eq!(filtered.0, StatusCode::OK);
     let filtered_rankings = rankings(&filtered.2);
@@ -1854,6 +1867,14 @@ async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
     .fetch_one(&pool)
     .await
     .unwrap();
+    assert_redirect_notices(
+        &router,
+        &browser,
+        &created.1,
+        "/core/admin-tools/",
+        &["Applied 1 amendment actions."],
+    )
+    .await;
     let audit = browser
         .get(
             &router,

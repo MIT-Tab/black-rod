@@ -14,7 +14,7 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | --- | --- | --- |
 | Six BP tournament types across 2025, 2026, and 2027, repeated saves and rebuilds, public contribution, and tournaments with only individual qualifications | `individual_bp_qualification_and_season_bonus` | [Season bonus and public standings][assertion-1] |
 | Team placements in five BP events qualify without a current-season club bonus | `placement_bp_autoquals_use_same_bonus_rule` | [Placement qualification][assertion-2] |
-| Both entry orders award one bonus; lowering a regular placement removes the bonus and retains BP qualification | `bp_qual_then_points_qual_awards_bonus_once` | [Points qualification and rebuild][assertion-3] |
+| Both entry orders award one bonus. Lowering a regular placement removes the bonus and retains BP qualification | `bp_qual_then_points_qual_awards_bonus_once` | [Points qualification and rebuild][assertion-3] |
 | A profile merge retains both individual sources and the single non-BP bonus | `later_non_bp_autoqual_earns_bonus_and_survives_merge` | [Profile merge and rebuild][assertion-4] |
 | Result entry stores and removes a recipient, prefills the form, shows recipients on the public detail, and rejects invalid recipients and tournament types | `normal_data_entry_saves_and_removes_individual_recipients`, `invalid_individual_entry_is_rejected`, `entry_form_and_detail_show_individual_recipients` | [Result entry and detail][assertion-5] |
 | Removing one individual source keeps the next source and the one bonus until the last source is removed | `removing_one_manual_source_keeps_other_source_of_same_type` | [Duplicate qualification sources][assertion-6] |
@@ -276,7 +276,7 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | Profile saves clear the stored regions without an outreach opt-in, and the outreach directory filters by region | `DebaterModelTest.region_is_cleared_when_outreach_disabled`, `DebaterModelTest.region_not_saved_without_opt_in`, `DebaterOutreachFilterTest.filter_by_region` | [Debater form, status and outreach][assertion-123] |
 | The profile allows a missing school and provides the canonical URL | `DebaterOutreachFilterTest.debater_without_school`, `DebaterOutreachFilterTest.debater_get_absolute_url` | [Serialization fixture][assertion-72] |
 | Tournament creation preserves the host, derives the first and repeated event names, and defaults to five rounds with support for custom round counts | `TournamentModelTest.tournament_creation`, `TournamentModelTest.tournament_custom_rounds`, `TournamentModelTest.tournament_name_suffix_logic` | [Tournament defaults and cutoffs][assertion-124], [Custom tournament rounds][assertion-125] |
-| Manual names override generated names. The archived case named without_host actually supplied a host; the native correction test also covers an absent host. | `TournamentModelTest.tournament_without_host`, `TournamentModelTest.tournament_manual_name_override` | [Tournament defaults and cutoffs][assertion-124], [Custom tournament rounds][assertion-125] |
+| Manual names override generated names. The archived case named without_host supplied a host. The native correction test also covers an absent host. | `TournamentModelTest.tournament_without_host`, `TournamentModelTest.tournament_manual_name_override` | [Tournament defaults and cutoffs][assertion-124], [Custom tournament rounds][assertion-125] |
 | Gender Minority and BIPOC events score qualification points, and finals autoqualification starts in 2025 | `TournamentModelTest.gm_and_bipoc_defaults`, `TournamentModelTest.gm_bipoc_autoqual_cutoff` | [Tournament defaults and cutoffs][assertion-124] |
 | The archived placeholder asserts a literal True. The native migration smoke test verifies that the test runner can initialize the schema. | `example_model` | [Schema initialization][assertion-126] |
 
@@ -292,7 +292,7 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | A saved round links both team rosters to its tournament and displays its label on the audit page | `TestRoundModel.round_creation`, `TestRoundModel.round_string_representation` | [Round storage and label][assertion-128] |
 | A video stores its tournament, roles, round and visibility, and renders a label with the event and round | `TestVideoModel.video_creation`, `TestVideoModel.video_string_representation` | [Video storage and access][assertion-86] |
 | Site settings persist and update one row per key. The native admin reports absence through an empty lookup and renders stored values as key and value. The archived fallback argument belonged to an unused Django accessor. | `TestSiteSettingModel.site_setting_creation`, `TestSiteSettingModel.site_setting_get_setting_method`, `TestSiteSettingModel.site_setting_set_setting_method`, `TestSiteSettingModel.site_setting_string_representation` | [Site setting lifecycle][assertion-129] |
-| Blank names use the model fallback; formatted profile creation stores a normalized name and its school | `TestModelEdgeCases.debater_name_with_empty_strings`, `TestModelEdgeCases.debater_save_method`, `model_field_validation` | [Blank name fallback][assertion-130], [Debater form, status and outreach][assertion-123], [School constraints and removal][assertion-122] |
+| Blank names use the model fallback. The profile creation form stores a normalized name and its school. | `TestModelEdgeCases.debater_name_with_empty_strings`, `TestModelEdgeCases.debater_save_method`, `model_field_validation` | [Blank name fallback][assertion-130], [Debater form, status and outreach][assertion-123], [School constraints and removal][assertion-122] |
 | The event keeps its stored season and renders the season range | `TestModelEdgeCases.tournament_season_display` | [Tournament defaults and cutoffs][assertion-124] |
 
 ### [test_model_coverage.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_model_coverage.py)
@@ -305,7 +305,7 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | Debater data retains status choices and school relations. Last-name-only records have a readable public name. | `AdditionalModelTest.debater_status_choices`, `AdditionalModelTest.debater_name_with_edge_cases`, `AdditionalModelTest.debater_school_relationship` | [Debater form, status and outreach][assertion-123], [Serialization fixture][assertion-72] |
 | Teams report one and two members, including partnerships across different schools | `AdditionalModelTest.team_methods_and_properties`, `AdditionalModelTest.team_with_single_debater`, `AdditionalModelTest.team_hybrid_detection` | [Team names and rosters][assertion-127], [Hybrid team profile][assertion-75] |
 | Video URLs, event and round labels, stored permissions, and authenticated access | `AdditionalModelTest.video_model_properties`, `AdditionalModelTest.video_permissions_and_access` | [Video storage and access][assertion-86] |
-| The editor stores both team and speaker placings and rejects a duplicate submission without losing existing results. The archive’s database uniqueness assertion caught any exception; neither baseline declares uniqueness for that placement tuple. | `AdditionalModelTest.result_models`, `AdditionalModelTest.model_unique_constraints` | [Persisted placements and duplicate rejection][assertion-131] |
+| The editor stores both team and speaker placings and rejects a duplicate submission without losing existing results. The archive caught all exceptions in its database uniqueness assertion. The native editor applies that placement rule when results are submitted. | `AdditionalModelTest.result_models`, `AdditionalModelTest.model_unique_constraints` | [Persisted placements and duplicate rejection][assertion-131] |
 | The admin can create and read a stored setting | `AdditionalModelTest.site_settings_model` | [Site setting lifecycle][assertion-129] |
 | School, tournament, debater, and team names are rendered. The directory orders schools and includes each matching record. | `AdditionalModelTest.model_str_representations`, `AdditionalModelTest.model_ordering` | [School constraints and removal][assertion-122], [Tournament defaults and cutoffs][assertion-124], [Debater form, status and outreach][assertion-123], [Team names and rosters][assertion-127], [School ordering][assertion-74] |
 
@@ -319,6 +319,49 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | Native save paths normalize debater data and preserve default school eligibility, varsity status, and five tournament rounds | `DatabaseTestCase.model_save_methods`, `DatabaseTestCase.model_defaults` | [School constraints and removal][assertion-122], [Debater form, status and outreach][assertion-123], [Tournament defaults and cutoffs][assertion-124] |
 | Stored school eligibility, roster school membership, and varsity or novice status can each select the proper records | `QueryTestCase.school_filtering`, `QueryTestCase.debater_filtering`, `QueryTestCase.related_queries` | [School constraints and removal][assertion-122], [Debater form, status and outreach][assertion-123] |
 
+### [test_admin_tools.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_tools.py)
+
+22 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Admin Tools exposes resolver controls and links to scheduling, short-name audits, ELO invalidation, amendment upload, suggestions, and cleanup | `AdminToolsViewTest.admin_tools_shows_synthetic_resolution_form` | [Admin Tools controls][assertion-132] |
+| Recomputing a selected season persists its club standings and offline or online qualifications | `AdminToolsViewTest.rankings_recompute_supports_coty_and_quals` | [Selected-season club rebuild][assertion-22], [Online qualification][assertion-23] |
+| Cleanup lists unused and isolated synthetic records and preserves externally linked, partial, or newly referenced records with deletion and skip notices | `AdminToolsViewTest.synthetic_cleanup_lists_direct_and_isolated_synthetic_entities`, `AdminToolsViewTest.synthetic_cleanup_deletes_selected_entities_and_rechecks_references` | [Cleanup candidates and deletion][assertion-133] |
+| A valid multipart amendment upload creates a round and ballot stats and shows its confirmation | `AdminToolsViewTest.round_amendment_upload_creates_round` | [Amendment upload and rollback][assertion-134] |
+| Canonical duplicate suggestions exclude synthetic profiles | `AdminToolsViewTest.merge_suggestions_builder_excludes_synthetic_debaters` | [Canonical-only duplicate suggestions][assertion-135] |
+| The page waits for Run and its selection limits debater and school matches, including abbreviated school names and acronyms | `AdminToolsViewTest.synthetic_resolution_suggestions_page_waits_for_run`, `AdminToolsViewTest.synthetic_resolution_suggestions_page_lists_scoped_debater_pair`, `AdminToolsViewTest.synthetic_resolution_suggestions_page_lists_scoped_school_pair`, `AdminToolsViewTest.synthetic_resolution_suggestions_page_matches_school_acronyms` | [Scoped suggestions and history][assertion-136] |
+| A scoped school search finds a canonical name outside the real 10,000-record recent slice | `AdminToolsViewTest.synthetic_resolution_suggestions_school_scope_uses_name_blocking_beyond_recent_slice` | [Older canonical name][assertion-137] |
+| Rejection is filtered on refresh. Accepting a debater or school match moves references and records the decision. | `AdminToolsViewTest.synthetic_resolution_suggestions_post_rejects_and_filters_pair`, `AdminToolsViewTest.synthetic_resolution_suggestions_post_resolves_debater`, `AdminToolsViewTest.synthetic_resolution_suggestions_post_resolves_school` | [Scoped suggestions and history][assertion-136] |
+| Both direct and suggested resolutions record replayable development amendments with the source, target, type, and reason | `AdminToolsViewTest.synthetic_resolution_suggestions_post_records_round_amendment`, `AdminToolsViewTest.synthetic_resolution_records_round_amendment_in_development` | [Recorded resolution actions][assertion-138] |
+| The development backfill recovers missing resolutions from matching audit logs and skips duplicate actions even when invoked concurrently | `AdminToolsViewTest.backfill_synthetic_resolution_actions_from_logs_adds_missing_actions` | [Backfill and duplicate recovery][assertion-139] |
+| ELO shows cached state until invalidation, then recalculates changed results and displays the confirmation | `AdminToolsViewTest.elo_cache_invalidation_clears_cached_dashboard_state` | [ELO cache and confirmation][assertion-140] |
+| Direct resolution keeps an unaffiliated teammate, moves the synthetic roster link to the canonical debater, and reports the outcome | `AdminToolsViewTest.synthetic_debater_resolution_restores_resolver_flow` | [Direct resolution and audit log][assertion-141] |
+| The resolver searches debaters, schools, and teams by text and by ID with explicit synthetic and canonical filtering | `AdminToolsViewTest.resolver_debater_autocomplete_supports_id_and_synthetic_filter`, `AdminToolsViewTest.resolver_school_autocomplete_supports_id_and_synthetic_filter`, `AdminToolsViewTest.resolver_team_autocomplete_supports_id_and_synthetic_filter` | [All three autocomplete endpoints][assertion-142] |
+
+### [test_admin_tournament_pipeline_audit.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_tournament_pipeline_audit.py)
+
+12 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Superusers see calculated prelim and elimination completeness for eligible tournaments, can select incomplete rows, and see provenance plus round and import actions in the detail | `TournamentPipelineAuditViewTest.superuser_can_view_completeness_rows`, `TournamentPipelineAuditViewTest.non_superuser_cannot_access`, `TournamentPipelineAuditViewTest.tournament_audit_detail_lists_rounds_and_modify_links`, `TournamentPipelineAuditViewTest.tournament_audit_detail_lists_linked_import_actions` | [Audit overview and detail][assertion-143] |
+| Creating a prelim with blank labels derives P2. Editing a ballot preserves names, updates the actual rosters and four imported aliases, and clears elimination scores. | `TournamentPipelineAuditViewTest.round_edit_updates_ballot_data`, `TournamentPipelineAuditViewTest.round_create_defaults_blank_canonical_name_from_stage_data` | [Round storage and label][assertion-128] |
+| An elimination stage derives its canonical label and clears supplied speech roles and scores | `TournamentPipelineAuditViewTest.round_create_defaults_blank_canonical_name_from_outround_stage` | [Outround creation][assertion-144] |
+| Development records create and delete actions with a stable import key and exports empty elimination scores | `TournamentPipelineAuditViewTest.round_create_records_amendment_json_in_development`, `TournamentPipelineAuditViewTest.outround_create_records_blank_stats_in_development`, `TournamentPipelineAuditViewTest.round_delete_view_deletes_round_and_records_amendment_in_development` | [Development round recording][assertion-145], [Import move and delete][assertion-146] |
+| Moving an import updates its tournament and linked round. Deletion removes its links, imported rounds, and stats. | `TournamentPipelineAuditViewTest.tournament_import_move_view_moves_import_and_rounds`, `TournamentPipelineAuditViewTest.tournament_import_delete_view_deletes_import_and_linked_rounds` | [Import move and delete][assertion-146] |
+
+### [test_admin.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_admin.py)
+
+12 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| School, debater, and tournament records have meaningful admin labels and expected editable fields. Search and filter results match name, eligibility, status, and school. | `AdminTestCase.model_string_representations_for_admin`, `AdminTestCase.admin_list_display_fields_exist`, `AdminTestCase.admin_search_fields_work`, `AdminTestCase.admin_filter_fields_work`, `model_verbose_names` | [Admin model lists and forms][assertion-147], [Tournament defaults and cutoffs][assertion-124] |
+| All seven imported models have working admin listings, and admins can find temporary synthetic debaters that the public directory hides | `AdminTestCase.new_models_are_registered_in_admin`, `AdminTestCase.debater_admin_includes_synthetic_temporary_rows` | [Admin model lists and forms][assertion-147] |
+| Visibility changes apply to linked people. Attaching a new profile keeps an existing hidden group, and the raw ID widget provides a searchable lookup. | `AdminTestCase.debater_admin_checkbox_sets_and_clears_hidden_status_for_linked_names`, `AdminTestCase.linking_a_profile_does_not_accidentally_unhide_the_group`, `AdminTestCase.hidden_debater_admin_uses_searchable_lookup_instead_of_full_dropdown` | [Grid visibility and lookup widget][assertion-148] |
+| The admin shows the tournament, both teams, round label and number, stat count, and imported result details | `AdminTestCase.round_admin_queryset_includes_stats_count_and_import_summary`, `AdminTestCase.round_admin_changelist_shows_round_context` | [Round list and import detail][assertion-149] |
+
 ## Archive inventory
 
 <details>
@@ -330,7 +373,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 | --- | ---: | --- |
 | [tests/browser/test_dark_theme.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/browser/test_dark_theme.py) | 2 | [browser.rs][rust-test-1] |
 | [tests/integration/test_admin_alias_suggestions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_alias_suggestions.py) | 4 | [people.rs][rust-test-2] |
-| [tests/integration/test_admin_tools.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_tools.py) | 22 | [synthetic.rs][rust-test-3], [site_admin.rs][rust-test-4], [tournament_audit.rs][rust-test-5] |
+| [tests/integration/test_admin_tools.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_tools.py) | 22 | [synthetic.rs][rust-test-3], [workflows.rs][rust-test-14], [people.rs][rust-test-2], [maintenance.rs][rust-test-28] |
 | [tests/integration/test_admin_tournament_pipeline_audit.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_admin_tournament_pipeline_audit.py) | 12 | [tournament_audit.rs][rust-test-5] |
 | [tests/integration/test_agent_corrections.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_agent_corrections.py) | 20 | [agent.rs][rust-test-6] |
 | [tests/integration/test_api_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_api_views.py) | 23 | [people.rs][rust-test-2], [editorial.rs][rust-test-7], [fixture_http.rs][rust-test-8], [query_budgets.rs][rust-test-9], [http.rs][rust-test-10] |
@@ -476,7 +519,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-10]: migrations.rs#L46
 [assertion-11]: fixture_http.rs#L436
 [assertion-12]: http.rs#L222
-[assertion-13]: fixture_http/workflows.rs#L11
+[assertion-13]: fixture_http/workflows.rs#L13
 [assertion-14]: fixture_http/people.rs#L397
 [assertion-15]: fixture_http/people.rs#L1154
 [assertion-16]: fixture_http/maintenance.rs#L377
@@ -592,6 +635,24 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-126]: migrations.rs#L17
 [assertion-127]: fixture_http/people.rs#L1769
 [assertion-128]: fixture_http/tournament_audit.rs#L186
-[assertion-129]: fixture_http/site_admin.rs#L487
+[assertion-129]: fixture_http/site_admin.rs#L775
 [assertion-130]: ../src/claims/edit/tests.rs#L13
-[assertion-131]: fixture_http/workflows.rs#L463
+[assertion-131]: fixture_http/workflows.rs#L465
+[assertion-132]: fixture_http/synthetic.rs#L118
+[assertion-133]: fixture_http/synthetic.rs#L668
+[assertion-134]: fixture_http/workflows.rs#L1799
+[assertion-135]: fixture_http/people.rs#L1368
+[assertion-136]: fixture_http/synthetic.rs#L278
+[assertion-137]: fixture_http/synthetic.rs#L246
+[assertion-138]: fixture_http/synthetic.rs#L546
+[assertion-139]: fixture_http/synthetic.rs#L565
+[assertion-140]: fixture_http/workflows.rs#L1169
+[assertion-141]: fixture_http/synthetic.rs#L439
+[assertion-142]: fixture_http/synthetic.rs#L176
+[assertion-143]: fixture_http/tournament_audit.rs#L568
+[assertion-144]: fixture_http/tournament_audit.rs#L712
+[assertion-145]: fixture_http/tournament_audit.rs#L500
+[assertion-146]: fixture_http/tournament_audit.rs#L405
+[assertion-147]: fixture_http/site_admin.rs#L395
+[assertion-148]: fixture_http/site_admin.rs#L642
+[assertion-149]: fixture_http/site_admin.rs#L545

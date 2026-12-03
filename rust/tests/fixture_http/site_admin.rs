@@ -392,6 +392,253 @@ async fn model_permissions_allow_staff_to_read_schools_and_prevent_mutation() {
 }
 
 #[tokio::test]
+async fn site_admin_searches_and_filters_records_and_exposes_registered_models() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let included = school(&pool, "Admin Field School").await;
+    let excluded = school(&pool, "Other School").await;
+    sqlx::query("UPDATE core_school SET included_in_oty=FALSE WHERE id=$1")
+        .bind(excluded)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let varsity = profile(&pool, "Searchable Versatile", included, None).await;
+    let novice = profile(&pool, "Another Novice", excluded, None).await;
+    let synthetic = profile(&pool, "Imported Synthetic", included, None).await;
+    sqlx::query("UPDATE core_debater SET status=0 WHERE id=$1")
+        .bind(novice)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET status=0,temporary=TRUE,synthetic=TRUE WHERE id=$1")
+        .bind(synthetic)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let event = tournament(&pool, "Temporary Event Name", included).await;
+    sqlx::query("UPDATE core_tournament SET name=$1,manual_name='' WHERE id=$2")
+        .bind("Admin Field School")
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = support::router(pool);
+    let (admin, _) = Browser::signin(&app, false, "/admin/").await;
+    let (status, _, index) = admin.get(&app, "/admin/").await;
+    assert_eq!(status, StatusCode::OK);
+    let doc = Html::parse_document(&index);
+    for (slug, label) in [
+        ("school", Some("Schools")),
+        ("debater", Some("Debaters")),
+        ("tournament", Some("Tournaments")),
+        ("debateralias", None),
+        ("importbatch", None),
+        ("tournamentimport", None),
+        ("importedroundmetadata", None),
+        ("importedroundjudge", None),
+        ("onlinequal", None),
+        ("taggedresource", None),
+    ] {
+        let path = format!("/admin/core/{slug}/");
+        let link = Selector::parse(&format!("#content-main th a[href='{path}']")).unwrap();
+        let text = doc
+            .select(&link)
+            .next()
+            .unwrap_or_else(|| panic!("missing {path}"))
+            .text()
+            .collect::<String>();
+        assert!(!text.trim().is_empty(), "{path}");
+        if let Some(label) = label {
+            assert!(text.trim().eq_ignore_ascii_case(label), "{path}: {text}");
+        }
+        assert_eq!(admin.get(&app, &path).await.0, StatusCode::OK, "{path}");
+    }
+    let school_change = format!("/admin/core/school/{included}/change/");
+    let debater_change = format!("/admin/core/debater/{varsity}/change/");
+    let event_change = format!("/admin/core/tournament/{event}/change/");
+    let school_filter =
+        format!("/admin/core/debater/?school__id__exact={included}&synthetic__exact=0");
+    for (path, expect, omit) in [
+        (
+            "/admin/core/school/?q=field",
+            "Admin Field School",
+            "Other School",
+        ),
+        (
+            "/admin/core/school/?q=School&included_in_oty__exact=1",
+            "Admin Field School",
+            "Other School",
+        ),
+        ("/admin/core/debater/?q=searchable", "Searchable", "Another"),
+        ("/admin/core/debater/?q=versatile", "Versatile", "Novice"),
+        (
+            "/admin/core/debater/?status__exact=1",
+            "Searchable",
+            "Another",
+        ),
+        (&school_filter, "Searchable", "Another"),
+        (
+            "/admin/core/debater/?synthetic__exact=1&temporary__exact=1",
+            "Synthetic",
+            "Searchable",
+        ),
+        (
+            "/admin/core/tournament/?q=field",
+            "Admin Field School",
+            "Temporary Event Name",
+        ),
+    ] {
+        let (status, _, html) = admin.get(&app, path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        let doc = Html::parse_document(&html);
+        let rows = Selector::parse("#result_list tbody tr").unwrap();
+        let mut rows = doc.select(&rows);
+        let row = rows
+            .next()
+            .unwrap_or_else(|| panic!("missing result for {path}"));
+        let text = row.text().collect::<String>();
+        assert!(
+            text.contains(expect) && !text.contains(omit),
+            "{path}: {text}"
+        );
+        assert!(
+            rows.next().is_none(),
+            "{path}: unexpected additional result"
+        );
+    }
+    for (path, label, fields) in [
+        (
+            school_change,
+            "Admin Field School",
+            &["name", "included_in_oty"][..],
+        ),
+        (
+            debater_change,
+            "Searchable Versatile",
+            &["first_name", "last_name", "school", "status"][..],
+        ),
+        (event_change, "Admin Field School", &["name", "host"][..]),
+    ] {
+        let (status, _, html) = admin.get(&app, &path).await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        let doc = Html::parse_document(&html);
+        let heading = Selector::parse("#content h2").unwrap();
+        assert!(
+            doc.select(&heading)
+                .any(|node| node.text().collect::<String>().contains(label)),
+            "{path} {label}"
+        );
+        for field in fields {
+            let field = Selector::parse(&format!(".form-row.field-{field}")).unwrap();
+            assert!(doc.select(&field).next().is_some(), "{path}: {field:?}");
+        }
+    }
+    assert_eq!(
+        support::send(&app, "GET", &format!("/core/debaters/{synthetic}"), &[], "")
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+}
+
+#[tokio::test]
+async fn round_admin_lists_the_tournament_sides_and_stat_count_and_shows_import_details() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = school(&pool, "Round Admin School").await;
+    let event = tournament(&pool, "Round Admin Invitational", campus).await;
+    let gov_debater = profile(&pool, "Pat Prime", campus, Some("2025")).await;
+    let opp_debater = profile(&pool, "Lee Opposition", campus, Some("2025")).await;
+    let mut rosters = Vec::new();
+    for (name, member) in [
+        ("Round Admin Gov", gov_debater),
+        ("Round Admin Opp", opp_debater),
+    ] {
+        let id = sqlx::query_scalar::<_, i64>(
+            "INSERT INTO core_team (name,short_name,synthetic)
+            VALUES ($1,'',FALSE) RETURNING CAST(id AS BIGINT)",
+        )
+        .bind(name)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+            .bind(id)
+            .bind(member)
+            .execute(&pool)
+            .await
+            .unwrap();
+        rosters.push(id);
+    }
+    let round = sqlx::query_scalar::<_,i64>("INSERT INTO core_round
+        (tournament_id,gov_id,opp_id,round_number,round_label,stage,elim_size,victor,import_key,import_origin,metadata)
+        VALUES ($1,$2,$3,3,'Quarterfinal','outround',8,1,'round-admin','forum_post','{}') RETURNING CAST(id AS BIGINT)")
+        .bind(event).bind(rosters[0]).bind(rosters[1]).fetch_one(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core_roundstats (debater_id,round_id,metadata,score_index,source_status,stage)
+        VALUES ($1,$3,'{}',1,'','outround'),($2,$3,'{}',1,'','outround')",
+    )
+    .bind(gov_debater)
+    .bind(opp_debater)
+    .bind(round)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_importedroundmetadata (round_id,raw_result_code,raw_outcome_text)
+        VALUES ($1,'2-1','Government won on a split decision.')",
+    )
+    .bind(round)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = support::router(pool);
+    let (admin, _) = Browser::signin(&app, false, "/admin/").await;
+    let result = admin.get(&app, "/admin/core/round/?q=Invitational").await;
+    assert_eq!(result.0, StatusCode::OK);
+    let doc = Html::parse_document(&result.2);
+    let rows = Selector::parse("#result_list tbody tr").unwrap();
+    let mut rows = doc.select(&rows);
+    let row = rows.next().expect("the imported round is listed");
+    assert!(rows.next().is_none());
+    for (field, expected) in [
+        ("tournament_name", "Round Admin Invitational"),
+        ("round_summary", "Quarterfinal (#3)"),
+        ("gov", "Round Admin Gov"),
+        ("opp", "Round Admin Opp"),
+        ("stats_count", "2"),
+    ] {
+        let cell = Selector::parse(&format!(".field-{field}")).unwrap();
+        assert_eq!(
+            row.select(&cell)
+                .next()
+                .unwrap()
+                .text()
+                .collect::<String>()
+                .trim(),
+            expected
+        );
+    }
+    let detail = admin
+        .get(&app, &format!("/admin/core/round/{round}/change/"))
+        .await;
+    assert_eq!(detail.0, StatusCode::OK);
+    let doc = Html::parse_document(&detail.2);
+    let summary = Selector::parse(".form-row.field-imported_metadata_summary").unwrap();
+    let text = doc
+        .select(&summary)
+        .next()
+        .unwrap()
+        .text()
+        .collect::<String>();
+    assert!(text.contains("Result code: 2-1"), "{text}");
+    assert!(
+        text.contains("Government won on a split decision."),
+        "{text}"
+    );
+}
+
+#[tokio::test]
 async fn debater_admin_updates_grid_visibility_across_linked_names() {
     let (_directory, pool) = support::sqlite_fixture().await;
     support::create_staff(&pool).await;
@@ -458,6 +705,47 @@ async fn debater_admin_updates_grid_visibility_across_linked_names() {
     let markup = Html::parse_document(&lookup_widget.2);
     let raw_id = Selector::parse("input[name='debater'].vForeignKeyRawIdAdminField").unwrap();
     assert!(markup.select(&raw_id).next().is_some());
+    let lookup = Selector::parse("a.related-lookup#lookup_id_debater").unwrap();
+    assert!(markup.select(&lookup).next().is_some());
+    let dropdown = Selector::parse("select[name='debater']").unwrap();
+    assert!(markup.select(&dropdown).next().is_none());
+
+    let newcomer = sqlx::query_scalar::<_,i64>("INSERT INTO core_debater
+        (first_name,last_name,status,dino_judge_contact_opt_in,dino_to_contact_opt_in,region,temporary,elo_manual_opt,synthetic)
+        VALUES ('CoverageNew','GridFixture',1,FALSE,FALSE,'[]',FALSE,'',FALSE) RETURNING CAST(id AS BIGINT)")
+        .fetch_one(&pool).await.unwrap();
+    let new_path = format!("/admin/core/debater/{newcomer}/change/");
+    let attached = admin
+        .submit(
+            &app,
+            &new_path,
+            &[
+                ("first_name", "CoverageNew"),
+                ("last_name", "GridFixture"),
+                ("status", "1"),
+                ("alias_group", &group_value),
+            ],
+        )
+        .await;
+    assert_eq!(attached.0, StatusCode::FOUND);
+    let (status, _, attached_page) = admin.get(&app, &new_path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        Html::parse_document(&attached_page)
+            .select(&checked)
+            .next()
+            .is_some()
+    );
+    let hidden_ids = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(h.debater_id AS BIGINT)
+        FROM core_immaculategridhiddendebater h JOIN core_debater d ON d.id=h.debater_id
+        WHERE d.alias_group_id=$1 ORDER BY h.debater_id",
+    )
+    .bind(group)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(hidden_ids, [hidden]);
 
     let cleared = admin
         .submit(
