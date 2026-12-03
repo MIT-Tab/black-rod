@@ -656,6 +656,41 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | Replacing a team or speaker award preserves who it is hidden from. Normal ranking rebuilds yield the same points before and after restoring public display. | `tournament_data_entry_preserves_visibility_after_replacing_results`, `hidden_results_still_count_towards_rankings` | [Result replacement and rankings][assertion-189] |
 | A canonical merge reassigns both kinds of visibility settings to the retained debater, and undo reinstates them for the original record | `debater_merge_preserves_visibility` | [Merge and undo keep visibility settings][assertion-161] |
 
+### [test_api_data_handler.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_api_data_handler.py)
+
+19 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Import setup keeps the normalized source URL through review. The consolidated snapshot endpoint also supports sources mounted under an explicit path. | `set_api_url_normalizes_and_persists` | [Result setup and row fragments][assertion-188], [Source URL normalization][assertion-214] |
+| The snapshot client handles a forbidden response and a timeout as source unavailability, accepts a valid JSON snapshot, and rejects an empty response. The archive mocked separate API calls and displayed upstream error text. | `validate_api_connection_handles_api_error`, `validate_api_connection_handles_timeout`, `make_api_request_returns_json`, `make_api_request_handles_empty_payload` | [Snapshot request handling][assertion-214] |
+| Review stages new schools and profiles, leaves existing school names intact, matches school IDs and aliases, and resolves matching older profiles when constructing the saved review | `get_new_schools_filters_existing`, `get_new_debaters_maps_by_id_and_name`, `get_new_debaters_keeps_old_matches` | [Corrected result and ballot import][assertion-190], [Staging, identity linking, and scoped cleanup][assertion-215] |
+| Roster and speaker entries read external debater identifiers and use staged or existing local IDs as appropriate. A direct local ID takes precedence and unresolved entries are skipped. | `get_teams_from_api_detects_debater_id`, `get_speakers_from_api_detects_debater_id`, `find_debater_from_ref_prefers_direct_ids`, `find_debater_from_ref_supports_debater_id`, `find_debater_from_ref_uses_cached_mapping`, `find_debater_from_ref_rejects_invalid_data` | [Corrected result and ballot import][assertion-190], [Staging, identity linking, and scoped cleanup][assertion-215] |
+| The source snapshot retains the teams, novice, and varsity counts, and saving review updates the applicable tournament counts | `get_debater_counts_from_api` | [Source counts][assertion-214], [Corrected result and ballot import][assertion-190] |
+| Review creates temporary school and debater rows, persists approved records and their affiliations, and reuses the same local IDs when reopening the snapshot. Rust reads inserted row IDs directly from the database. | `create_schools_from_data_returns_queryset`, `create_debaters_from_data_persists_and_maps`, `link_tournament_debater_updates_session`, `create_debaters_uses_lookup_when_bulk_create_drops_ids` | [Staging, identity linking, and scoped cleanup][assertion-215] |
+
+### [test_results_import_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_results_import_view.py)
+
+16 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The archived global cleanup helpers were unused by the application. Native review discards only submitted provisional items, preserves unrelated data, and enforces limits on the number of submitted forms. | `cleanup_temporary_debaters_removes_only_unreferenced`, `cleanup_temporary_debaters_aborts_on_large_delete`, `cleanup_temporary_schools_respects_debaters`, `cleanup_temporary_schools_aborts_on_large_delete` | [Staging, identity linking, and scoped cleanup][assertion-215], [Review form count limits][assertion-216] |
+| Review stages missing rows and reuses existing identities. Pending schools have source lookups and pending profiles appear in results through their external IDs. | `seed_temporary_schools_creates_and_links`, `seed_temporary_schools_reuses_existing`, `seed_temporary_debaters_creates_and_links`, `seed_temporary_debaters_reuses_existing_match` | [Corrected result and ballot import][assertion-190], [Staging, identity linking, and scoped cleanup][assertion-215] |
+| Team and speaker forms skip unresolved awards and prefill positions and scoring. The live setup uses all available categories from a source. A submitted tie remains attached to its award. | `build_team_initial_skips_incomplete_entries`, `build_speaker_initial_skips_missing_speakers`, `build_api_initial_only_uses_selected_tabs` | [Result setup and row fragments][assertion-188], [Corrected result and ballot import][assertion-190], [Staging, identity linking, and scoped cleanup][assertion-215] |
+| Saving review updates valid counts and preserves stored counts when the supplied values are negative. The save requires both identity management forms. | `update_tournament_counts_from_api_updates_expected_fields`, `update_tournament_counts_from_api_ignores_negative_values`, `forms_valid_rejects_api_mode_post_without_school_debater_management_forms` | [Corrected result and ballot import][assertion-190] |
+| A blank school row is ignored, and a missing name defaults to the supplied server name | `resolve_schools_skips_blank_import_rows`, `resolve_schools_uses_server_name_fallback_for_blank_name` | [Corrected result and ballot import][assertion-190] |
+
+### [test_import_management.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_import_management.py)
+
+7 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The archive counts helper was unused by result entry. The native import uses the counts supplied by the snapshot and stores the tournament’s team and novice totals. | `ImportManagementHelpersTests.getters_and_counters` | [Snapshot counts][assertion-214], [Corrected result and ballot import][assertion-190] |
+| External IDs and school aliases match their local records. The operator can approve new schools and profile affiliations or link pending rows to existing records, and results are saved against the resolved roster. | `ImportManagementHelpersTests.clean_keys_and_lookup_school`, `ImportManagementMutationTests.create_schools_handles_links_and_creates`, `ImportManagementMutationTests.create_debaters_creates_and_links_records`, `ImportManagementMutationTests.create_teams_still_works` | [Corrected result and ballot import][assertion-190], [Staging, identity linking, and scoped cleanup][assertion-215] |
+| Result entry replaces previously stored speaker and team placements with the submitted awards and rebuilds the eligible rankings | `ImportManagementMutationTests.create_speaker_awards_resets_and_updates`, `ImportManagementMutationTests.create_team_awards_resets_results` | [Placement replacement and rankings][assertion-189], [Persisted placements and duplicate rejection][assertion-131] |
+
 ## Archive inventory
 
 <details>
@@ -992,9 +1027,9 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-187]: fixture_http/workflows.rs#L1096
 [assertion-188]: fixture_http/results_review.rs#L96
 [assertion-189]: fixture_http/results_review.rs#L251
-[assertion-190]: fixture_http/results_review.rs#L513
-[assertion-191]: ../src/tournament_import/source/tests.rs#L63
-[assertion-192]: ../src/tournament_import/source/tests.rs#L152
+[assertion-190]: fixture_http/results_review.rs#L729
+[assertion-191]: ../src/tournament_import/source/tests.rs#L66
+[assertion-192]: ../src/tournament_import/source/tests.rs#L155
 [assertion-193]: fixture_http/results_review.rs#L191
 [assertion-194]: query_budgets.rs#L235
 [assertion-195]: query_budgets.rs#L366
@@ -1016,3 +1051,6 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-211]: fixture_http/workflows.rs#L264
 [assertion-212]: fixture_http/workflows.rs#L405
 [assertion-213]: fixture_http/site_admin.rs#L16
+[assertion-214]: ../src/tournament_import/source/tests.rs#L10
+[assertion-215]: fixture_http/results_review.rs#L513
+[assertion-216]: ../src/tournament_import/results/forms/tests.rs#L4

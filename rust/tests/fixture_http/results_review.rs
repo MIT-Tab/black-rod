@@ -510,6 +510,222 @@ async fn result_entry_prefills_all_five_panels_and_preserves_historical_awards()
 }
 
 #[tokio::test]
+async fn result_review_resolves_historical_school_aliases_and_discards_only_selected_rows() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = school(&pool, "Canonical Campus").await;
+    let older = profile(&pool, "Historical Speaker", campus, Some("2018")).await;
+    let opponent = profile(&pool, "Current Opponent", campus, Some("2025")).await;
+    let unrelated_school = school(&pool, "Unrelated Temporary School").await;
+    let unrelated_person = profile(&pool, "Unrelated Temporary", unrelated_school, None).await;
+    sqlx::query("UPDATE core_school SET temporary=TRUE WHERE id=$1")
+        .bind(unrelated_school)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET temporary=TRUE WHERE id=$1")
+        .bind(unrelated_person)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_schoollookup (server_name,school_id) VALUES ('Historical Campus',$1)",
+    )
+    .bind(campus)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let event = tournament(&pool, "Staged Identity Open", campus).await;
+    let event_id = event.to_string();
+    let source = ImportSource::serve(json!({
+        "schema_version":1,"tournament":{"name":"Staged Identity Open"},"import_ready":true,
+        "new_schools":["Canonical Campus","New Source School","Discarded Source School"],
+        "new_debater_data":[
+            {"id":41,"name":"Historical Speaker","school_id":-1,"school_name":"Historical Campus"},
+            {"id":42,"name":"New Partner","school_id":-1,"school_name":"New Source School"},
+            {"id":43,"name":"Unknown Affiliation","school_id":-1,"school_name":"Unlisted"},
+            {"id":44,"name":"Discarded Debater","school_id":-1,"school_name":"Discarded Source School"},
+            {"id":46,"name":"Unmatched Registration","school_id":campus},
+        ],
+        "varsity_team_placements":[[{"id":41},{"id":42}]],
+        "varsity_speaker_awards":[{"debater_id":41}],
+        "novice_team_placements":[],"novice_speaker_awards":[{"debater_id":46}],"non_placing_teams":[],"debater_counts":{},
+        "bundle":{
+            "schema_version":1,"source":"mit_tab_black_rod_bundle","schools":[],
+            "debaters":[{"id":41,"name":"Historical Speaker"},{"id":45,"name":"Current Opponent","apda_id":opponent}],
+            "rounds":[{
+                "import_key":"staged-review-ballot","round_number":1,"stage":"prelim","victor":1,
+                "gov":{"debater_ids":[41],"source_names":["Historical Speaker"]},
+                "opp":{"debater_ids":[45],"source_names":["Current Opponent"]},
+            }],
+        },
+    })).await;
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let setup = admin
+        .submit(
+            &app,
+            SETUP,
+            &[("tournament", &event_id), ("api_url", &source.address)],
+        )
+        .await;
+    assert_eq!(setup.0, StatusCode::FOUND);
+    let opened = admin
+        .get(&app, setup.1[header::LOCATION].to_str().unwrap())
+        .await;
+    assert_eq!(opened.0, StatusCode::FOUND, "{}", opened.2);
+    let review = opened.1[header::LOCATION].to_str().unwrap();
+    let (status, _, page) = admin.get(&app, review).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(field(&page, "schools-INITIAL_FORMS"), "2");
+    assert_eq!(field(&page, "debaters-INITIAL_FORMS"), "4");
+    assert_eq!(
+        field(&page, "varsity_teams-0-debater_one"),
+        older.to_string()
+    );
+    assert_eq!(
+        field(&page, "varsity_speakers-0-speaker"),
+        older.to_string()
+    );
+    let staged: Vec<(i64, String, Option<i64>)> = sqlx::query_as(
+        "SELECT CAST(id AS BIGINT),first_name,CAST(school_id AS BIGINT)
+         FROM core_debater WHERE temporary AND id<>$1 ORDER BY id",
+    )
+    .bind(unrelated_person)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let [
+        (partner, new_name, Some(new_school)),
+        (unknown, unknown_name, None),
+        (discarded, discarded_name, Some(discarded_school)),
+        (unmatched, unmatched_name, Some(unmatched_school)),
+    ] = staged.as_slice()
+    else {
+        panic!("unexpected staged debaters: {staged:?}");
+    };
+    assert_eq!(
+        (
+            new_name.as_str(),
+            unknown_name.as_str(),
+            discarded_name.as_str(),
+            unmatched_name.as_str()
+        ),
+        ("New", "Unknown", "Discarded", "Unmatched")
+    );
+    assert_eq!(*unmatched_school, campus);
+    assert_eq!(
+        field(&page, "varsity_teams-0-debater_two"),
+        partner.to_string()
+    );
+    assert_eq!(
+        field(&page, "novice_speakers-0-speaker"),
+        unmatched.to_string()
+    );
+    let reopened = admin.get(&app, review).await;
+    assert_eq!(
+        field(&reopened.2, "varsity_teams-0-debater_two"),
+        partner.to_string()
+    );
+    assert_eq!(source.request_count(), 1);
+
+    let token = &query(review)["review"];
+    let mut fields = BTreeMap::from([
+        ("tournament".to_owned(), event_id),
+        ("api_url".into(), source.address.clone()),
+        ("review".into(), token.clone()),
+        ("schools-0-id".into(), new_school.to_string()),
+        ("schools-0-name".into(), "Confirmed Source School".into()),
+        ("schools-1-id".into(), discarded_school.to_string()),
+        ("schools-1-DELETE".into(), "on".into()),
+        ("debaters-0-id".into(), partner.to_string()),
+        ("debaters-0-first_name".into(), "New".into()),
+        ("debaters-0-last_name".into(), "Partner".into()),
+        ("debaters-0-school".into(), new_school.to_string()),
+        ("debaters-1-id".into(), unknown.to_string()),
+        ("debaters-1-DELETE".into(), "on".into()),
+        ("debaters-2-id".into(), discarded.to_string()),
+        ("debaters-2-DELETE".into(), "on".into()),
+        ("debaters-3-id".into(), unmatched.to_string()),
+        ("debaters-3-first_name".into(), "Unmatched".into()),
+        ("debaters-3-last_name".into(), "Registration".into()),
+        ("debaters-3-school".into(), campus.to_string()),
+        ("debaters-3-existing_debater".into(), opponent.to_string()),
+        ("varsity_teams-0-debater_one".into(), older.to_string()),
+        ("varsity_teams-0-debater_two".into(), partner.to_string()),
+        ("varsity_speakers-0-speaker".into(), older.to_string()),
+        ("varsity_speakers-0-tie".into(), "on".into()),
+        ("novice_speakers-0-speaker".into(), unmatched.to_string()),
+    ]);
+    for (tab, count) in [
+        ("schools", "2"),
+        ("debaters", "4"),
+        ("varsity_teams", "1"),
+        ("varsity_speakers", "1"),
+        ("novice_teams", "0"),
+        ("novice_speakers", "1"),
+        ("unplaced_teams", "0"),
+    ] {
+        for form in ["TOTAL_FORMS", "INITIAL_FORMS"] {
+            fields.insert(format!("{tab}-{form}"), count.into());
+        }
+    }
+    let inputs = fields
+        .iter()
+        .map(|(key, value)| (key.as_str(), value.as_str()))
+        .collect::<Vec<_>>();
+    let saved = admin.submit(&app, ENTRY, &inputs).await;
+    assert_eq!(saved.0, StatusCode::FOUND, "{}", saved.2);
+    assert_eq!(source.request_count(), 1);
+    let schools: Vec<(i64, String, i64, i64)> = sqlx::query_as(
+        "SELECT CAST(id AS BIGINT),name,CAST(temporary AS BIGINT),CAST(included_in_oty AS BIGINT)
+         FROM core_school ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        schools,
+        [
+            (campus, "Canonical Campus".into(), 0, 1),
+            (unrelated_school, "Unrelated Temporary School".into(), 1, 1),
+            (*new_school, "Confirmed Source School".into(), 0, 0),
+        ]
+    );
+    let people: Vec<(i64, i64)> = sqlx::query_as(
+        "SELECT CAST(id AS BIGINT),CAST(temporary AS BIGINT) FROM core_debater ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        people,
+        [
+            (older, 0),
+            (opponent, 0),
+            (unrelated_person, 1),
+            (*partner, 0)
+        ]
+    );
+    let tied_winner: i64 = sqlx::query_scalar(
+        "SELECT CAST(debater_id AS BIGINT) FROM core_speakerresult WHERE tournament_id=$1 AND tie",
+    )
+    .bind(event)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(tied_winner, older);
+    let novice: i64 = sqlx::query_scalar(
+        "SELECT CAST(debater_id AS BIGINT) FROM core_speakerresult WHERE tournament_id=$1 AND type_of_place=0",
+    )
+    .bind(event)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(novice, opponent);
+}
+
+#[tokio::test]
 async fn result_review_reconciles_school_and_debater_ids_before_importing_awards_and_rounds() {
     for roster_size in [None, Some(0), Some(1)] {
         review_corrected_result(roster_size).await;

@@ -23,7 +23,7 @@ async fn import_snapshot_validates_the_source_response_and_times_out() {
                         "schema_version":1,
                         "tournament":{"name":"City Invitational"},
                         "import_ready":false,
-                        "debater_counts":{"teams":24,"novice":12}
+                        "debater_counts":{"teams":24,"novice":12,"varsity":36}
                     });
                     for key in RESULT_KEYS {
                         data[key] = json!([]);
@@ -47,7 +47,10 @@ async fn import_snapshot_validates_the_source_response_and_times_out() {
     assert_eq!(url, format!("{base}/valid"));
     assert_eq!(snapshot["source_url"], url);
     assert_eq!(snapshot["tournament"]["name"], "City Invitational");
-    assert_eq!(snapshot["debater_counts"], json!({"teams":24,"novice":12}));
+    assert_eq!(
+        snapshot["debater_counts"],
+        json!({"teams":24,"novice":12,"varsity":36})
+    );
     for (scenario, expected) in [
         ("forbidden", "The tournament import source is unavailable."),
         ("empty", "Unsupported tournament import snapshot"),
