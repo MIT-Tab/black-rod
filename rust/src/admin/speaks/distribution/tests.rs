@@ -6,7 +6,7 @@ fn an_empty_round_distribution_has_no_mean_correspondence_or_chart() {
     assert!(samples.finish("2026", 0).is_none());
     let summary = summary("All records", &[]);
     assert_eq!(summary["sample_size"], 0);
-    assert!(summary["mean"].is_null());
+    assert!(summary.get("mean").unwrap().is_null());
     let correspondence = correspondence(&[]);
     assert!(correspondence.is_empty());
     assert!(chart(&correspondence).is_null());

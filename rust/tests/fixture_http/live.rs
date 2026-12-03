@@ -259,6 +259,17 @@ async fn a_live_result_can_add_a_club_bonus_to_an_already_bp_qualified_debater()
 
     let base = live_page(&support::router(pool.clone())).await;
     assert!(live_markers(&base, "coty").is_empty());
+    let base = Html::parse_document(&base);
+    let school_total = Selector::parse("#coty tbody tr:first-child td:nth-child(3)").unwrap();
+    assert!(
+        base.select(&school_total)
+            .any(|total| total.text().collect::<String>().trim() == "10")
+    );
+    let person = Selector::parse("#coty .short-row > b").unwrap();
+    assert!(
+        base.select(&person)
+            .any(|name| name.text().collect::<String>().contains("Fixture Albright"))
+    );
 
     let mut payload = event.payload(true);
     payload["tournament"]["num_teams"] = json!(72);
@@ -275,7 +286,6 @@ async fn a_live_result_can_add_a_club_bonus_to_an_already_bp_qualified_debater()
         page.select(&team_total)
             .any(|total| total.text().collect::<String>() == "19.5")
     );
-    let person = Selector::parse("#coty .short-row > b").unwrap();
     let name = page.select(&person).next().unwrap();
     assert!(name.text().collect::<String>().contains("Fixture Albright"));
     let points = Selector::parse("#coty .short-row > mark").unwrap();
