@@ -19,6 +19,9 @@ use tokio::sync::Mutex;
 
 use crate::{ApiError, AppState, flash, login, session, team_profile::read_transaction, web};
 
+#[cfg(test)]
+mod tests;
+
 use super::{
     PATH, failed,
     graph::{Graph, People, pairs},

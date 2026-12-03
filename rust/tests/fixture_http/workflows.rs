@@ -812,7 +812,13 @@ async fn scheduling_workspace_uploads_versioned_inputs_and_retains_browser_outpu
     use std::fmt::Write;
 
     let (_directory, pool) = support::sqlite_fixture().await;
-    support::create_staff(&pool).await;
+    let operator = support::create_staff(&pool).await;
+    let ordinary = support::create_user(&pool, "scheduling-ordinary").await;
+    sqlx::query("UPDATE core_user SET is_staff=TRUE WHERE id=$1")
+        .bind(ordinary)
+        .execute(&pool)
+        .await
+        .unwrap();
     let router = support::router(pool.clone());
     let (browser, _) = Browser::signin(&router, false, "/").await;
     let dashboard = "/core/admin/scheduling/";
@@ -822,7 +828,21 @@ async fn scheduling_workspace_uploads_versioned_inputs_and_retains_browser_outpu
         support::send(&router, "GET", data_url, &[], "").await.0,
         StatusCode::FOUND
     );
-    assert_eq!(browser.get(&router, dashboard).await.0, StatusCode::OK);
+    let (staff, _) = Browser::signin_as(&router, "scheduling-ordinary", false, "/").await;
+    assert_eq!(staff.get(&router, dashboard).await.0, StatusCode::FORBIDDEN);
+    let (status, _, page) = browser.get(&router, dashboard).await;
+    assert_eq!(status, StatusCode::OK);
+    for label in [
+        "Scheduling Workspace",
+        "Config and Instructions",
+        "Scheduling Runs",
+        "Run Scheduler In Browser",
+        "Central school on 2-tournament weekend",
+        "workspace-data",
+        "save-browser-run",
+    ] {
+        assert!(page.contains(label), "{label}");
+    }
     let previous = sqlx::query_scalar::<_, i64>(
         "SELECT CAST(version AS BIGINT) FROM core_schedulerworkspace WHERE name='default'",
     )
@@ -872,7 +892,11 @@ async fn scheduling_workspace_uploads_versioned_inputs_and_retains_browser_outpu
     assert_eq!(snapshot["workspace"]["summary"]["date_count"], 2);
     assert_eq!(snapshot["workspace"]["summary"]["active_date_count"], 2);
     assert_eq!(snapshot["workspace"]["summary"]["scenario_count"], 1);
+    assert_eq!(snapshot["success"], true);
     assert_eq!(snapshot["workspace"]["schools_filename"], "schools.csv");
+    assert_eq!(snapshot["workspace"]["dates_filename"], "dates.csv");
+    assert_eq!(snapshot["workspace"]["schools_csv"], schools);
+    assert_eq!(snapshot["workspace"]["dates_csv"], dates);
     assert_eq!(
         snapshot["workspace"]["settings"]["central_on_two_tournament_weekend_penalty"],
         0
@@ -906,7 +930,17 @@ async fn scheduling_workspace_uploads_versioned_inputs_and_retains_browser_outpu
     let (status, _, body) = save(run.to_string()).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     let saved: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(saved["success"], true);
     let id = saved["run_id"].as_i64().unwrap();
+    let stored: (String, i64, i64) = sqlx::query_as(
+        "SELECT status,CAST(created_by_id AS BIGINT),CAST(json_extract(result,'$.best_seed') AS BIGINT)
+         FROM core_schedulingrun WHERE id=$1",
+    )
+    .bind(id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored, ("completed".into(), operator, 7));
     let (status, headers, body) = browser
         .get(
             &router,
@@ -2314,6 +2348,14 @@ async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
         support::send(&router, "GET", path, &[], "").await.0,
         StatusCode::FOUND
     );
+    let wrong_extension =
+        upload_round_amendment_file(&router, &browser, "rounds.txt", json!({})).await;
+    assert_eq!(wrong_extension.0, StatusCode::OK);
+    assert!(
+        wrong_extension
+            .2
+            .contains("Please upload a .json amendment file.")
+    );
     let upload = async |document: Value| upload_round_amendments(&router, &browser, document).await;
     let key = "native-fixture-round-amendment";
     let stats = json!([
@@ -2487,9 +2529,18 @@ pub(super) async fn upload_round_amendments(
     browser: &Browser,
     document: Value,
 ) -> (StatusCode, HeaderMap, String) {
+    upload_round_amendment_file(router, browser, "rounds.json", document).await
+}
+
+async fn upload_round_amendment_file(
+    router: &Router,
+    browser: &Browser,
+    filename: &str,
+    document: Value,
+) -> (StatusCode, HeaderMap, String) {
     let form = format!(
         "--fixture\r\nContent-Disposition: form-data; name=\"csrfmiddlewaretoken\"\r\n\r\n{}\r\n\
-         --fixture\r\nContent-Disposition: form-data; name=\"amendment_file\"; filename=\"rounds.json\"\r\n\
+         --fixture\r\nContent-Disposition: form-data; name=\"amendment_file\"; filename=\"{filename}\"\r\n\
          Content-Type: application/json\r\n\r\n{document}\r\n--fixture--\r\n",
         browser.csrf
     );

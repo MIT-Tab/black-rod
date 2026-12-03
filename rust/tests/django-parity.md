@@ -739,6 +739,95 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | A public tournament detail displays the saved name and the posted placements in each division | `TournamentViewsTest.tournament_detail_view`, `TournamentViewsTest.tournament_view_with_results` | [Detail after creating a tournament][assertion-221], [Saved tournament awards][assertion-80] |
 | The public tournament details show individual qualification recipients | `TournamentViewsTest.tournament_with_qualifications` | [Tournament qualification display][assertion-5] |
 
+### [test_scheduling_dashboard.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_scheduling_dashboard.py)
+
+8 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The scheduling dashboard requires a superuser and exposes its configuration, browser-run, and history controls | `SchedulingDashboardViewTest.superuser_can_access_dashboard`, `SchedulingDashboardViewTest.non_superuser_cannot_access_dashboard` | [Scheduler permissions, snapshots, and run history][assertion-222] |
+| Uploading both CSV inputs persists the original filenames and content. The workspace endpoint returns the saved version, settings, and parsed summary. | `SchedulingDashboardViewTest.upload_csvs_saves_workspace`, `SchedulingDashboardViewTest.workspace_data_endpoint_returns_saved_snapshot` | [Scheduler permissions, snapshots, and run history][assertion-222] |
+| Uploading either CSV first retains the partial workspace. Stale writes leave the newer version intact. | `SchedulingDashboardViewTest.uploading_schools_first_saves_without_dates_validation`, `SchedulingDashboardViewTest.uploading_dates_first_saves_without_schools_validation`, `SchedulingDashboardViewTest.stale_save_is_rejected` | [Partial uploads and version conflicts][assertion-223], [Scheduler permissions, snapshots, and run history][assertion-222] |
+| A browser run stores the actor, completion status, best seed, and downloadable output for the active workspace version | `SchedulingDashboardViewTest.save_browser_run_creates_history_entry` | [Scheduler permissions, snapshots, and run history][assertion-222] |
+
+### [test_scheduler_service.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_scheduler_service.py)
+
+2 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Default settings include the central-school two-tournament penalty. The workspace summary counts schools, dates, active dates, and scenarios. | `SchedulerServiceTest.default_settings_include_central_two_tournament_penalty`, `SchedulerServiceTest.summarize_scheduler_inputs_counts_rows` | [Scheduler permissions, snapshots, and run history][assertion-222] |
+
+### [test_partnership_paths.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_partnership_paths.py)
+
+6 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Paths collapse linked identities, deduplicate alternatives, return the shortest five, and keep a single endpoint for linked representations of the same person | `paths_are_ranked_and_deduplicated_across_aliases` | [Public routes and eligible paths][assertion-224] |
+| Ranked paths can share intermediate vertices and include longer loopless alternatives | `paths_can_share_vertices_and_include_longer_alternatives` | [Ranked loopless paths][assertion-225] |
+| Synthetic teams, synthetic or temporary profiles, and hidden team awards cannot create public edges | `synthetic_teams_and_profiles_do_not_connect_debaters`, `redacted_partnership_and_temporary_profile_are_excluded` | [Public routes and eligible paths][assertion-224] |
+| The public path page offers the Fun navigation and validates selected debaters. Autocomplete puts the exact full name ahead of prefixes and reversed names. | `partnership_paths_page_and_fun_menu_are_public`, `partnership_autocomplete_prioritizes_exact_full_name` | [Public routes and eligible paths][assertion-224] |
+
+### [test_partnership_network.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_partnership_network.py)
+
+5 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The graph combines linked profiles, deduplicates attendance across results and rounds, and applies season, affiliation, and attendance filters | `network_deduplicates_tournaments_and_combines_filters` | [Network filters and axis values][assertion-226] |
+| Unrecorded pairings appear in an unfiltered graph, while season filters require eligible participation and synthetic teams are excluded | `network_keeps_unrecorded_partners_but_respects_season_and_synthetic_teams` | [Public routes and eligible paths][assertion-224] |
+| The public graph validates filtering and endpoint choices, and the path endpoint collapses aliases and respects its filtered graph | `network_is_public_and_validates_filters`, `network_paths_follow_filters_and_aliases` | [Network filters and axis values][assertion-226], [Public routes and eligible paths][assertion-224] |
+| Axis values aggregate seasons of qualification and points across linked profiles, preserve the overall career bounds, and reflect the selected seasons | `axis_values_aggregate_aliases_and_respect_seasons` | [Network filters and axis values][assertion-226] |
+
+### [test_partnership_stats.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_partnership_stats.py)
+
+5 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Shortest distances retain every diameter tie and count cumulative reach, including disconnected components | `distances_include_all_diameter_ties_and_count_cumulative_reach` | [Diameter and cumulative reach][assertion-227] |
+| Shared, three-hop, and four-hop leaderboards count distinct paths without revisiting a debater | `interconnection_counts_distinct_paths_without_revisiting_debaters` | [Distinct paths by hop count][assertion-228] |
+| The dashboard defers calculations to the fragment endpoint, serves a cached fragment, and signals when another request is already computing it | `stats_load_separately_and_cache_the_fragment` | [Partnership cache and authorization][assertion-229], [Concurrent fragment request][assertion-230] |
+| Only a superuser with a valid CSRF token can clear the statistics cache, and the redirect displays a confirmation | `only_superuser_can_clear_stats_cache_with_csrf` | [Partnership cache and authorization][assertion-229] |
+| Personal rankings combine aliases, count distinct paths for both directions, retain distance ties, and handle invalid and disconnected participants | `personal_stats_include_all_furthest_and_both_endpoint_orders` | [Personal rankings and shared paths][assertion-231] |
+
+### [test_stats_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_stats_view.py)
+
+2 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Tournament attendance counts distinct events from ballots, team placements, and speaker placements and omits synthetic profiles | `stats_counts_tournaments_from_all_sources`, `stats_ignores_synthetic_debaters_in_tournament_attendance` | [Attendance leaderboard][assertion-232] |
+
+### [test_speaker_position_amendments.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_speaker_position_amendments.py)
+
+2 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The amendment command extracts positions from JSON backups and SQL dumps, matches stored ballot identities, and leaves stored scores unchanged while generating amendments | `generate_speaker_position_amendment_document_from_raw_backup`, `generate_speaker_position_amendment_document_from_sql_dump` | [Speaker-position amendment generation][assertion-233] |
+
+### [test_forum_deploy_config.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_forum_deploy_config.py)
+
+3 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Forum token rotation writes the dedicated environment file with restrictive permissions and preserves application configuration. The archive used a shared environment file. | `updates_only_integration_key_preserving_metadata` | [Forum environment rotation][assertion-234] |
+| Deployment preserves configuration and the current release on invalid credentials or failed migrations, and restores the previous release after a failed health check | `missing_or_invalid_secret_never_overwrites_config`, `remote_deployment_script_handles_heredoc_and_stops_on_failure` | [Failure and rollback behavior][assertion-235] |
+
+### [test_forms.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_forms.py)
+
+7 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Team editing requires two distinct members and updates autocomplete to show the named team and the selected roster | `team_form_requires_exactly_two_debaters`, `team_choice_field_uses_team_long_name` | [Team form and choice labels][assertion-236] |
+| Result setup validates the import URL. Manual entry opens with a blank URL even when removed category fields are submitted. | `tournament_import_form_validates_url`, `results_import_options_ignore_removed_category_fields`, `results_import_options_allow_all_db_mode` | [Result setup and row fragments][assertion-188] |
+| Round uploads reject a non-JSON filename and accept and apply a valid JSON amendment | `round_amendment_upload_form_requires_json_extension` | [Amendment upload form][assertion-134] |
+| The normal tournament create form omits the external URL and saves valid tournament fields | `tournament_create_form_has_no_api_url_field` | [Tournament create form][assertion-221] |
+
 ## Archive inventory
 
 <details>
@@ -900,7 +989,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-12]: http.rs#L226
 [assertion-13]: fixture_http/workflows.rs#L13
 [assertion-14]: fixture_http/people.rs#L397
-[assertion-15]: fixture_http/people.rs#L1193
+[assertion-15]: fixture_http/people.rs#L1199
 [assertion-16]: fixture_http/maintenance.rs#L406
 [assertion-17]: fixture_http/maintenance.rs#L684
 [assertion-18]: fixture_http/maintenance.rs#L653
@@ -961,10 +1050,10 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-73]: fixture_http/editorial.rs#L105
 [assertion-74]: fixture_http/people.rs#L330
 [assertion-75]: fixture_http/people.rs#L606
-[assertion-76]: fixture_http/people.rs#L1291
+[assertion-76]: fixture_http/people.rs#L1297
 [assertion-77]: fixture_http/people.rs#L118
-[assertion-78]: fixture_http/people.rs#L1092
-[assertion-79]: fixture_http/people.rs#L1020
+[assertion-78]: fixture_http/people.rs#L1098
+[assertion-79]: fixture_http/people.rs#L1026
 [assertion-80]: fixture_http/statistics.rs#L602
 [assertion-81]: fixture_http/people.rs#L526
 [assertion-82]: fixture_http/statistics.rs#L464
@@ -1008,24 +1097,24 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-120]: fixture_http/live.rs#L439
 [assertion-121]: fixture_http/live.rs#L840
 [assertion-122]: fixture_http/site_admin.rs#L129
-[assertion-123]: fixture_http/people.rs#L1685
+[assertion-123]: fixture_http/people.rs#L1691
 [assertion-124]: fixture_http/editorial.rs#L616
 [assertion-125]: fixture_http/agent.rs#L127
 [assertion-126]: migrations.rs#L17
-[assertion-127]: fixture_http/people.rs#L1808
+[assertion-127]: fixture_http/people.rs#L1814
 [assertion-128]: fixture_http/tournament_audit.rs#L256
 [assertion-129]: fixture_http/site_admin.rs#L775
 [assertion-130]: ../src/claims/edit/tests.rs#L13
 [assertion-131]: fixture_http/workflows.rs#L641
 [assertion-132]: fixture_http/synthetic.rs#L118
 [assertion-133]: fixture_http/synthetic.rs#L668
-[assertion-134]: fixture_http/workflows.rs#L2289
-[assertion-135]: fixture_http/people.rs#L1407
+[assertion-134]: fixture_http/workflows.rs#L2323
+[assertion-135]: fixture_http/people.rs#L1413
 [assertion-136]: fixture_http/synthetic.rs#L278
 [assertion-137]: fixture_http/synthetic.rs#L246
 [assertion-138]: fixture_http/synthetic.rs#L546
 [assertion-139]: fixture_http/synthetic.rs#L565
-[assertion-140]: fixture_http/workflows.rs#L1577
+[assertion-140]: fixture_http/workflows.rs#L1611
 [assertion-141]: fixture_http/synthetic.rs#L439
 [assertion-142]: fixture_http/synthetic.rs#L176
 [assertion-143]: fixture_http/tournament_audit.rs#L855
@@ -1051,34 +1140,34 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-163]: fixture_http/agent.rs#L231
 [assertion-164]: fixture_http/agent.rs#L196
 [assertion-165]: fixture_http.rs#L376
-[assertion-166]: fixture_http/workflows.rs#L1330
+[assertion-166]: fixture_http/workflows.rs#L1364
 [assertion-167]: ../src/elo/ingestion/tests.rs#L317
-[assertion-168]: fixture_http/workflows.rs#L1365
+[assertion-168]: fixture_http/workflows.rs#L1399
 [assertion-169]: ../src/elo/ingestion/tests.rs#L233
 [assertion-170]: query_budgets.rs#L575
 [assertion-171]: ../src/elo/ingestion/tests.rs#L279
 [assertion-172]: ../src/elo/ingestion/tests.rs#L430
 [assertion-173]: ../src/elo/ingestion/tests.rs#L513
-[assertion-174]: fixture_http/people.rs#L768
+[assertion-174]: fixture_http/people.rs#L774
 [assertion-175]: http.rs#L154
 [assertion-176]: http.rs#L194
 [assertion-177]: fixture_http/workflows.rs#L647
 [assertion-178]: runtime_configuration.rs#L30
-[assertion-179]: fixture_http/workflows.rs#L2103
+[assertion-179]: fixture_http/workflows.rs#L2137
 [assertion-180]: fixture_http/account_management.rs#L19
 [assertion-181]: ../src/oauth/provider/tests.rs#L11
 [assertion-182]: fixture_http/browser.rs#L176
 [assertion-183]: fixture_http/tournament_audit.rs#L570
 [assertion-184]: fixture_http/tournament_audit.rs#L669
-[assertion-185]: fixture_http/workflows.rs#L956
+[assertion-185]: fixture_http/workflows.rs#L990
 [assertion-186]: ../src/tournament_import/bundle/tests.rs#L10
-[assertion-187]: fixture_http/workflows.rs#L1096
+[assertion-187]: fixture_http/workflows.rs#L1130
 [assertion-188]: fixture_http/results_review.rs#L96
-[assertion-189]: fixture_http/results_review.rs#L251
-[assertion-190]: fixture_http/results_review.rs#L729
+[assertion-189]: fixture_http/results_review.rs#L267
+[assertion-190]: fixture_http/results_review.rs#L745
 [assertion-191]: ../src/tournament_import/source/tests.rs#L66
 [assertion-192]: ../src/tournament_import/source/tests.rs#L155
-[assertion-193]: fixture_http/results_review.rs#L191
+[assertion-193]: fixture_http/results_review.rs#L207
 [assertion-194]: query_budgets.rs#L235
 [assertion-195]: query_budgets.rs#L366
 [assertion-196]: query_budgets.rs#L128
@@ -1087,9 +1176,9 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-199]: fixture_http.rs#L587
 [assertion-200]: fixture_http/maintenance.rs#L10
 [assertion-201]: fixture_http/maintenance.rs#L145
-[assertion-202]: fixture_http/people.rs#L889
+[assertion-202]: fixture_http/people.rs#L895
 [assertion-203]: ../src/web/tests.rs#L4
-[assertion-204]: fixture_http/workflows.rs#L1868
+[assertion-204]: fixture_http/workflows.rs#L1902
 [assertion-205]: http.rs#L322
 [assertion-206]: http.rs#L429
 [assertion-207]: fixture_http.rs#L370
@@ -1100,10 +1189,25 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-212]: fixture_http/workflows.rs#L405
 [assertion-213]: fixture_http/site_admin.rs#L16
 [assertion-214]: ../src/tournament_import/source/tests.rs#L10
-[assertion-215]: fixture_http/results_review.rs#L513
+[assertion-215]: fixture_http/results_review.rs#L529
 [assertion-216]: ../src/tournament_import/results/forms/tests.rs#L4
 [assertion-217]: fixture_http/editorial.rs#L197
 [assertion-218]: fixture_http/people.rs#L21
 [assertion-219]: fixture_http/editorial.rs#L24
-[assertion-220]: fixture_http/workflows.rs#L1242
+[assertion-220]: fixture_http/workflows.rs#L1276
 [assertion-221]: fixture_http/editorial.rs#L468
+[assertion-222]: fixture_http/workflows.rs#L810
+[assertion-223]: ../src/scheduling/tests.rs#L4
+[assertion-224]: fixture_http/partnership.rs#L342
+[assertion-225]: ../src/partnership/graph/tests.rs#L4
+[assertion-226]: fixture_http/partnership.rs#L49
+[assertion-227]: ../src/partnership/stats/tests.rs#L13
+[assertion-228]: ../src/partnership/stats/tests.rs#L64
+[assertion-229]: fixture_http/partnership.rs#L245
+[assertion-230]: ../src/partnership/stats/tests.rs#L90
+[assertion-231]: fixture_http/partnership.rs#L475
+[assertion-232]: fixture_http/statistics.rs#L397
+[assertion-233]: fixture_http/speaker_positions.rs#L47
+[assertion-234]: deployment.rs#L127
+[assertion-235]: deployment.rs#L169
+[assertion-236]: fixture_http/people.rs#L723

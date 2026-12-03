@@ -132,6 +132,22 @@ async fn result_setup_validates_the_url_without_fetching_and_adds_the_requested_
         manual.1[header::LOCATION],
         format!("{ENTRY}?tournament={event}")
     );
+    let legacy_fields = browser
+        .submit(
+            &app,
+            SETUP,
+            &[
+                ("tournament", &event),
+                ("api_url", ""),
+                ("import_varsity_teams", "on"),
+            ],
+        )
+        .await;
+    assert_eq!(legacy_fields.0, StatusCode::FOUND);
+    assert_eq!(
+        legacy_fields.1[header::LOCATION],
+        manual.1[header::LOCATION]
+    );
 
     let pending = ImportSource::serve(json!({
         "schema_version":1,"tournament":{"name":"Pending Import"},"import_ready":false,

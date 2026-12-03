@@ -762,6 +762,12 @@ async fn team_edit_requires_two_distinct_debaters_and_updates_the_public_roster(
     assert_eq!(status, StatusCode::OK);
     assert!(detail.contains("Avery One") && detail.contains("Morgan Three"));
     assert!(!detail.contains("Casey Two"));
+    let (status, _, options) = admin.get(&app, "/core/teams/autocomplete?q=Morgan").await;
+    assert_eq!(status, StatusCode::OK);
+    let options: Value = serde_json::from_str(&options).unwrap();
+    let label = options["results"][0]["text"].as_str().unwrap();
+    assert!(label.contains("Team Form University"));
+    assert!(label.contains("Avery One") && label.contains("Morgan Three"));
 }
 
 #[tokio::test]
