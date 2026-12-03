@@ -1,6 +1,17 @@
 use std::collections::HashMap;
 
-const RANKS: &[&str] = &["host", "event", "speaker", "SOTY", "TOTY", "top_speaker"];
+use super::catalog::{TOP_SPEAKER_TEAM_ROUND, TOURNAMENT_FINISH};
+
+const RANKS: &[&str] = &[
+    "host",
+    "event",
+    "speaker",
+    "SOTY",
+    "TOTY",
+    "top_speaker",
+    TOP_SPEAKER_TEAM_ROUND,
+    TOURNAMENT_FINISH,
+];
 
 fn count_labels(category: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match category {
@@ -65,6 +76,14 @@ pub(super) fn explain(
                 _ => format!("Best finish: {} place", ordinal(rank)),
             },
             "speaker" | "top_speaker" => format!("Best varsity speaker rank: {}", ordinal(rank)),
+            TOP_SPEAKER_TEAM_ROUND => format!(
+                "Best team finish with a top-10 speaker award: {}",
+                crate::standings::place_display(rank)
+            ),
+            TOURNAMENT_FINISH => format!(
+                "Best team finish in the last three years: {}",
+                crate::standings::place_display(rank)
+            ),
             _ => format!("Best {category} rank: {}", ordinal(rank)),
         });
     }
