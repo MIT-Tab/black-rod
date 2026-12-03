@@ -427,6 +427,77 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | --- | --- | --- |
 | A dashboard round-trips by user and both settings signatures, and advancing the namespace hides prior results in the same process or another worker | `elo_cache_state_round_trip`, `elo_cache_respects_compute_and_display_signatures`, `elo_cache_invalidation_bumps_namespace_and_hides_old_entries` | [Dashboard cache in local and separate workers][assertion-173] |
 
+### [test_forum_profiles_api.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_forum_profiles_api.py)
+
+6 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Forum lookup requires a configured bearer token even with a browser session and rejects booleans, zero, negative, non-numeric types, and strings | `ForumProfilesTest.authentication_and_no_browser_session_bypass`, `ForumProfilesTest.invalid_ids` | [Forum identity and private lookup][assertion-174] |
+| OAuth subject and provider identify the owner. Multiple profiles contain only the public ID, name, and nullable school. Unlinked, inactive, synthetic, pending, and unclaimed records are excluded. | `ForumProfilesTest.minimal_multiple_profiles`, `ForumProfilesTest.identity_not_names_or_other_provider`, `ForumProfilesTest.unlink_inactive_and_unclaimed`, `ForumProfilesTest.nonpublic_records_excluded` | [Forum identity and private lookup][assertion-174] |
+
+### [test_private_debater_emails_api.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_private_debater_emails_api.py)
+
+3 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| An authorized MiT-Tab token returns the associated address or null for missing and hidden records. Requests require a valid token. | `PrivateDebaterEmailsAPITest.requires_valid_bearer_token`, `PrivateDebaterEmailsAPITest.returns_email_for_authorized_mittab_request` | [MiT-Tab contact lookup and tokens][assertion-175] |
+| Invalid IDs receive a validation error and oversized input is bounded after deduplication | `PrivateDebaterEmailsAPITest.rejects_non_integer_ids` | [ID validation and maximum batch size][assertion-176] |
+
+### [test_login_sessions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_login_sessions.py)
+
+7 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Password login preserves safe destinations and offers 30-day or browser-only expiry. A login GET creates no server session and both password and OAuth posts require CSRF. | `LoginSessionsTest.password_login_expiry_choice_and_safe_destination`, `LoginSessionsTest.login_post_requires_csrf_and_get_does_not_start_oauth` | [Login, browser session, and expiry][assertion-13] |
+| OAuth authorization preserves the destination and selected expiry across the callback for linked accounts | `LoginSessionsTest.first_oauth_post_and_callback_preserve_destination_and_expiry`, `LoginSessionsTest.oauth_login_signal_applies_browser_only_choice` | [OAuth start, callback, and video access][assertion-177] |
+| A new worker reads the stored session without extending its expiry or issuing a replacement cookie on an ordinary request | `LoginSessionsTest.session_survives_cache_clear_and_new_store`, `LoginSessionsTest.persistent_session_policy` | [Login, browser session, and expiry][assertion-13] |
+| The command loads the release environment when invoked from another working directory and accepts an explicit configuration override | `LoginSessionsTest.worker_cwd_does_not_change_default_environment_file` | [Configuration and command across working directories][assertion-178] |
+
+### [test_claim_debater_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_claim_debater_views.py)
+
+3 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The profile claim form uses scoped school and debater search. It filters out synthetic choices and rejects their IDs on submission. | `ClaimDebaterViewsTest.claim_form_queryset_excludes_synthetic_schools_and_debaters`, `ClaimDebaterViewsTest.claim_school_autocomplete_hides_synthetic_schools_by_default`, `ClaimDebaterViewsTest.claim_debater_autocomplete_hides_synthetic_debaters_by_default` | [Profile claim form, search, and submission][assertion-179] |
+
+### [test_generated_codes.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_generated_codes.py)
+
+7 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The authenticated code page is absent from navigation, generates a unique 12-character code assigned to the current user, and displays it once. Database uniqueness and the absence of an admin listing are verified. | `GeneratedCodeViewTest.generated_code_url_requires_login`, `GeneratedCodeViewTest.generated_code_url_is_not_present_in_nav`, `GeneratedCodeViewTest.post_generates_code_for_logged_in_user`, `GeneratedCodeModelTest.manager_generates_unique_codes`, `GeneratedCodeModelTest.code_field_enforces_uniqueness`, `GeneratedCodeAdminTest.generated_code_is_not_registered_in_admin` | [Generated-code route and storage][assertion-180] |
+| The command exports code, username, and email in code order and reports the number of exported rows | `ExportGeneratedCodesCommandTest.command_exports_csv_with_code_user_and_email` | [Configuration and command across working directories][assertion-178] |
+
+### [test_apdaonline.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_apdaonline.py)
+
+5 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The provider reads a subject, username, email, display name, and private-video role. A newly created account retains the provider permission. | `adapter_populate_user_propagates_private_video_flag`, `provider_extracts_uid_and_fields` | [Provider exchange and profile fields][assertion-181], [OAuth start, callback, and video access][assertion-177] |
+| Successful OAuth authenticates the linked account, updates its private-video permission when roles change, and preserves a local user permission without an OAuth account | `apdaonline_oauth_login`, `sync_apda_permissions_grants_and_revokes_access`, `sync_apda_permissions_ignores_missing_account` | [OAuth start, callback, and video access][assertion-177] |
+
+### [test_access.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_access.py)
+
+4 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Career tab-card CSV access checks the owner and linked identities, rejects other and anonymous users, and accepts an explicit debug permission | `DebaterTabCardAccessTest.requires_linked_debater_without_debug_permission`, `DebaterTabCardAccessTest.allows_owner_of_linked_alias_group`, `DebaterTabCardAccessTest.allows_user_with_debug_csv_permission`, `DebaterTabCardAccessTest.still_blocks_anonymous_users` | [Tab card and CSV controls][assertion-80] |
+
+### [test_dark_theme.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/browser/test_dark_theme.py)
+
+2 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Chrome applies the saved desktop theme and the mobile system preference, tests visible text contrast on the archived page lists, and checks mobile replay and standings controls | `DarkThemeTest.dark_mode_and_text_contrast_desktop`, `DarkThemeTest.system_dark_mode_and_text_contrast_mobile` | [Desktop and mobile Chrome checks][assertion-182] |
+
 ## Archive inventory
 
 <details>
@@ -451,7 +522,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 | [tests/integration/test_import_management.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_import_management.py) | 7 | [tournament_audit.rs][rust-test-5] |
 | [tests/integration/test_integration.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_integration.py) | 21 | [editorial.rs][rust-test-7], [people.rs][rust-test-2], [videos.rs][rust-test-22], [fixture_http.rs][rust-test-8] |
 | [tests/integration/test_llm_proxy_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_llm_proxy_view.py) | 25 | [http.rs][rust-test-10], [fixture_http.rs][rust-test-8] |
-| [tests/integration/test_login_sessions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_login_sessions.py) | 7 | [workflows.rs][rust-test-14], [account_management.rs][rust-test-23] |
+| [tests/integration/test_login_sessions.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_login_sessions.py) | 7 | [workflows.rs][rust-test-14], [account_management.rs][rust-test-23], [runtime_configuration.rs][rust-test-33] |
 | [tests/integration/test_merge_debater_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_merge_debater_views.py) | 6 | [people.rs][rust-test-2] |
 | [tests/integration/test_mittab_bundle_upload_view.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_mittab_bundle_upload_view.py) | 4 | [workflows.rs][rust-test-14] |
 | [tests/integration/test_private_debater_emails_api.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_private_debater_emails_api.py) | 3 | [http.rs][rust-test-10], [fixture_http.rs][rust-test-8] |
@@ -474,7 +545,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 | [tests/unit/test_additional_utils.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_additional_utils.py) | 0 | Zero archived test functions. |
 | [tests/unit/test_admin.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_admin.py) | 12 | [site_admin.rs][rust-test-4], [tournament_audit.rs][rust-test-5] |
 | [tests/unit/test_advanced_models.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_advanced_models.py) | 0 | Zero archived test functions. |
-| [tests/unit/test_apdaonline.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_apdaonline.py) | 5 | [workflows.rs][rust-test-14], [people.rs][rust-test-2] |
+| [tests/unit/test_apdaonline.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_apdaonline.py) | 5 | [workflows.rs][rust-test-14], [people.rs][rust-test-2], [oauth/provider/tests.rs][rust-test-48] |
 | [tests/unit/test_api_data_handler.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_api_data_handler.py) | 19 | [results_review.rs][rust-test-24], [workflows.rs][rust-test-14], [live.rs][rust-test-12] |
 | [tests/unit/test_api_serializers.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_api_serializers.py) | 5 | [fixture_http.rs][rust-test-8], [http.rs][rust-test-10] |
 | [tests/unit/test_apps_and_tags.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_apps_and_tags.py) | 2 | [web/tests.rs][rust-test-29], [statistics.rs][rust-test-15] |
@@ -572,6 +643,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [rust-test-45]: ../src/admin/speaks/distribution/tests.rs
 [rust-test-46]: ../src/tournament_import/identity/tests.rs
 [rust-test-47]: fixture_http/agent/record_workflows.rs
+[rust-test-48]: ../src/oauth/provider/tests.rs
 
 [assertion-1]: fixture_http/qualification.rs#L183
 [assertion-2]: fixture_http/qualification.rs#L243
@@ -584,10 +656,10 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-9]: fixture_http/qualification.rs#L463
 [assertion-10]: migrations.rs#L46
 [assertion-11]: fixture_http.rs#L436
-[assertion-12]: http.rs#L222
+[assertion-12]: http.rs#L226
 [assertion-13]: fixture_http/workflows.rs#L13
 [assertion-14]: fixture_http/people.rs#L397
-[assertion-15]: fixture_http/people.rs#L1154
+[assertion-15]: fixture_http/people.rs#L1164
 [assertion-16]: fixture_http/maintenance.rs#L377
 [assertion-17]: fixture_http/maintenance.rs#L655
 [assertion-18]: fixture_http/maintenance.rs#L624
@@ -648,10 +720,10 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-73]: fixture_http/editorial.rs#L24
 [assertion-74]: fixture_http/people.rs#L330
 [assertion-75]: fixture_http/people.rs#L606
-[assertion-76]: fixture_http/people.rs#L1252
+[assertion-76]: fixture_http/people.rs#L1262
 [assertion-77]: fixture_http/people.rs#L118
-[assertion-78]: fixture_http/people.rs#L1053
-[assertion-79]: fixture_http/people.rs#L981
+[assertion-78]: fixture_http/people.rs#L1063
+[assertion-79]: fixture_http/people.rs#L991
 [assertion-80]: fixture_http/statistics.rs#L602
 [assertion-81]: fixture_http/people.rs#L526
 [assertion-82]: fixture_http/statistics.rs#L464
@@ -695,24 +767,24 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-120]: fixture_http/live.rs#L439
 [assertion-121]: fixture_http/live.rs#L840
 [assertion-122]: fixture_http/site_admin.rs#L129
-[assertion-123]: fixture_http/people.rs#L1646
+[assertion-123]: fixture_http/people.rs#L1656
 [assertion-124]: fixture_http/editorial.rs#L511
 [assertion-125]: fixture_http/agent.rs#L127
 [assertion-126]: migrations.rs#L17
-[assertion-127]: fixture_http/people.rs#L1769
+[assertion-127]: fixture_http/people.rs#L1779
 [assertion-128]: fixture_http/tournament_audit.rs#L186
 [assertion-129]: fixture_http/site_admin.rs#L775
 [assertion-130]: ../src/claims/edit/tests.rs#L13
-[assertion-131]: fixture_http/workflows.rs#L465
+[assertion-131]: fixture_http/workflows.rs#L500
 [assertion-132]: fixture_http/synthetic.rs#L118
 [assertion-133]: fixture_http/synthetic.rs#L668
-[assertion-134]: fixture_http/workflows.rs#L1813
-[assertion-135]: fixture_http/people.rs#L1368
+[assertion-134]: fixture_http/workflows.rs#L1938
+[assertion-135]: fixture_http/people.rs#L1378
 [assertion-136]: fixture_http/synthetic.rs#L278
 [assertion-137]: fixture_http/synthetic.rs#L246
 [assertion-138]: fixture_http/synthetic.rs#L546
 [assertion-139]: fixture_http/synthetic.rs#L565
-[assertion-140]: fixture_http/workflows.rs#L1183
+[assertion-140]: fixture_http/workflows.rs#L1226
 [assertion-141]: fixture_http/synthetic.rs#L439
 [assertion-142]: fixture_http/synthetic.rs#L176
 [assertion-143]: fixture_http/tournament_audit.rs#L568
@@ -738,11 +810,20 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-163]: fixture_http/agent.rs#L231
 [assertion-164]: fixture_http/agent.rs#L196
 [assertion-165]: fixture_http.rs#L376
-[assertion-166]: fixture_http/workflows.rs#L936
+[assertion-166]: fixture_http/workflows.rs#L979
 [assertion-167]: ../src/elo/ingestion/tests.rs#L317
-[assertion-168]: fixture_http/workflows.rs#L971
+[assertion-168]: fixture_http/workflows.rs#L1014
 [assertion-169]: ../src/elo/ingestion/tests.rs#L233
 [assertion-170]: query_budgets.rs#L444
 [assertion-171]: ../src/elo/ingestion/tests.rs#L279
 [assertion-172]: ../src/elo/ingestion/tests.rs#L430
 [assertion-173]: ../src/elo/ingestion/tests.rs#L513
+[assertion-174]: fixture_http/people.rs#L768
+[assertion-175]: http.rs#L154
+[assertion-176]: http.rs#L194
+[assertion-177]: fixture_http/workflows.rs#L506
+[assertion-178]: runtime_configuration.rs#L30
+[assertion-179]: fixture_http/workflows.rs#L1752
+[assertion-180]: fixture_http/account_management.rs#L19
+[assertion-181]: ../src/oauth/provider/tests.rs#L11
+[assertion-182]: fixture_http/browser.rs#L176

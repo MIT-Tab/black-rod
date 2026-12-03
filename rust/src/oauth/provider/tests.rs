@@ -74,6 +74,12 @@ async fn exchanges_codes_with_apdaonline_legacy_token_responses() {
     assert_eq!(token.refresh_token, "");
     assert_eq!(token.expires_in, Some(600));
     assert_eq!(profile.uid().as_deref(), Some("42"));
+    assert_eq!(profile.user_nicename, "fixture");
+    assert_eq!(profile.user_email.as_deref(), Some("fixture@example.test"));
+    assert_eq!(profile.display_name, "Fixture Person");
     assert!(profile.can_view_video());
+    let mut unprivileged = profile;
+    unprivileged.user_roles.clear();
+    assert!(!unprivileged.can_view_video());
     server.abort();
 }

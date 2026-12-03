@@ -14,6 +14,21 @@ async fn login_continuation_expiry_and_logout_follow_the_http_contract() {
     let (_directory, pool) = support::sqlite_fixture().await;
     support::create_staff(&pool).await;
     let current = support::router(pool.clone());
+    let session_count =
+        || sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM django_session").fetch_one(&pool);
+    let before_login = session_count().await.unwrap();
+    let (status, headers, page) = support::send(
+        &current,
+        "GET",
+        "/auth/login/?next=/core/debaters/5270",
+        &[],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(cookie(&headers, "sessionid").is_none());
+    assert!(page.contains("Keep me signed in for 30 days"));
+    assert_eq!(session_count().await.unwrap(), before_login);
     let denied = support::send(
         &current,
         "POST",
@@ -23,6 +38,16 @@ async fn login_continuation_expiry_and_logout_follow_the_http_contract() {
     )
     .await;
     assert_eq!(denied.0, StatusCode::FORBIDDEN);
+    let oauth_without_csrf = support::send(
+        &current,
+        "POST",
+        "/auth/login/",
+        &[("content-type", "application/x-www-form-urlencoded")],
+        "provider=apdaonline",
+    )
+    .await;
+    assert_eq!(oauth_without_csrf.0, StatusCode::FORBIDDEN);
+    assert_eq!(session_count().await.unwrap(), before_login);
 
     let (browser, persistent) = Browser::signin(&current, true, "/core/debaters/5270").await;
     assert_eq!(persistent[header::LOCATION], "/core/debaters/5270");
@@ -41,11 +66,21 @@ async fn login_continuation_expiry_and_logout_follow_the_http_contract() {
             .contains("Max-Age")
     );
 
-    let fresh_worker = support::router(pool);
-    assert_eq!(
-        browser.get(&fresh_worker, "/admin/").await.0,
-        StatusCode::OK
-    );
+    let session = cookie(&persistent, "sessionid").unwrap().0;
+    let updated = || {
+        sqlx::query_as::<_, (String, String)>(
+            "SELECT session_data,CAST(expire_date AS TEXT)
+        FROM django_session WHERE session_key=$1",
+        )
+        .bind(session)
+        .fetch_one(&pool)
+    };
+    let original = updated().await.unwrap();
+    let fresh_worker = support::router(pool.clone());
+    let authenticated = browser.get(&fresh_worker, "/admin/").await;
+    assert_eq!(authenticated.0, StatusCode::OK);
+    assert!(cookie(&authenticated.1, "sessionid").is_none());
+    assert_eq!(updated().await.unwrap(), original);
     let (status, logout_headers, _) = browser.submit(&fresh_worker, "/auth/logout/", &[]).await;
     assert_eq!(status, StatusCode::FOUND);
     assert!(
@@ -553,6 +588,14 @@ async fn oauth_round_trip_preserves_continuation_expiry_and_granted_video_access
         let authorization = url::Url::parse(headers[header::LOCATION].to_str().unwrap()).unwrap();
         assert_eq!(authorization.path(), "/oauth/authorize");
         assert!(authorization.as_str().starts_with(&base));
+        let params = authorization
+            .query_pairs()
+            .collect::<std::collections::HashMap<_, _>>();
+        assert_eq!(params["response_type"], "code");
+        assert_eq!(
+            params["redirect_uri"],
+            "http://127.0.0.1/accounts/apdaonline/login/callback/"
+        );
         let state = authorization
             .query_pairs()
             .find(|(name, _)| name == "state")
@@ -1703,6 +1746,88 @@ pub(super) async fn exercise_write_quotas(pool: AnyPool, cache: std::net::Socket
         }
     }
     assert_eq!(limited, 1);
+}
+
+#[tokio::test]
+async fn claim_form_and_autocomplete_exclude_synthetic_records() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_user(&pool, "claim-reader").await;
+    let campus = support::school(&pool, "Public Claim School").await;
+    let hidden_campus = support::school(&pool, "Synthetic Claim School").await;
+    sqlx::query("UPDATE core_school SET synthetic=TRUE WHERE id=$1")
+        .bind(hidden_campus)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let public = support::profile(&pool, "Public ClaimTarget", campus, None).await;
+    let hidden = support::profile(&pool, "Synthetic ClaimTarget", campus, None).await;
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE WHERE id=$1")
+        .bind(hidden)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let at_hidden_school =
+        support::profile(&pool, "Hidden CampusMember", hidden_campus, None).await;
+    let app = support::router(pool.clone());
+    let (member, _) = Browser::signin_as(&app, "claim-reader", false, "/").await;
+    let claim = "/core/claim-debater/request/";
+    let form = member.get(&app, claim).await;
+    assert_eq!(form.0, StatusCode::OK);
+    let page = scraper::Html::parse_document(&form.2);
+    for (field, search) in [
+        ("school", "/core/schools/autocomplete/claim"),
+        ("debater", "/core/debaters/autocomplete"),
+    ] {
+        let selector = scraper::Selector::parse(&format!(
+            "select[name='{field}'][data-autocomplete-light-url='{search}']"
+        ))
+        .unwrap();
+        assert_eq!(page.select(&selector).count(), 1, "{field}");
+    }
+    for (query, expected) in [
+        ("/core/schools/autocomplete/claim?q=Claim", campus),
+        ("/core/debaters/autocomplete?q=ClaimTarget", public),
+    ] {
+        let (status, _, body) = member.get(&app, query).await;
+        assert_eq!(status, StatusCode::OK);
+        let payload: Value = serde_json::from_str(&body).unwrap();
+        let results = payload["results"].as_array().unwrap();
+        assert_eq!(results.len(), 1, "{query}: {body}");
+        assert_eq!(results[0]["id"], expected.to_string(), "{query}");
+    }
+    for (school, debater) in [(campus, hidden), (hidden_campus, at_hidden_school)] {
+        let invalid = member
+            .submit(
+                &app,
+                claim,
+                &[
+                    ("school", &school.to_string()),
+                    ("debater", &debater.to_string()),
+                ],
+            )
+            .await;
+        assert_eq!(invalid.0, StatusCode::OK);
+        assert!(invalid.2.contains("Select a valid choice."));
+    }
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_claimdebaterrequest")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        0
+    );
+    let visible = member
+        .submit(
+            &app,
+            claim,
+            &[
+                ("school", &campus.to_string()),
+                ("debater", &public.to_string()),
+            ],
+        )
+        .await;
+    assert_eq!(visible.0, StatusCode::FOUND);
+    assert_eq!(visible.1[header::LOCATION], "/core/my-profile/");
 }
 
 #[tokio::test]

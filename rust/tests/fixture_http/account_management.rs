@@ -19,6 +19,7 @@ fn rotate(browser: &Browser, headers: &HeaderMap) -> Browser {
 async fn generated_codes_are_unique_account_bound_and_shown_once() {
     let (_directory, pool) = support::empty_sqlite().await;
     let id = support::create_user(&pool, "code-reader").await;
+    support::create_staff(&pool).await;
     let app = support::router(pool.clone());
     let path = "/core/generated-codes/";
     let anonymous = support::send(&app, "GET", path, &[], "").await;
@@ -80,6 +81,14 @@ async fn generated_codes_are_unique_account_bound_and_shown_once() {
     .await
     .unwrap_err();
     assert!(repeated.as_database_error().unwrap().is_unique_violation());
+    let (admin, _) = Browser::signin(&app, false, "/admin/").await;
+    let index = admin.get(&app, "/admin/").await;
+    assert_eq!(index.0, StatusCode::OK);
+    assert!(!index.2.contains("/admin/core/generatedcode/"));
+    assert_eq!(
+        admin.get(&app, "/admin/core/generatedcode/").await.0,
+        StatusCode::NOT_FOUND
+    );
 }
 
 async fn read_email_notice(app: &Router, browser: &Browser, headers: &HeaderMap) -> String {

@@ -771,6 +771,11 @@ async fn forum_lookup_requires_the_linked_oauth_identity_and_returns_only_public
     let school_id = school(&pool, "Forum University").await;
     let first = profile(&pool, "Alex Example", school_id, None).await;
     let second = profile(&pool, "Alex Example", school_id, None).await;
+    sqlx::query("UPDATE core_debater SET school_id=NULL WHERE id=$1")
+        .bind(second)
+        .execute(&pool)
+        .await
+        .unwrap();
     let hidden = profile(&pool, "Synthetic Record", school_id, None).await;
     let pending = profile(&pool, "Pending Record", school_id, None).await;
     profile(&pool, "Alex Example", school_id, None).await;
@@ -835,11 +840,16 @@ async fn forum_lookup_requires_the_linked_oauth_identity_and_returns_only_public
     }
     let empty = json!({"debaters":[]});
     assert_eq!(lookup(&app, bearer, json!(43), StatusCode::OK).await, empty);
+    let mut matching = lookup(&app, bearer, json!(42), StatusCode::OK).await;
+    matching["debaters"]
+        .as_array_mut()
+        .unwrap()
+        .sort_by_key(|row| row["id"].as_i64().unwrap());
     assert_eq!(
-        lookup(&app, bearer, json!(42), StatusCode::OK).await,
+        matching,
         json!({"debaters":[
             {"id":first,"name":"Alex Example","school":"Forum University"},
-            {"id":second,"name":"Alex Example","school":"Forum University"},
+            {"id":second,"name":"Alex Example","school":null},
         ]})
     );
 

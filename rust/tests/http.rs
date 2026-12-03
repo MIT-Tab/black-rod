@@ -205,6 +205,10 @@ async fn private_lookup_applies_the_bound_after_deduplication() {
             "debater_ids must contain only integers.",
         ),
         (
+            json!({"debater_ids":["not-an-id"]}),
+            "debater_ids must contain only integers.",
+        ),
+        (
             json!({"debater_ids":(1..=201).collect::<Vec<_>>()}),
             "At most 200 debater ids may be requested.",
         ),

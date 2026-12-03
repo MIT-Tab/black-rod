@@ -736,6 +736,19 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
         StatusCode::NOT_FOUND
     );
 
+    sqlx::query("UPDATE core_debater SET user_id=$1 WHERE id=$2")
+        .bind(reader_id)
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(reader.get(&features, &export).await.0, StatusCode::OK);
+    sqlx::query("UPDATE core_debater SET user_id=NULL WHERE id=$1")
+        .bind(first)
+        .execute(&pool)
+        .await
+        .unwrap();
+
     let linked = profile(&pool, "Archived Alias", host, Some("2022")).await;
     sqlx::query("INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Career Link')")
         .execute(&pool)
