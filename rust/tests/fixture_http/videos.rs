@@ -30,18 +30,19 @@ async fn video_directory_paginates_and_filters_and_displays_a_one_time_empty_not
     }
     let app = support::router(pool.clone());
     let get = async |path: &str| support::send(&app, "GET", path, &[], "").await;
-    let mut elimination_videos = Vec::new();
+    let mut invitational_videos = Vec::new();
     for (round, label) in [
         (8, "Varsity Semifinals"),
         (9, "Varsity Finals"),
         (12, "Novice Finals"),
         (13, "Demo Round"),
+        (0, "UNKNOWN"),
     ] {
         let video = insert(invitational, round).await;
         let opened = get(&format!("/core/videos/{video}")).await;
         assert_eq!(opened.0, StatusCode::OK);
         assert!(opened.2.contains(label), "{label}");
-        elimination_videos.push(video);
+        invitational_videos.push(video);
     }
     let links = Selector::parse("tbody a[href^='/core/videos/']").unwrap();
     let ids = |page: &str| {
@@ -56,7 +57,7 @@ async fn video_directory_paginates_and_filters_and_displays_a_one_time_empty_not
     assert_eq!(second.0, StatusCode::OK);
     let expected: Vec<_> = open_videos
         .iter()
-        .chain(&elimination_videos)
+        .chain(&invitational_videos)
         .rev()
         .copied()
         .collect();
@@ -66,10 +67,14 @@ async fn video_directory_paginates_and_filters_and_displays_a_one_time_empty_not
     assert_eq!(filtered.0, StatusCode::OK);
     assert_eq!(
         ids(&filtered.2),
-        elimination_videos.iter().rev().copied().collect::<Vec<_>>()
+        invitational_videos
+            .iter()
+            .rev()
+            .copied()
+            .collect::<Vec<_>>()
     );
     let round = get("/core/videos/?round=9").await;
-    assert_eq!(ids(&round.2), [elimination_videos[1]]);
+    assert_eq!(ids(&round.2), [invitational_videos[1]]);
 
     for query in [
         "search=Autumn".to_owned(),

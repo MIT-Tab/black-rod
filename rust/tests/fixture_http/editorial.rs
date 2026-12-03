@@ -21,6 +21,87 @@ async fn grant(pool: &AnyPool, user: i64, permissions: [&str; 2]) {
 }
 
 #[tokio::test]
+async fn standings_pages_use_the_selected_season_tab_and_online_qualification_rules() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Online Standings University").await;
+    let qualified = profile(&pool, "At Threshold", campus, Some("2020")).await;
+    let below = profile(&pool, "Below Threshold", campus, Some("2020")).await;
+    sqlx::query(
+        "INSERT INTO core_onlinequal (season,place,points,tied,marker_one,marker_two,
+                 marker_three,marker_four,marker_five,marker_six,debater_id)
+                 VALUES ('2020',1,10,FALSE,0,0,0,0,0,0,$1),('2020',2,9.5,FALSE,0,0,0,0,0,0,$2)",
+    )
+    .bind(qualified)
+    .bind(below)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = support::router(pool);
+    let get = async |path: &str| {
+        let (status, _, markup) = support::send(&app, "GET", path, &[], "").await;
+        assert_eq!(status, StatusCode::OK, "{path}");
+        Html::parse_document(&markup)
+    };
+    let selector = |pattern| Selector::parse(pattern).unwrap();
+    let online = get("/?season=2020&default=coty").await;
+    assert!(
+        online
+            .select(&selector("#coty_button.active"))
+            .next()
+            .is_some()
+    );
+    assert!(
+        online
+            .select(&selector("#online_qual_button"))
+            .next()
+            .is_some()
+    );
+    assert!(online.select(&selector("#noty_button")).next().is_some());
+    let qualification_marks = online
+        .select(&selector("#online_quals tbody td:nth-child(5)"))
+        .map(|cell| cell.text().collect::<String>().trim().to_owned())
+        .collect::<Vec<_>>();
+    assert_eq!(qualification_marks, ["*", ""]);
+
+    let fallback = get("/?season=1900&default=invalid").await;
+    assert!(
+        fallback
+            .select(&selector("#toty_button.active"))
+            .next()
+            .is_some()
+    );
+    assert!(
+        fallback
+            .select(&selector("#online_qual_button, #noty_button"))
+            .next()
+            .is_none()
+    );
+    assert!(
+        fallback
+            .root_element()
+            .text()
+            .any(|text| text.contains("2026-27"))
+    );
+
+    let replay = get("/standings/replay/?season=2024&default=soty").await;
+    assert!(
+        replay
+            .select(&selector("#replay-soty-tab.active"))
+            .next()
+            .is_some()
+    );
+    let root = replay
+        .select(&selector("#standings-replay-root"))
+        .next()
+        .unwrap();
+    assert_eq!(root.attr("data-season"), Some("2024"));
+    assert_eq!(
+        root.attr("data-api-url"),
+        Some("/api/standings/replay/?season=2024")
+    );
+}
+
+#[tokio::test]
 async fn schedule_api_and_page_agree_on_grouping_and_use_season_specific_award_notes() {
     let (_directory, pool) = support::empty_sqlite().await;
     let host = school(&pool, "Calendar University").await;
@@ -202,6 +283,22 @@ async fn tournament_directory_filters_reviewed_results_and_sorts_by_field_size()
             .as_str()
             .unwrap()
             .contains("Directory Unreviewed Open")
+    );
+    let all: Value =
+        serde_json::from_str(&get("/core/tournaments/all_autocomplete?q=large").await).unwrap();
+    let results = all["results"].as_array().unwrap();
+    assert_eq!(results.len(), 1);
+    let label = results[0]["text"].as_str().unwrap();
+    assert!(label.starts_with('<'));
+    assert!(label.contains("Directory Large Open"));
+    let filtered = data(&get("/core/tournaments/?name__icontains=Directory+Small").await);
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0][1], "Directory Small Open");
+    assert_eq!(
+        support::send(&app, "GET", "/core/tournaments/9999", &[], "")
+            .await
+            .0,
+        StatusCode::NOT_FOUND
     );
 }
 
@@ -387,7 +484,15 @@ async fn tournament_forms_validate_and_apply_host_naming_and_scoring_rules() {
     );
     assert_eq!(browser.get(&app, create).await.0, StatusCode::FORBIDDEN);
     grant(&pool, user, ["add_tournament", "change_tournament"]).await;
-    assert_eq!(browser.get(&app, create).await.0, StatusCode::OK);
+    let create_form = browser.get(&app, create).await;
+    assert_eq!(create_form.0, StatusCode::OK);
+    let document = Html::parse_document(&create_form.2);
+    assert!(
+        document
+            .select(&Selector::parse("input[name='api_url']").unwrap())
+            .next()
+            .is_none()
+    );
     let invalid = browser
         .submit(
             &app,

@@ -351,6 +351,24 @@ pub(crate) async fn matching_debaters(state: &AppState, query: &str) -> Result<V
     Ok(index.matching(&clauses).map(|record| record.id).collect())
 }
 
+async fn public_result_ids(pool: &AnyPool, matches: &[&Record]) -> Result<HashSet<i64>, ApiError> {
+    let ids: Vec<_> = matches.iter().map(|record| record.id).collect();
+    let query = if pool.connect_options().database_url.scheme() == "sqlite" {
+        "SELECT CAST(d.id AS BIGINT) FROM json_each($1) AS matches
+         JOIN core_debater d ON d.id=CAST(matches.value AS BIGINT)
+         WHERE NOT d.temporary AND NOT d.synthetic"
+    } else {
+        "SELECT CAST(d.id AS BIGINT) FROM json_array_elements_text(CAST($1 AS JSON)) AS matches(value)
+         JOIN core_debater d ON d.id=CAST(matches.value AS BIGINT)
+         WHERE NOT d.temporary AND NOT d.synthetic"
+    };
+    let visible = sqlx::query_scalar::<_, i64>(query)
+        .bind(serde_json::to_string(&ids)?)
+        .fetch_all(pool)
+        .await?;
+    Ok(visible.into_iter().collect())
+}
+
 pub(crate) async fn page(
     State(state): State<AppState>,
     OriginalUri(uri): OriginalUri,
@@ -386,7 +404,17 @@ pub(crate) async fn page(
             }
         }
     };
-    let results = index.results(query);
+    let mut results = index.results(query);
+    if !results.is_empty() {
+        let visible = match public_result_ids(&state.pool, &results).await {
+            Ok(visible) => visible,
+            Err(error) => {
+                eprintln!("Could not verify search results: {error:?}");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
+        results.retain(|record| visible.contains(&record.id));
+    }
     let Some(offset) = (page_number - 1).checked_mul(PAGE_SIZE) else {
         return StatusCode::NOT_FOUND.into_response();
     };

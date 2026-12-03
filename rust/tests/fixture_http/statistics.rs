@@ -812,4 +812,60 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
     assert_eq!(headers[header::CONTENT_TYPE], "text/csv");
     assert!(csv.contains("Played Tournament"));
     assert!(csv.contains("27.5"));
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (3,'Novice Award Team','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
+         VALUES ($1,2,1,2,TRUE,FALSE),($1,1,0,2,TRUE,FALSE),($1,3,0,1,TRUE,FALSE)",
+    )
+    .bind(played)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+         VALUES ($1,$2,1,1,FALSE,TRUE,FALSE),($1,$3,1,2,TRUE,TRUE,FALSE),($1,$4,0,1,TRUE,TRUE,FALSE)",
+    )
+    .bind(played)
+    .bind(first)
+    .bind(second)
+    .bind(opponent)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (status, _, tournament) = support::send(
+        &features,
+        "GET",
+        &format!("/api/tournaments/{played}/detail/"),
+        &[("accept", "application/json")],
+        "",
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let tournament: Value = serde_json::from_str(&tournament).unwrap();
+    let team_ids = |division| {
+        tournament["team_awards"][division]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|award| award["team"]["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(team_ids("varsity"), [1, 2]);
+    assert_eq!(team_ids("novice"), [3]);
+    assert_eq!(tournament["speaker_awards"]["varsity"][1]["tie"], true);
+    assert_eq!(
+        tournament["speaker_awards"]["varsity"][0]["tie_display"],
+        true
+    );
+    assert_eq!(
+        tournament["speaker_awards"]["novice"][0]["display_place"],
+        0
+    );
+    assert_eq!(tournament["tab_cards_available"], true);
+    assert_eq!(tournament["team_tab_cards"], json!([]));
 }

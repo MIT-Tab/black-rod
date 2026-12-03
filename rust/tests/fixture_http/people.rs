@@ -968,7 +968,36 @@ async fn reindex_and_profile_mutations_refresh_search_in_both_workers() {
         .unwrap();
     let duplicate = profile(&pool, "Indexrefresh Renamed", home, None).await;
     let duplicate = (format!("/core/debaters/{duplicate}"), renamed.1.clone());
+    let deleted = profile(&pool, "Indexrefresh Deleted", home, None).await;
+    let hidden = profile(&pool, "Indexrefresh Hidden", home, None).await;
     writer.run_command("reindex_haystack", &[]).await.unwrap();
+    for worker in &workers {
+        assert_eq!(
+            search(worker).await,
+            BTreeSet::from([
+                renamed.clone(),
+                duplicate.clone(),
+                (
+                    format!("/core/debaters/{deleted}"),
+                    "Indexrefresh Deleted".into()
+                ),
+                (
+                    format!("/core/debaters/{hidden}"),
+                    "Indexrefresh Hidden".into()
+                ),
+            ])
+        );
+    }
+    sqlx::query("DELETE FROM core_debater WHERE id=$1")
+        .bind(deleted)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET synthetic=TRUE WHERE id=$1")
+        .bind(hidden)
+        .execute(&pool)
+        .await
+        .unwrap();
     for worker in &workers {
         assert_eq!(
             search(worker).await,
@@ -1835,6 +1864,7 @@ async fn team_directory_escapes_stored_names_and_keeps_single_and_two_person_ros
         }
         let api = directory_json(&app, &format!("/api/teams/{team_id}/detail/")).await;
         assert_eq!(api["team"]["name"], name);
+        assert_eq!(api["team"]["hybrid"], false);
         assert_eq!(api["team"]["debaters"].as_array().unwrap().len(), count);
     }
 }

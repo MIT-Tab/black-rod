@@ -691,6 +691,54 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | External IDs and school aliases match their local records. The operator can approve new schools and profile affiliations or link pending rows to existing records, and results are saved against the resolved roster. | `ImportManagementHelpersTests.clean_keys_and_lookup_school`, `ImportManagementMutationTests.create_schools_handles_links_and_creates`, `ImportManagementMutationTests.create_debaters_creates_and_links_records`, `ImportManagementMutationTests.create_teams_still_works` | [Corrected result and ballot import][assertion-190], [Staging, identity linking, and scoped cleanup][assertion-215] |
 | Result entry replaces previously stored speaker and team placements with the submitted awards and rebuilds the eligible rankings | `ImportManagementMutationTests.create_speaker_awards_resets_and_updates`, `ImportManagementMutationTests.create_team_awards_resets_results` | [Placement replacement and rankings][assertion-189], [Persisted placements and duplicate rejection][assertion-131] |
 
+### [test_integration.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_integration.py)
+
+21 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Saved tournaments retain their host, and team and school profiles expose stored members, including single-speaker teams | `CoreIntegrationTest.model_creation_integration`, `CoreIntegrationTest.school_debater_relationship`, `CoreIntegrationTest.school_tournament_hosting` | [School roster and host relationships][assertion-14], [Single and paired rosters][assertion-127] |
+| Tournament creation keeps an explicit manual name and host, otherwise generates a name from the host, and preserves its season for directory filtering | `CoreIntegrationTest.tournament_without_host_workflow`, `CoreIntegrationTest.tournament_season_filtering`, `ModelMethodsTest.tournament_name_auto_update`, `ModelMethodsTest.tournament_manual_name_override` | [Tournament naming and host][assertion-124], [Tournament season filter][assertion-217] |
+| Team name maintenance uses school names and member initials. The profile API identifies cross-school teams as hybrids and serves the stored names and rosters of solo and partnered teams. | `CoreIntegrationTest.team_name_update_workflow`, `CoreIntegrationTest.hybrid_team_detection`, `ModelMethodsTest.team_long_name_property`, `ModelMethodsTest.team_single_debater_long_name` | [Generated full and short team names][assertion-201], [Hybrid rosters][assertion-75], [Team labels and member count][assertion-127] |
+| Video creation stores the tournament and participants. The native admin label includes the tournament, season, and round. | `CoreIntegrationTest.video_tournament_relationship`, `ModelMethodsTest.video_string_representation` | [Video records and admin labels][assertion-86] |
+| Profiles show normalized full names, the stored Varsity and Novice labels, and the affiliated school | `CoreIntegrationTest.debater_status_workflow`, `ModelMethodsTest.debater_name_property`, `ModelMethodsTest.debater_name_with_whitespace`, `model_field_validations` | [Profile status and associations][assertion-218], [Form submission and normalized names][assertion-123] |
+| School records support both standings eligibility values, and deleting a school removes related lookups and clears the surviving debater’s school association | `ModelMethodsTest.school_included_in_oty_default`, `ModelMethodsTest.school_included_in_oty_false`, `model_managers`, `cascade_behaviors` | [School creation, lookup, and deletion][assertion-122] |
+
+### [test_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_views.py)
+
+18 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The standings home renders. Password login opens a browser session for an authenticated user. | `ViewTestCase.home_page_loads`, `ViewTestCase.authenticated_access` | [Standings home][assertion-219], [Login, browser session, and expiry][assertion-13] |
+| Public school and debater responses serialize names and links alongside their affiliations and hosting history | `ViewTestCase.school_model_methods_work`, `ViewTestCase.debater_model_methods_work`, `ViewTestCase.model_relationships`, `ModelIntegrationTest.debater_status_behavior` | [Names, links, and status][assertion-218], [Roster and hosting data][assertion-14] |
+| Search matches eligible stored IDs, verifies only its candidates against the database in one query, and suppresses synthetic records and results that have been deleted since the index was loaded | `ViewTestCase.filtered_search_view_excludes_synthetic_debaters`, `ViewTestCase.filtered_search_view_disables_load_all`, `ViewTestCase.filtered_search_view_skips_missing_objects`, `ViewTestCase.filtered_search_view_resolves_debaters_by_pk_without_object_lookup` | [Search visibility and stale index rows][assertion-202] |
+| Creating a school persists its settings. Removing it clears the surviving debater’s association. Tournament creation defaults to five rounds and keeps a manual name when present. | `ModelIntegrationTest.school_cascade_behavior`, `ModelIntegrationTest.tournament_defaults`, `model_creation` | [School record and deletion][assertion-122], [Tournament defaults][assertion-124] |
+| Standings select the requested tab and season, expose the historical online qualifying threshold and novice tab when applicable, and recover from invalid selections. Replay binds the requested season and tab to the correct API URL. | `IndexViewTests.index_sets_online_context_for_online_season`, `IndexViewTests.index_sanitizes_inputs_and_disables_noty`, `IndexViewTests.standings_replay_view_loads` | [Season settings and replay][assertion-219] |
+| ELO requires exclusive preview access and paginates ranked speakers at 50 per page with next and previous controls | `IndexViewTests.elo_dashboard_requires_exclusive_pre_access`, `IndexViewTests.elo_dashboard_paginates_rankings_50_per_page` | [ELO preview permission and pagination][assertion-220] |
+
+### [test_tournament_views.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_tournament_views.py)
+
+9 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The tournament list defaults to current-season events with results, filters by the number of teams and points available, shows the winning roster and top speaker, and sorts by field size | `tournament_filter_defaults_to_current_season`, `tournament_list_view_filters_to_tournaments_with_results`, `tournament_list_columns_filters_and_sorting` | [Tournament list and metrics][assertion-217] |
+| Tournament detail separates team and speaker divisions, deduplicates teams with awards in both divisions, and displays tied speaker places. Tab-card search exposes two teams with a recorded ballot when enabled for a signed-in reader. | `tournament_detail_view_builds_context`, `tournament_detail_view_builds_tab_card_search_context_when_enabled` | [Tournament awards and tab-card controls][assertion-80] |
+| The normal tournament form saves valid input and returns to the tournament detail | `tournament_create_view_uses_default_form_valid` | [Tournament create and edit][assertion-221] |
+| Autocomplete matches query text and offers labels with the tournament ID and season. The results-entry picker includes only tournaments that still need results. | `all_tournament_autocomplete_filters_query`, `tournament_autocomplete_only_unentered` | [Tournament lookup and results picker][assertion-217] |
+| The schedule groups the current or requested season into calendar months and tournament weeks | `schedule_view_groups_by_month` | [Calendar grouping][assertion-73] |
+
+### [test_tournament_views_legacy.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/integration/test_tournament_views_legacy.py)
+
+7 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The public list returns reviewed tournaments and applies text and season filters. An unknown tournament detail returns 404. | `TournamentViewsTest.tournament_list_view`, `TournamentViewsTest.nonexistent_tournament_404`, `TournamentViewsTest.tournament_search_view`, `TournamentViewsTest.tournament_filter_by_season` | [Public list, filters, and missing detail][assertion-217] |
+| A public tournament detail displays the saved name and the posted placements in each division | `TournamentViewsTest.tournament_detail_view`, `TournamentViewsTest.tournament_view_with_results` | [Detail after creating a tournament][assertion-221], [Saved tournament awards][assertion-80] |
+| The public tournament details show individual qualification recipients | `TournamentViewsTest.tournament_with_qualifications` | [Tournament qualification display][assertion-5] |
+
 ## Archive inventory
 
 <details>
@@ -852,7 +900,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-12]: http.rs#L226
 [assertion-13]: fixture_http/workflows.rs#L13
 [assertion-14]: fixture_http/people.rs#L397
-[assertion-15]: fixture_http/people.rs#L1164
+[assertion-15]: fixture_http/people.rs#L1193
 [assertion-16]: fixture_http/maintenance.rs#L406
 [assertion-17]: fixture_http/maintenance.rs#L684
 [assertion-18]: fixture_http/maintenance.rs#L653
@@ -910,20 +958,20 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-70]: fixture_http/people.rs#L243
 [assertion-71]: query_budgets.rs#L690
 [assertion-72]: fixture_http/people.rs#L26
-[assertion-73]: fixture_http/editorial.rs#L24
+[assertion-73]: fixture_http/editorial.rs#L105
 [assertion-74]: fixture_http/people.rs#L330
 [assertion-75]: fixture_http/people.rs#L606
-[assertion-76]: fixture_http/people.rs#L1262
+[assertion-76]: fixture_http/people.rs#L1291
 [assertion-77]: fixture_http/people.rs#L118
-[assertion-78]: fixture_http/people.rs#L1063
-[assertion-79]: fixture_http/people.rs#L991
+[assertion-78]: fixture_http/people.rs#L1092
+[assertion-79]: fixture_http/people.rs#L1020
 [assertion-80]: fixture_http/statistics.rs#L602
 [assertion-81]: fixture_http/people.rs#L526
 [assertion-82]: fixture_http/statistics.rs#L464
 [assertion-83]: ../src/admin/speaks/distribution/tests.rs#L4
 [assertion-84]: ../src/admin/speaks/distribution/tests.rs#L16
 [assertion-85]: ../src/tournament_import/identity/tests.rs#L6
-[assertion-86]: fixture_http/videos.rs#L113
+[assertion-86]: fixture_http/videos.rs#L118
 [assertion-87]: ../src/elo/ingestion/tests.rs#L398
 [assertion-88]: ../src/elo/ingestion/tests.rs#L163
 [assertion-89]: fixture_http/speaks_statistics.rs#L168
@@ -960,11 +1008,11 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-120]: fixture_http/live.rs#L439
 [assertion-121]: fixture_http/live.rs#L840
 [assertion-122]: fixture_http/site_admin.rs#L129
-[assertion-123]: fixture_http/people.rs#L1656
-[assertion-124]: fixture_http/editorial.rs#L511
+[assertion-123]: fixture_http/people.rs#L1685
+[assertion-124]: fixture_http/editorial.rs#L616
 [assertion-125]: fixture_http/agent.rs#L127
 [assertion-126]: migrations.rs#L17
-[assertion-127]: fixture_http/people.rs#L1779
+[assertion-127]: fixture_http/people.rs#L1808
 [assertion-128]: fixture_http/tournament_audit.rs#L256
 [assertion-129]: fixture_http/site_admin.rs#L775
 [assertion-130]: ../src/claims/edit/tests.rs#L13
@@ -972,7 +1020,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-132]: fixture_http/synthetic.rs#L118
 [assertion-133]: fixture_http/synthetic.rs#L668
 [assertion-134]: fixture_http/workflows.rs#L2289
-[assertion-135]: fixture_http/people.rs#L1378
+[assertion-135]: fixture_http/people.rs#L1407
 [assertion-136]: fixture_http/synthetic.rs#L278
 [assertion-137]: fixture_http/synthetic.rs#L246
 [assertion-138]: fixture_http/synthetic.rs#L546
@@ -1054,3 +1102,8 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-214]: ../src/tournament_import/source/tests.rs#L10
 [assertion-215]: fixture_http/results_review.rs#L513
 [assertion-216]: ../src/tournament_import/results/forms/tests.rs#L4
+[assertion-217]: fixture_http/editorial.rs#L197
+[assertion-218]: fixture_http/people.rs#L21
+[assertion-219]: fixture_http/editorial.rs#L24
+[assertion-220]: fixture_http/workflows.rs#L1242
+[assertion-221]: fixture_http/editorial.rs#L468
