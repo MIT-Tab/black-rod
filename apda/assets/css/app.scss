@@ -102,44 +102,58 @@ nav.navbar {
     margin-bottom: 0;
 }
 
-.replay-home-controls {
+.standings-controls {
     display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    flex-wrap: wrap;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
 }
 
-.replay-season-picker {
-    padding: 0 !important;
-    margin: 0 !important;
-    height: 38px;
-    box-sizing: border-box;
-    align-items: center;
-}
-
-.replay-season-picker > .nav-item {
-    margin: 0 !important;
-    padding: 0 !important;
-}
-
-.watch-replay-btn {
-    border-color: #045fb0;
-    color: #045fb0 !important;
-    background-color: rgba(4, 95, 176, 0.08);
+.standings-season-controls {
+    display: flex;
+    gap: 0.5rem;
+    margin-left: auto;
+    max-width: 100%;
+    font-size: 1rem;
     font-weight: 600;
-    box-sizing: border-box;
-    display: flex;
-    align-items: center;
-    padding: 0 1.05rem;
-    border-radius: 0.5rem;
-    box-shadow: inset 0 0 0 1px rgba(4,95,176,0.25);
-    height: 38px;
+    line-height: 1.25;
 }
 
-.watch-replay-btn:hover {
-    background-color: #045fb0;
-    color: #fff !important;
-    box-shadow: inset 0 0 0 1px rgba(4,95,176,0.5);
+.standings-season-controls .watch-replay-btn,
+.standings-season-controls .dropdown-toggle {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: calc(0.5rem - 1px) 0.85rem;
+    border: 1px solid transparent;
+    font-size: inherit;
+    font-weight: inherit;
+    line-height: inherit;
+}
+
+.standings-season-controls .watch-replay-btn {
+    border-color: currentColor;
+    background: color-mix(in srgb, var(--ui-accent) 8%, transparent);
+}
+
+.standings-season-controls .watch-replay-btn:hover {
+    background: #045fb0;
+    color: white;
+}
+
+.standings-season-controls .dropdown {
+    flex-shrink: 0;
+}
+
+@media (min-width: 576px) {
+    .standings-controls {
+        flex-direction: row;
+        align-items: center;
+    }
+
+    .standings-controls > #expandAll {
+        order: -1;
+    }
 }
 
 .replay-coty-row-collapsed {
@@ -366,14 +380,6 @@ nav.navbar {
     .replay-date-label { flex-basis: 100%; }
     .replay-season-controls { align-items: stretch; }
     .replay-speed-control label { text-align: left; }
-
-    .replay-home-controls {
-        justify-content: flex-start;
-        gap: 0.5rem;
-        font-size: 0.875rem;
-
-        .watch-replay-btn { margin-right: 0 !important; }
-    }
 }
 
 @media (max-width: 575.98px) {

@@ -651,6 +651,10 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/core/live.html"),
     ),
     (
+        "core/_standings_controls.html",
+        include_str!("../templates/core/_standings_controls.html"),
+    ),
+    (
         "core/index.html",
         include_str!("../templates/core/index.html"),
     ),

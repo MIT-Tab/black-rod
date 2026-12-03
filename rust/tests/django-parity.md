@@ -536,7 +536,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-27]: ../src/points/tests.rs#L50
 [assertion-28]: ../src/points/tests.rs#L73
 [assertion-29]: fixture_http/statistics.rs#L220
-[assertion-30]: fixture_http/browser.rs#L260
+[assertion-30]: fixture_http/browser.rs#L277
 [assertion-31]: ../src/doty/tests.rs#L95
 [assertion-32]: fixture_http/statistics.rs#L8
 [assertion-33]: ../src/doty/tests.rs#L148

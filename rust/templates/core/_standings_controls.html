@@ -1,0 +1,31 @@
+<div class="standings-controls mb-2">
+    <div class="standings-season-controls">
+        {% if show_replay %}
+            <a class="btn btn-outline-primary watch-replay-btn"
+               href="{% url 'core:standings_replay' %}?season={{ current_season }}&amp;default={{ standings_tab }}">
+                Watch the season replay
+            </a>
+        {% endif %}
+        <div class="nav nav-pills dropdown">
+            <a class="nav-link dropdown-toggle active"
+               data-ui-dropdown
+               href="#"
+               role="button"
+               aria-haspopup="true"
+               aria-expanded="false">
+                {% for season in seasons %}
+                    {% if season.0 == current_season %}{{ season.1 }}{% endif %}
+                {% endfor %}
+            </a>
+            <div class="dropdown-menu dropdown-menu-right">
+                {% for season in season_options %}
+                    <a class="dropdown-item {% if season.0 == current_season %}active{% endif %}"
+                       href="{{ request.path }}?season={{ season.0 }}&amp;default={{ standings_tab }}">{{ season.1 }}</a>
+                {% endfor %}
+            </div>
+        </div>
+    </div>
+    {% if standings_tab == 'coty' %}
+        <button class="btn btn-primary" type="button" id="expandAll">Expand / Collapse All</button>
+    {% endif %}
+</div>
