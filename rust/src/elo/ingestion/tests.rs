@@ -56,7 +56,10 @@ async fn round_fixtures() -> AnyPool {
                    (9,1,1,1,2,5,'','','{}','P1','prelim'),
                    (10,1,1,1,2,6,'','','{}','P1','prelim');
             INSERT INTO core_roundstats (round_id,debater_id,speaks,ranks,metadata,score_index,source_status,stage)
-            VALUES (1,2,28,1,'{}',0,'','prelim'),(1,5,27,2,'{}',0,'','prelim');
+            VALUES (1,2,28,1,'{}',0,'','prelim'),(1,5,27,2,'{}',0,'','prelim'),
+                   (4,2,28,1,'{}',0,'','prelim'),(4,4,27,2,'{}',0,'','prelim'),
+                   (4,5,26,3,'{}',0,'','prelim'),(4,6,25,4,'{}',0,'','prelim'),
+                   (5,2,28,1,'{}',0,'','prelim');
             INSERT INTO core_debateralias (id,debater_id,source_name,normalized_name,created_at,updated_at)
             VALUES (1,2,'Alex Imported','alex imported',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
                    (2,4,'Blair Imported','blair imported',CURRENT_TIMESTAMP,CURRENT_TIMESTAMP),
@@ -224,6 +227,171 @@ async fn round_ingestion_respects_linked_speakers_import_sources_and_rated_outco
         .map(|(id, player)| (*id, player.current.elo))
         .collect();
     assert_eq!(ratings, [(1, 1520.0), (5, 1480.0)]);
+}
+
+#[tokio::test]
+async fn partial_manual_ballots_rate_the_scored_speaker_and_both_scored_opponents() {
+    let pool = round_fixtures().await;
+    let mut conn = pool.acquire().await.unwrap();
+    sqlx::query(
+        "INSERT INTO core_roundstats
+         (round_id,debater_id,speaks,ranks,metadata,score_index,source_status,stage)
+         VALUES (1,4,NULL,NULL,'{}',0,'','prelim'),(1,6,26,3,'{}',0,'','prelim')",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let people = People::load(&mut conn).await.unwrap();
+    let rounds = ingest(
+        &mut conn,
+        &people,
+        &BTreeSet::from(["2025".to_owned()]),
+        false,
+    )
+    .await
+    .unwrap();
+    let [prelim, _] = rounds.debates.as_slice() else {
+        panic!("expected one preliminary round and one outround");
+    };
+    assert_eq!(
+        prelim.teams,
+        [
+            vec![(1, "Alex Transfer".into())],
+            vec![(5, "Cameron Speaker".into()), (6, "Drew Speaker".into())],
+        ]
+    );
+    let result = rating::compute(
+        rounds.tournaments,
+        std::slice::from_ref(prelim),
+        RATING_SETTINGS,
+    );
+    assert_eq!(result.prelims, 1);
+    assert_eq!(result.outrounds, 0);
+    let ratings: Vec<_> = result
+        .players
+        .iter()
+        .map(|(id, player)| (*id, player.current.rounds, player.current.elo))
+        .collect();
+    assert_eq!(ratings, [(1, 1, 1520.0), (5, 1, 1480.0), (6, 1, 1480.0)]);
+}
+
+#[tokio::test]
+async fn imported_rounds_use_the_first_linked_source_to_identify_duplicate_forum_ballots() {
+    let pool = round_fixtures().await;
+    let mut conn = pool.acquire().await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO core_tournamentimport (id,tournament_id,import_type,original_file_name,source_hash,imported_at)
+         VALUES (2,1,'file_backup','alternate-source.json','backup',CURRENT_TIMESTAMP);
+         INSERT INTO core_importedroundmetadata_sources (importedroundmetadata_id,tournamentimport_id)
+         VALUES (1,2),(2,2);",
+    ).execute(&mut *conn).await.unwrap();
+    let people = People::load(&mut conn).await.unwrap();
+    let seasons = BTreeSet::from(["2025".to_owned()]);
+    let forums = ingest(&mut conn, &people, &seasons, false).await.unwrap();
+    assert_eq!(
+        forums
+            .debates
+            .iter()
+            .filter(|round| round.elimination)
+            .count(),
+        1
+    );
+    sqlx::query("DELETE FROM core_importedroundmetadata_sources WHERE tournamentimport_id=1")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let backups = ingest(&mut conn, &people, &seasons, false).await.unwrap();
+    let imported: Vec<_> = backups
+        .debates
+        .iter()
+        .filter(|round| round.elimination)
+        .collect();
+    assert_eq!(imported.len(), 2);
+    for round in imported {
+        assert_eq!(round.teams, forums.debates[1].teams);
+        assert_eq!(round.winner, 1);
+    }
+}
+
+#[tokio::test]
+async fn dashboard_rows_rank_scored_speakers_and_follow_qualification_and_manual_preferences() {
+    let pool = round_fixtures().await;
+    let mut conn = pool.acquire().await.unwrap();
+    let people = People::load(&mut conn).await.unwrap();
+    let rounds = ingest(
+        &mut conn,
+        &people,
+        &BTreeSet::from(["2025".to_owned()]),
+        false,
+    )
+    .await
+    .unwrap();
+    let ratings = rating::compute(
+        rounds.tournaments,
+        &rounds.debates,
+        rating::Settings {
+            exclude_proam: true,
+            ..RATING_SETTINGS
+        },
+    );
+    let display = profiles::Settings {
+        active: (2025, 2025),
+        min_rounds: 1,
+        min_out: 0,
+        exclude_dino: false,
+    };
+    let dashboard = async |conn: &mut AnyConnection| {
+        let people = People::load(conn).await.unwrap();
+        serde_json::to_value(
+            profiles::dashboard(conn, &people, &ratings, display)
+                .await
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    let initial = dashboard(&mut conn).await;
+    assert_eq!(initial["qual_data_available"], false);
+    assert_eq!(initial["excluded_default_opt_out_debaters"], 0);
+    let rows = initial["ranking_rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 2);
+    for (row, rank, name, elo) in [
+        (&rows[0], 1, "Alex Transfer", 1520.0),
+        (&rows[1], 2, "Cameron Speaker", 1480.0),
+    ] {
+        assert_eq!(row["rank"], rank);
+        assert_eq!(row["name"], name);
+        assert_eq!(row["elo"], elo);
+        assert_eq!(row["rounds"], 1);
+        assert_eq!(row["prelim_rounds"], 1);
+        assert_eq!(row["outround_rounds"], 0);
+    }
+
+    sqlx::query("UPDATE core_debater SET elo_manual_opt='opt_out' WHERE id=1")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let opt_out = dashboard(&mut conn).await;
+    assert_eq!(opt_out["qual_data_available"], false);
+    assert_eq!(opt_out["excluded_default_opt_out_debaters"], 1);
+    assert_eq!(opt_out["ranking_rows"][0]["name"], "Cameron Speaker");
+    assert_eq!(opt_out["ranking_rows"].as_array().unwrap().len(), 1);
+
+    sqlx::raw_sql(
+        "UPDATE core_debater SET elo_manual_opt='' WHERE id=1;
+         UPDATE core_debater SET elo_manual_opt='opt_in' WHERE id=2;
+         INSERT INTO core_qual (season,qual_type,debater_id,points,place,tied)
+         VALUES ('2025',0,3,12,1,FALSE);",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let opt_in = dashboard(&mut conn).await;
+    assert_eq!(opt_in["qual_data_available"], true);
+    assert_eq!(opt_in["excluded_default_opt_out_debaters"], 1);
+    assert_eq!(
+        opt_in["ranking_rows"].as_array().unwrap().as_slice(),
+        std::slice::from_ref(&rows[0])
+    );
 }
 
 #[tokio::test]

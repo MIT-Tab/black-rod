@@ -1055,11 +1055,21 @@ async fn elo_uses_linked_affiliations_for_school_display_season_filters_and_snap
         .await
         .unwrap();
     }
+    let proam = support::tournament(&pool, "ELO Pro-Am Invitational", beta).await;
+    sqlx::query("UPDATE core_tournament SET qual_type=7 WHERE id=$1")
+        .bind(proam)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_round
+        (round_number,victor,gov_id,opp_id,tournament_id,import_key,import_origin,metadata,round_label,stage)
+        VALUES (1,2,$1,$2,$3,'','','{}','P1','prelim')")
+        .bind(teams[1]).bind(teams[2]).bind(proam).execute(&pool).await.unwrap();
 
     let app = support::router(pool.clone());
     let (admin, _) = Browser::signin(&app, false, "/").await;
     let path = "/core/elo/";
-    let rankings = async |active, exclude_dino| {
+    let rankings = async |active, exclude_dino, request_proam| {
         let mut form = elo_controls("2025");
         for (key, value) in &mut form {
             match *key {
@@ -1071,6 +1081,9 @@ async fn elo_uses_linked_affiliations_for_school_display_season_filters_and_snap
         let mut form = form.to_vec();
         if exclude_dino {
             form.push(("elo-exclude_dino_rounds", "on"));
+        }
+        if request_proam {
+            form.push(("elo-include_proam", "on"));
         }
         let (status, _, body) = admin.submit(&app, path, &form).await;
         assert_eq!(status, StatusCode::OK);
@@ -1104,7 +1117,8 @@ async fn elo_uses_linked_affiliations_for_school_display_season_filters_and_snap
             })
             .collect::<Vec<_>>()
     };
-    let all = rankings("2024", false).await;
+    let all = rankings("2024", false, false).await;
+    assert_eq!(rankings("2024", false, true).await, all);
     assert_eq!(all.len(), 2);
     let casey = &all[0];
     assert_eq!((casey.rank, casey.name.as_str()), (1, "Casey Debater"));
@@ -1122,7 +1136,7 @@ async fn elo_uses_linked_affiliations_for_school_display_season_filters_and_snap
     );
     assert_eq!((all[1].rank, all[1].name.as_str()), (2, "Jordan Opponent"));
 
-    let affiliated_only = rankings("2024", true).await;
+    let affiliated_only = rankings("2024", true, false).await;
     assert_eq!(
         affiliated_only[0],
         Ranking {
@@ -1136,7 +1150,7 @@ async fn elo_uses_linked_affiliations_for_school_display_season_filters_and_snap
         }
     );
     assert_eq!(affiliated_only[1], all[1]);
-    let active_in_2025 = rankings("2025", false).await;
+    let active_in_2025 = rankings("2025", false, false).await;
     assert_eq!(active_in_2025.len(), 1);
     assert_eq!(
         (active_in_2025[0].rank, active_in_2025[0].name.as_str()),
@@ -1159,7 +1173,7 @@ async fn elo_uses_linked_affiliations_for_school_display_season_filters_and_snap
                 .0,
             StatusCode::FOUND
         );
-        let rows = rankings("2024", false).await;
+        let rows = rankings("2024", false, false).await;
         assert_eq!(rows.len(), expected, "alias preference {setting:?}");
         assert_eq!(rows.last().unwrap().name, "Jordan Opponent");
     }

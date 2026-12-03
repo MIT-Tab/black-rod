@@ -441,6 +441,120 @@ async fn denied_speaks_statistics_do_not_load_the_report(pool: &AnyPool, stateme
     );
 }
 
+async fn elo_keeps_imported_ballot_provenance_reads_batched(statements: &AtomicUsize) {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let campus = support::school(&pool, "ELO Query University").await;
+    let event = support::tournament(&pool, "ELO Query Invitational", campus).await;
+    let mut rosters = Vec::new();
+    for label in ["Government", "Opposition"] {
+        let name = format!("ELO {label}");
+        let member = support::profile(&pool, &name, campus, Some("2025")).await;
+        let roster = sqlx::query_scalar::<_, i64>(
+            "INSERT INTO core_team (name,short_name,synthetic)
+            VALUES ($1,'',FALSE) RETURNING CAST(id AS BIGINT)",
+        )
+        .bind(&name)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+            .bind(roster)
+            .bind(member)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let alias = sqlx::query_scalar::<_,i64>("INSERT INTO core_debateralias
+            (debater_id,source_name,normalized_name,created_at,updated_at)
+            VALUES ($1,$2,LOWER($2),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP) RETURNING CAST(id AS BIGINT)")
+            .bind(member).bind(&name).fetch_one(&pool).await.unwrap();
+        rosters.push((roster, alias));
+    }
+    let [(government, gov_alias), (opposition, opp_alias)] = rosters.as_slice() else {
+        unreachable!("the fixture contains both sides");
+    };
+    let create = async |number| {
+        let source = sqlx::query_scalar::<_, i64>(
+            "INSERT INTO core_tournamentimport
+            (tournament_id,import_type,original_file_name,source_hash,imported_at)
+            VALUES ($1,'file_backup',$2,$2,CURRENT_TIMESTAMP) RETURNING CAST(id AS BIGINT)",
+        )
+        .bind(event)
+        .bind(format!("elo-source-{number}.json"))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let round = sqlx::query_scalar::<_,i64>("INSERT INTO core_round
+            (tournament_id,gov_id,opp_id,round_number,round_label,stage,victor,import_key,import_origin,metadata)
+            VALUES ($1,$2,$3,$4,$5,'prelim',1,'','file_backup','{}') RETURNING CAST(id AS BIGINT)")
+            .bind(event).bind(government).bind(opposition).bind(number).bind(format!("P{number}"))
+            .fetch_one(&pool).await.unwrap();
+        let metadata = sqlx::query_scalar::<_, i64>(
+            "INSERT INTO core_importedroundmetadata
+            (round_id,gov_1_alias_id,opp_1_alias_id,raw_result_code,raw_outcome_text)
+            VALUES ($1,$2,$3,'G','Government') RETURNING CAST(id AS BIGINT)",
+        )
+        .bind(round)
+        .bind(gov_alias)
+        .bind(opp_alias)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        sqlx::query("INSERT INTO core_importedroundmetadata_sources (importedroundmetadata_id,tournamentimport_id)
+            VALUES ($1,$2)").bind(metadata).bind(source).execute(&pool).await.unwrap();
+    };
+    let small = support::router(pool.clone());
+    let (admin, _) = support::Browser::signin(&small, false, "/").await;
+    let form = [
+        ("elo-season_start", "2025"),
+        ("elo-season_end", "2025"),
+        ("elo-active_season_start", "2025"),
+        ("elo-active_season_end", "2025"),
+        ("elo-min_rounds", "1"),
+        ("elo-min_outrounds", "0"),
+        ("elo-k_max", "40"),
+        ("elo-k_min", "10"),
+        ("elo-k_decay_scale", "75"),
+        ("elo-initial_rating", "1500"),
+        ("elo-higher_elo_win_share", "50"),
+        ("elo-higher_elo_loss_share", "50"),
+    ];
+    let load = async |router: &axum::Router| {
+        measure(&pool, statements, admin.submit(router, "/core/elo/", &form)).await
+    };
+    let check_page = |(status, _, html): (StatusCode, _, String), rounds: &str| {
+        assert_eq!(status, StatusCode::OK);
+        let page = Html::parse_document(&html);
+        let selector = Selector::parse("#elo-rankings-table tbody tr").unwrap();
+        let round_count = Selector::parse("td:nth-child(4)").unwrap();
+        let entries: Vec<_> = page.select(&selector).collect();
+        assert_eq!(entries.len(), 2);
+        for row in entries {
+            assert_eq!(
+                row.select(&round_count)
+                    .next()
+                    .unwrap()
+                    .attr("data-sort-value"),
+                Some(rounds)
+            );
+        }
+    };
+    create(1_i64).await;
+    let (few, response) = load(&small).await;
+    check_page(response, "1");
+    for number in 2..=12 {
+        create(number).await;
+    }
+    let large = support::router(pool.clone());
+    let (many, response) = load(&large).await;
+    check_page(response, "12");
+    assert!(few > 0);
+    assert_eq!(
+        many, few,
+        "ELO imported ballots should use a bounded set of SQL reads"
+    );
+}
+
 #[tokio::test]
 async fn standings_directories_and_result_entry_keep_database_queries_bounded() {
     // This integration test has its own process so unrelated SQLx events cannot affect the count.
@@ -493,4 +607,5 @@ async fn standings_directories_and_result_entry_keep_database_queries_bounded() 
     rank_tied_awards_in_a_fixed_number_of_queries(&statements).await;
     doty_preview_is_read_only_and_keeps_the_same_query_count(&statements).await;
     denied_speaks_statistics_do_not_load_the_report(&pool, &statements).await;
+    elo_keeps_imported_ballot_provenance_reads_batched(&statements).await;
 }

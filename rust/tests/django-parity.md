@@ -381,6 +381,52 @@ Each row lists the archived test functions and the Rust assertions checked in th
 | PostgreSQL tests serialize the correction against a concurrent writer and confirm that revocation is rechecked inside the write transaction | `revocation_is_rechecked_inside_write_transaction`, `postgres_serializes_ordinary_writers_with_agent_batch` | [Revocation during a write lock][assertion-163], [Correction after the ordinary writer][assertion-164], [PostgreSQL integration run][assertion-165] |
 | An agent can correct a hostless tournament while preserving the null host and can undo the edit | `tournament_without_host_can_be_corrected` | [Hostless date and round correction][assertion-125] |
 
+### [test_elo_forms.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_forms.py)
+
+7 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Every season range is clamped to 2017. Active season starts in 2018 when possible and in 2017 when it is the only option. | `elo_dashboard_form_clamps_slider_min_to_2017`, `elo_dashboard_form_defaults_active_start_to_2018_when_available`, `elo_dashboard_form_defaults_active_start_to_2017_if_thats_only_option`, `resolve_elo_season_bounds_clamps_minimum` | [Season defaults and slider bounds][assertion-166] |
+| The form exposes the limits and step sizes, accepts valid values, and identifies each invalid increment without replacing the dashboard | `elo_dashboard_form_rejects_invalid_increments`, `elo_dashboard_form_accepts_requested_increment_ranges`, `elo_dashboard_form_sets_input_steps_and_limits` | [Form attributes and submitted increments][assertion-140] |
+
+### [test_elo_profiles.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_profiles.py)
+
+7 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| The dashboard serializes names, counts, and Elo ratings with descending ranks. Manual opt-out removes a rated profile and opt-in can retain one when other qualifications exist. | `build_dashboard_payload_returns_core_row_fields`, `build_dashboard_payload_sorts_by_elo_desc`, `build_dashboard_payload_respects_manual_opt_out`, `build_dashboard_payload_respects_manual_opt_in` | [Rankings and manual preferences][assertion-167] |
+| Active seasons use the linked affiliated profiles, the schools list excludes unaffiliated entries, and excluding dino rounds displays the last affiliated season snapshot | `build_dashboard_payload_uses_affiliated_canonical_seasons_for_active_filter`, `build_dashboard_payload_shows_all_alias_group_schools_except_unaffiliated`, `build_dashboard_payload_uses_end_of_affiliation_snapshot_when_excluding_dino_rounds` | [Linked affiliations and dashboard settings][assertion-168] |
+
+### [test_elo_runtime_ingestion.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_runtime_ingestion.py)
+
+11 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| A partially scored manual side contributes only its scored member and both scored opponents receive one rating update | `ingestion_collapses_side_to_single_speaker_when_only_one_has_speaks`, `partner_mode_updates_only_scored_partner_when_teammate_missing_speaks` | [Partially scored side and three ratings][assertion-169] |
+| Imported aliases supply participant names. The linked source controls duplicate handling, the audit displays the source filename, and SQL reads stay fixed as imports grow. | `debate_source_fields_uses_prefetched_import_sources_without_extra_queries`, `ingestion_uses_imported_alias_names_and_sources` | [Batched provenance reads][assertion-170], [Ordered import sources and deduplication][assertion-171], [Rating inputs and linked identities][assertion-88], [Audit overview and detail][assertion-143] |
+| Linked speakers share their canonical rating identity. The round stage drives elimination counts, and linked first seasons distinguish Pro-Am partners. | `ingestion_collapses_linked_debater_ids_before_rating`, `ingestion_marks_outrounds_from_round_stage`, `ingestion_marks_proam_partnerships_from_first_year_status_across_linked_profiles` | [Rating inputs and linked identities][assertion-88] |
+| Novice events stay out of the default pipeline and enter only when requested | `ingestion_excludes_novice_tournament_by_default`, `ingestion_includes_novice_tournament_when_requested` | [Regular and novice tournament selection][assertion-87] |
+| Byes and forfeits are excluded from the rated rounds even when they have a reported winner and stored speaker scores | `ingestion_skips_bye_rounds_even_when_marked_rated`, `ingestion_skips_non_debated_administrative_advances` | [Rating inputs and linked identities][assertion-88] |
+
+### [test_elo_runtime_pipeline_cache.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_runtime_pipeline_cache.py)
+
+4 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| Repeated calculations reuse the ingestion and rating caches. Rating changes retain ingestion, display changes retain both, and the old Pro-Am request flag leaves the accepted tournament inputs unchanged. | `pipeline_result_cache_reuses_full_run`, `pipeline_cache_reuses_ingestion_when_rating_params_change`, `pipeline_cache_reuses_compute_when_only_display_filters_change`, `pipeline_normalizes_include_proam_flag_away` | [Ingestion and rating caches][assertion-172], [Linked affiliations and dashboard settings][assertion-168] |
+
+### [test_elo_cache.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_cache.py)
+
+3 archived functions.
+
+| Behavior | Archived functions | Native assertions |
+| --- | --- | --- |
+| A dashboard round-trips by user and both settings signatures, and advancing the namespace hides prior results in the same process or another worker | `elo_cache_state_round_trip`, `elo_cache_respects_compute_and_display_signatures`, `elo_cache_invalidation_bumps_namespace_and_hides_old_entries` | [Dashboard cache in local and separate workers][assertion-173] |
+
 ## Archive inventory
 
 <details>
@@ -436,8 +482,8 @@ The links identify the Rust tests used for review of each archived file. The cou
 | [tests/unit/test_database.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_database.py) | 9 | [migrations.rs][rust-test-13], [site_admin.rs][rust-test-4], [tournament_audit.rs][rust-test-5], [people.rs][rust-test-2] |
 | [tests/unit/test_elo_cache.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_cache.py) | 3 | [elo/tests.rs][rust-test-30], [elo/ingestion/tests.rs][rust-test-31], [workflows.rs][rust-test-14] |
 | [tests/unit/test_elo_forms.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_forms.py) | 7 | [workflows.rs][rust-test-14] |
-| [tests/unit/test_elo_profiles.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_profiles.py) | 7 | [workflows.rs][rust-test-14] |
-| [tests/unit/test_elo_runtime_ingestion.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_runtime_ingestion.py) | 11 | [elo/ingestion/tests.rs][rust-test-31], [workflows.rs][rust-test-14] |
+| [tests/unit/test_elo_profiles.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_profiles.py) | 7 | [workflows.rs][rust-test-14], [elo/ingestion/tests.rs][rust-test-31] |
+| [tests/unit/test_elo_runtime_ingestion.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_runtime_ingestion.py) | 11 | [elo/ingestion/tests.rs][rust-test-31], [workflows.rs][rust-test-14], [query_budgets.rs][rust-test-9], [tournament_audit.rs][rust-test-5] |
 | [tests/unit/test_elo_runtime_pipeline_cache.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_elo_runtime_pipeline_cache.py) | 4 | [elo/tests.rs][rust-test-30], [elo/ingestion/tests.rs][rust-test-31], [workflows.rs][rust-test-14] |
 | [tests/unit/test_export_canonical_import_data_command.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_export_canonical_import_data_command.py) | 1 | [maintenance.rs][rust-test-28] |
 | [tests/unit/test_focused_coverage.py](https://github.com/MIT-Tab/black-rod/blob/58199652/tests/unit/test_focused_coverage.py) | 11 | [editorial.rs][rust-test-7], [people.rs][rust-test-2], [videos.rs][rust-test-22], [migrations.rs][rust-test-13] |
@@ -597,7 +643,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-68]: ../src/immaculate/practice/tests.rs#L140
 [assertion-69]: fixture_http/people.rs#L178
 [assertion-70]: fixture_http/people.rs#L243
-[assertion-71]: query_budgets.rs#L445
+[assertion-71]: query_budgets.rs#L559
 [assertion-72]: fixture_http/people.rs#L26
 [assertion-73]: fixture_http/editorial.rs#L24
 [assertion-74]: fixture_http/people.rs#L330
@@ -613,8 +659,8 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-84]: ../src/admin/speaks/distribution/tests.rs#L16
 [assertion-85]: ../src/tournament_import/identity/tests.rs#L6
 [assertion-86]: fixture_http/videos.rs#L7
-[assertion-87]: ../src/elo/ingestion/tests.rs#L230
-[assertion-88]: ../src/elo/ingestion/tests.rs#L160
+[assertion-87]: ../src/elo/ingestion/tests.rs#L398
+[assertion-88]: ../src/elo/ingestion/tests.rs#L163
 [assertion-89]: fixture_http/speaks_statistics.rs#L168
 [assertion-90]: fixture_http/speaks_statistics.rs#L392
 [assertion-91]: query_budgets.rs#L420
@@ -660,13 +706,13 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-131]: fixture_http/workflows.rs#L465
 [assertion-132]: fixture_http/synthetic.rs#L118
 [assertion-133]: fixture_http/synthetic.rs#L668
-[assertion-134]: fixture_http/workflows.rs#L1799
+[assertion-134]: fixture_http/workflows.rs#L1813
 [assertion-135]: fixture_http/people.rs#L1368
 [assertion-136]: fixture_http/synthetic.rs#L278
 [assertion-137]: fixture_http/synthetic.rs#L246
 [assertion-138]: fixture_http/synthetic.rs#L546
 [assertion-139]: fixture_http/synthetic.rs#L565
-[assertion-140]: fixture_http/workflows.rs#L1169
+[assertion-140]: fixture_http/workflows.rs#L1183
 [assertion-141]: fixture_http/synthetic.rs#L439
 [assertion-142]: fixture_http/synthetic.rs#L176
 [assertion-143]: fixture_http/tournament_audit.rs#L568
@@ -680,7 +726,7 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-151]: fixture_http/agent/record_workflows.rs#L291
 [assertion-152]: fixture_http/agent.rs#L530
 [assertion-153]: fixture_http/agent/record_workflows.rs#L194
-[assertion-154]: ../src/elo/ingestion/tests.rs#L90
+[assertion-154]: ../src/elo/ingestion/tests.rs#L93
 [assertion-155]: fixture_http/agent/record_workflows.rs#L381
 [assertion-156]: fixture_http/agent/record_workflows.rs#L726
 [assertion-157]: fixture_http/agent/record_workflows.rs#L255
@@ -692,3 +738,11 @@ The links identify the Rust tests used for review of each archived file. The cou
 [assertion-163]: fixture_http/agent.rs#L231
 [assertion-164]: fixture_http/agent.rs#L196
 [assertion-165]: fixture_http.rs#L376
+[assertion-166]: fixture_http/workflows.rs#L936
+[assertion-167]: ../src/elo/ingestion/tests.rs#L317
+[assertion-168]: fixture_http/workflows.rs#L971
+[assertion-169]: ../src/elo/ingestion/tests.rs#L233
+[assertion-170]: query_budgets.rs#L444
+[assertion-171]: ../src/elo/ingestion/tests.rs#L279
+[assertion-172]: ../src/elo/ingestion/tests.rs#L430
+[assertion-173]: ../src/elo/ingestion/tests.rs#L513
