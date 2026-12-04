@@ -1,0 +1,56 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+state="$root/tmp/black-rod-task"
+port="${BR_PORT:-8000}"
+
+if [[ ${1:-} == seed-user && $# == 1 ]]; then
+  python3 - "$state/dev.sqlite3" <<'PY'
+import base64
+import hashlib
+import secrets
+import sqlite3
+import sys
+from pathlib import Path
+
+path = Path(sys.argv[1])
+if not path.is_file():
+    sys.exit("Start the fixture preview before seeding its staff account.")
+salt = secrets.token_hex(12)
+iterations = 600_000
+digest = hashlib.pbkdf2_hmac("sha256", b"password", salt.encode(), iterations)
+password = f"pbkdf2_sha256${iterations}${salt}${base64.b64encode(digest).decode()}"
+with sqlite3.connect(path) as db:
+    db.execute(
+        """INSERT INTO core_user (username, password, email, first_name, last_name,
+           date_joined, is_active, is_staff, is_superuser, can_view_private_videos)
+           VALUES ('tab', ?, '', '', '', CURRENT_TIMESTAMP, TRUE, TRUE, TRUE, FALSE)
+           ON CONFLICT(username) DO UPDATE SET password=excluded.password,
+           is_active=TRUE, is_staff=TRUE, is_superuser=TRUE""",
+        (password,),
+    )
+print("Preview staff login: tab / password")
+PY
+  exit
+fi
+
+if [[ $# != 0 || ! $port =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
+  echo "Usage: [BR_PORT=8000] preview [seed-user]" >&2
+  exit 2
+fi
+
+if [[ ! -x "$root/node_modules/.bin/webpack" ]]; then
+  echo "Run npm ci with the Node version from .nvmrc first." >&2
+  exit 1
+fi
+
+cd "$root"
+printf 'Fixture preview: http://127.0.0.1:%s\n' "$port"
+exec env -i PATH="$PATH" HOME="$HOME" \
+  "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
+  "CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$root/rust/target}" \
+  ENV=development DOT_ENV_FILE=/dev/null LIVE_MITTAB_DIRECTORY_URL= \
+  "BR_STATE=$state" "BLACK_ROD_RELEASE_ROOT=$root" \
+  "BLACK_ROD_BIND=127.0.0.1:$port" "BLACK_ROD_ALLOWED_HOSTS=127.0.0.1,localhost" \
+  "BLACK_ROD_MEDIA_ROOT=$state/media" bin/dev-server
