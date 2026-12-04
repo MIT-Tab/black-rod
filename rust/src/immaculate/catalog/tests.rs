@@ -61,7 +61,7 @@ async fn linked_careers_keep_private_awards_and_count_distinct_qualifying_events
     let pool = archived_clue_fixtures().await;
     let mut conn = pool.acquire().await.unwrap();
     let day = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
-    let catalog = load(&mut conn, day, &[]).await.unwrap();
+    let catalog = load(&mut conn, day, &[], false).await.unwrap();
     let people = |key: &str| {
         catalog.clues[key]
             .people
@@ -94,8 +94,27 @@ async fn linked_careers_keep_private_awards_and_count_distinct_qualifying_events
     assert!(!catalog.clues.contains_key("attendance_semester:5"));
     assert_eq!(
         catalog.rarity["a1"].total(),
-        super::rarity(1, 20.0, 20, 0, 5).total()
+        super::rarity(1, 20.0, 15, 0, 5).total()
     );
+    assert!(catalog.rarity["a1"].finish.is_none());
+    let finish = catalog.rarity["d3"].finish.unwrap();
+    assert!(finish.nationals);
+    assert_eq!(finish.rank, 1);
+}
+
+#[test]
+fn tournament_finish_weight_uses_place_field_size_and_nationals() {
+    for (kind, reference) in [(FinishKind::Team, 32), (FinishKind::Speaker, 64)] {
+        let finish = |rank, size, nationals| Finish::new(kind, rank, size, nationals);
+        let standard = finish(1, reference, false).value();
+        assert_eq!(standard, 10.0);
+        assert_eq!(finish(1, reference, true).value(), 2.0 * standard);
+        assert_eq!(finish(1, reference * 2, false).value(), 1.25 * standard);
+        assert_eq!(finish(1, reference / 2, false).value(), 0.75 * standard);
+        assert_eq!(finish(1, -1, false).value(), standard);
+        assert!(finish(2, reference, false).value() < standard);
+        assert_eq!(finish(1, reference * 100, false).value(), 1.5 * standard);
+    }
 }
 
 #[tokio::test]
@@ -117,12 +136,13 @@ async fn linked_rarity_combines_career_spans_and_counts_seasonal_points_once() {
         &mut conn,
         NaiveDate::from_ymd_opt(2026, 10, 16).unwrap(),
         &[],
+        false,
     )
     .await
     .unwrap();
     assert_eq!(
         catalog.rarity["a1"].total(),
-        super::rarity(1, 150.0, 20, 4, 5).total()
+        super::rarity(1, 150.0, 15, 4, 5).total()
     );
     assert_eq!(catalog.clues["SOTY:10"].frequency("a1"), 1.0);
     assert_eq!(catalog.clues["TOTY:10"].frequency("a1"), 1.0);
@@ -135,7 +155,7 @@ async fn host_clues_need_recent_publication_evidence_and_hidden_partners_remain_
     let pool = archived_clue_fixtures().await;
     let mut conn = pool.acquire().await.unwrap();
     let day = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
-    let catalog = load(&mut conn, day, &[]).await.unwrap();
+    let catalog = load(&mut conn, day, &[], false).await.unwrap();
     assert!(!catalog.clues.contains_key("speaker:4:5"));
     assert_eq!(
         catalog.clues["speaker:2:5"].people,
@@ -149,6 +169,7 @@ async fn host_clues_need_recent_publication_evidence_and_hidden_partners_remain_
         &mut conn,
         NaiveDate::from_ymd_opt(2030, 10, 16).unwrap(),
         &[],
+        false,
     )
     .await
     .unwrap();
@@ -158,7 +179,7 @@ async fn host_clues_need_recent_publication_evidence_and_hidden_partners_remain_
         .execute(&mut *conn)
         .await
         .unwrap();
-    let hidden = load(&mut conn, day, &[]).await.unwrap();
+    let hidden = load(&mut conn, day, &[], false).await.unwrap();
     assert!(!hidden.clues.contains_key("partner:a1"));
     assert!(hidden.clues["SOTY:10"].people.contains("a1"));
     assert!(hidden.clues["host:1:1"].people.contains("a1"));

@@ -404,7 +404,7 @@ async fn generate_daily(state: &AppState, day: NaiveDate) -> Result<Option<Board
             })
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
-    let catalog = catalog::load(&mut tx, day, &[]).await?;
+    let catalog = catalog::load(&mut tx, day, &[], false).await?;
     let built = tokio::task::spawn_blocking(move || generate::build(day, catalog, &history, None))
         .await
         .map_err(|_| ApiError::Serialization)?;
@@ -1164,6 +1164,10 @@ async fn reveal(
         &board.rows[cell / scoring::WIDTH],
         &board.columns[cell % scoring::WIDTH],
     ];
+    let chosen = guesses
+        .iter()
+        .rev()
+        .find(|guess| guess.cell == cell && guess.score.is_some_and(|score| score > 0));
     let guesses: Vec<_> = guesses
         .iter()
         .filter(|guess| guess.cell == cell && guess.score.is_none())
@@ -1185,12 +1189,24 @@ async fn reveal(
             .then_some((*topic).to_owned())
         })
         .collect();
-    let profiles = answer_profiles(pool, board, cell).await?;
+    let mut profiles = answer_profiles(pool, board, cell).await?;
+    let chosen_profile = chosen.and_then(|guess| {
+        let index = profiles
+            .iter()
+            .position(|profile| Some(profile.id) == guess.debater_id)
+            .or_else(|| {
+                profiles
+                    .iter()
+                    .position(|profile| profile.person == guess.person)
+            })?;
+        profiles[..=index].rotate_right(1);
+        Some(profiles[0].id)
+    });
     let published = board.explanations.get(cell);
     let reconstruct = published.is_none() && !profiles.is_empty();
     let catalog = if approximate || !needed.is_empty() || reconstruct {
         let mut conn = pool.acquire().await?;
-        Some(catalog::load(&mut conn, board.date, &needed).await?)
+        Some(catalog::load(&mut conn, board.date, &needed, reconstruct).await?)
     } else {
         None
     };
@@ -1210,6 +1226,7 @@ async fn reveal(
         .into_iter()
         .filter(|profile| viewed.insert(profile.current_identity.clone()))
         .map(|profile| {
+            let picked = chosen.filter(|_| Some(profile.id) == chosen_profile);
             let saved = published.and_then(|cell| cell.get(&profile.person));
             let estimate = reconstructed.as_ref().and_then(|cell| {
                 let person = catalog.as_ref()?.aliases.get(&profile.id)?;
@@ -1217,7 +1234,8 @@ async fn reveal(
             });
             let explanation = saved.or(estimate);
             json!({
-                "name": profile.name,
+                "name": picked.map_or(profile.name.as_str(), |guess| guess.name.as_str()),
+                "selected": picked.is_some(),
                 "school": profile.school,
                 "score": profile.score,
                 "tier": scoring::tier(profile.score, best),
@@ -1227,14 +1245,30 @@ async fn reveal(
         })
         .collect();
     options.sort_by(|a, b| {
-        b["score"].as_i64().cmp(&a["score"].as_i64()).then_with(|| {
-            a["name"]
-                .as_str()
-                .unwrap_or_default()
-                .to_lowercase()
-                .cmp(&b["name"].as_str().unwrap_or_default().to_lowercase())
-        })
+        b["selected"]
+            .as_bool()
+            .cmp(&a["selected"].as_bool())
+            .then_with(|| b["score"].as_i64().cmp(&a["score"].as_i64()))
+            .then_with(|| {
+                a["name"]
+                    .as_str()
+                    .unwrap_or_default()
+                    .to_lowercase()
+                    .cmp(&b["name"].as_str().unwrap_or_default().to_lowercase())
+            })
     });
+    if let Some(guess) = chosen.filter(|_| chosen_profile.is_none()) {
+        options.insert(
+            0,
+            json!({
+                "name": guess.name,
+                "selected": true,
+                "score": guess.score,
+                "tier": scoring::tier(guess.score.unwrap_or_default(), best),
+                "explanation": published.and_then(|cell| cell.get(&guess.person)),
+            }),
+        );
+    }
     let misses: Vec<_> = guesses
         .iter()
         .map(|guess| {
