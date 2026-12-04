@@ -61,7 +61,7 @@ async fn linked_careers_keep_private_awards_and_count_distinct_qualifying_events
     let pool = archived_clue_fixtures().await;
     let mut conn = pool.acquire().await.unwrap();
     let day = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
-    let catalog = load(&mut conn, day, &[], false).await.unwrap();
+    let catalog = load(&mut conn, day, &[]).await.unwrap();
     let people = |key: &str| {
         catalog.clues[key]
             .people
@@ -94,27 +94,45 @@ async fn linked_careers_keep_private_awards_and_count_distinct_qualifying_events
     assert!(!catalog.clues.contains_key("attendance_semester:5"));
     assert_eq!(
         catalog.rarity["a1"].total(),
-        super::rarity(1, 20.0, 15, 0, 5).total()
+        super::rarity(1, 20.0, 0, 4.5).total()
     );
-    assert!(catalog.rarity["a1"].finish.is_none());
-    let finish = catalog.rarity["d3"].finish.unwrap();
-    assert!(finish.nationals);
-    assert_eq!(finish.rank, 1);
+    let attendance = catalog.rarity["a1"].attendance.unwrap();
+    assert_eq!(attendance.tournaments, 5);
+    assert_eq!(attendance.weighted, 4.5);
+    assert_eq!(
+        catalog.clues["event:Nationals:1"].weighted_matches["a1"],
+        1.5
+    );
+    assert_eq!(catalog.clues["top_speaker"].weighted_matches["a1"], 1.5);
+    assert!(catalog.clues["partner:a1"].weighted_matches.is_empty());
+    assert!(catalog.clues["SOTY:10"].weighted_matches.is_empty());
 }
 
 #[test]
-fn tournament_finish_weight_uses_place_field_size_and_nationals() {
-    for (kind, reference) in [(FinishKind::Team, 32), (FinishKind::Speaker, 64)] {
-        let finish = |rank, size, nationals| Finish::new(kind, rank, size, nationals);
-        let standard = finish(1, reference, false).value();
-        assert_eq!(standard, 10.0);
-        assert_eq!(finish(1, reference, true).value(), 2.0 * standard);
-        assert_eq!(finish(1, reference * 2, false).value(), 1.25 * standard);
-        assert_eq!(finish(1, reference / 2, false).value(), 0.75 * standard);
-        assert_eq!(finish(1, -1, false).value(), standard);
-        assert!(finish(2, reference, false).value() < standard);
-        assert_eq!(finish(1, reference * 100, false).value(), 1.5 * standard);
-    }
+fn field_size_and_nationals_weight_the_same_tournament_count() {
+    assert_eq!(tournament_weight(32, 0), 1.0);
+    assert_eq!(tournament_weight(64, 0), 1.25);
+    assert_eq!(tournament_weight(64, NATIONALS), 2.5);
+    assert_eq!(tournament_weight(16, 0), 0.75);
+    assert_eq!(tournament_weight(512, 0), 1.5);
+    assert_eq!(tournament_weight(-1, 0), 1.0);
+    assert_eq!(tournament_weight(-1, NATIONALS), 2.0);
+}
+
+#[test]
+fn existing_breakdowns_keep_their_original_rarity_total() {
+    let saved: CareerRarity = serde_json::from_value(serde_json::json!({
+        "base": 64.0,
+        "inactivity": 12.0,
+        "standings_discount": 10.0,
+        "career_discount": 4.0,
+        "attendance_discount": 8.0,
+        "prestige_discount": 3.6
+    }))
+    .unwrap();
+    assert_eq!(saved.total(), 50.4);
+    assert_eq!(saved.legacy_award_discount, Some(3.6));
+    assert!(saved.attendance.is_none());
 }
 
 #[tokio::test]
@@ -136,13 +154,12 @@ async fn linked_rarity_combines_career_spans_and_counts_seasonal_points_once() {
         &mut conn,
         NaiveDate::from_ymd_opt(2026, 10, 16).unwrap(),
         &[],
-        false,
     )
     .await
     .unwrap();
     assert_eq!(
         catalog.rarity["a1"].total(),
-        super::rarity(1, 150.0, 15, 4, 5).total()
+        super::rarity(1, 150.0, 4, 4.5).total()
     );
     assert_eq!(catalog.clues["SOTY:10"].frequency("a1"), 1.0);
     assert_eq!(catalog.clues["TOTY:10"].frequency("a1"), 1.0);
@@ -155,7 +172,7 @@ async fn host_clues_need_recent_publication_evidence_and_hidden_partners_remain_
     let pool = archived_clue_fixtures().await;
     let mut conn = pool.acquire().await.unwrap();
     let day = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
-    let catalog = load(&mut conn, day, &[], false).await.unwrap();
+    let catalog = load(&mut conn, day, &[]).await.unwrap();
     assert!(!catalog.clues.contains_key("speaker:4:5"));
     assert_eq!(
         catalog.clues["speaker:2:5"].people,
@@ -169,7 +186,6 @@ async fn host_clues_need_recent_publication_evidence_and_hidden_partners_remain_
         &mut conn,
         NaiveDate::from_ymd_opt(2030, 10, 16).unwrap(),
         &[],
-        false,
     )
     .await
     .unwrap();
@@ -179,7 +195,7 @@ async fn host_clues_need_recent_publication_evidence_and_hidden_partners_remain_
         .execute(&mut *conn)
         .await
         .unwrap();
-    let hidden = load(&mut conn, day, &[], false).await.unwrap();
+    let hidden = load(&mut conn, day, &[]).await.unwrap();
     assert!(!hidden.clues.contains_key("partner:a1"));
     assert!(hidden.clues["SOTY:10"].people.contains("a1"));
     assert!(hidden.clues["host:1:1"].people.contains("a1"));
@@ -209,18 +225,15 @@ fn attendance_clues_count_qualifying_semesters_years_and_careers_separately() {
 }
 
 #[test]
-fn rarity_rises_with_time_away_and_drops_with_achievements_and_attendance() {
-    let reference = super::rarity(4, 20.0, 10, 0, 0).total();
-    assert!(super::rarity(5, 20.0, 10, 0, 0).total() > reference);
-    assert!(super::rarity(4, 10.0, 10, 0, 0).total() > reference);
-    assert!(super::rarity(4, 20.0, 5, 0, 0).total() > reference);
-    assert!(super::rarity(2, 100.0, 10, 8, 0).total() < super::rarity(2, 100.0, 10, 4, 0).total());
-    assert!(super::rarity(2, 100.0, 10, 4, 0).total() < super::rarity(2, 100.0, 10, 1, 0).total());
-    assert!(super::rarity(2, 300.0, 20, 4, 0).total() < super::rarity(0, 100.0, 10, 3, 0).total());
-    assert!(super::rarity(0, 100.0, 10, 3, 0).total() < super::rarity(10, 300.0, 20, 4, 0).total());
+fn rarity_rises_with_time_away_and_drops_with_standings_points_and_attendance() {
+    let reference = rarity(4, 20.0, 0, 0.0).total();
+    assert!(rarity(5, 20.0, 0, 0.0).total() > reference);
+    assert!(rarity(4, 10.0, 0, 0.0).total() > reference);
+    assert!(rarity(2, 100.0, 8, 0.0).total() < rarity(2, 100.0, 4, 0.0).total());
+    assert!(rarity(2, 100.0, 4, 0.0).total() < rarity(2, 100.0, 1, 0.0).total());
 
     let scores: Vec<_> = (0..=16)
-        .map(|age| super::rarity(age, 100.0, 10, 0, 0).total())
+        .map(|age| rarity(age, 100.0, 0, 0.0).total())
         .collect();
     assert!((scores[2] - scores[0] - 1.0).abs() < 1e-9);
     assert!(scores[4] - scores[0] > 25.0);
@@ -228,10 +241,8 @@ fn rarity_rises_with_time_away_and_drops_with_achievements_and_attendance() {
     assert!(scores[13] - scores[6] > 30.0);
     assert!(scores.windows(2).all(|pair| pair[0] <= pair[1]));
 
-    let recent_discount =
-        super::rarity(2, 0.0, 0, 0, 0).total() - super::rarity(2, 0.0, 0, 0, 20).total();
-    let historical_discount =
-        super::rarity(15, 0.0, 0, 0, 0).total() - super::rarity(15, 0.0, 0, 0, 20).total();
+    let recent_discount = rarity(2, 0.0, 0, 0.0).total() - rarity(2, 0.0, 0, 20.0).total();
+    let historical_discount = rarity(15, 0.0, 0, 0.0).total() - rarity(15, 0.0, 0, 20.0).total();
     assert!(recent_discount > 15.0);
     assert!(historical_discount > 0.0);
     assert!(historical_discount < recent_discount / 2.0);

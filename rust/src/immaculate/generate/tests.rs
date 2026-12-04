@@ -258,9 +258,30 @@ fn score_curve_preserves_the_archived_range_and_discounts_frequent_answers() {
     assert_eq!(scores["frequent"].frequencies[1].discount, 0.0);
     assert!(scores["frequent"].score() < scores["once"].score());
 
-    let returning_career = super::super::catalog::rarity(4, 150.0, 10, 4, 36).total() - 2.0;
+    let returning_career = super::super::catalog::rarity(4, 150.0, 4, 36.0).total() - 2.0;
     let score = curve(returning_career).round_ties_even() as i64;
     assert!((25..=35).contains(&score));
+}
+
+#[test]
+fn qualifying_tournament_weights_change_the_discount_without_changing_match_count() {
+    let mut catalog = Catalog::default();
+    for (person, weight) in [("nationals", 2.5), ("small_field", 0.75)] {
+        catalog.plain("event".into(), "Event".into(), None, person, [1]);
+        catalog
+            .clues
+            .get_mut("event")
+            .unwrap()
+            .weighted_matches
+            .insert(person.into(), weight);
+    }
+    let clue = &catalog.clues["event"];
+    let nationals = clue_frequency(clue, "nationals");
+    let small_field = clue_frequency(clue, "small_field");
+    assert_eq!(nationals.matches, 1);
+    assert_eq!(small_field.matches, 1);
+    assert_eq!(nationals.discount, 2.0 * 2.5_f64.log2());
+    assert_eq!(small_field.discount, 0.0);
 }
 
 #[test]

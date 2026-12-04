@@ -46,7 +46,7 @@ fn seed() -> Result<u128, ring::error::Unspecified> {
 async fn generate(state: &AppState, day: NaiveDate) -> Result<Option<Board>, crate::ApiError> {
     let id = seed().map_err(|_| crate::ApiError::Serialization)?;
     let mut conn = state.pool.acquire().await?;
-    let catalog = catalog::load(&mut conn, day, &[], false).await?;
+    let catalog = catalog::load(&mut conn, day, &[]).await?;
     drop(conn);
     tokio::task::spawn_blocking(move || generate::build(day, catalog, &[], Some(id)))
         .await

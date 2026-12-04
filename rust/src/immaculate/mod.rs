@@ -404,7 +404,7 @@ async fn generate_daily(state: &AppState, day: NaiveDate) -> Result<Option<Board
             })
         })
         .collect::<Result<Vec<_>, ApiError>>()?;
-    let catalog = catalog::load(&mut tx, day, &[], false).await?;
+    let catalog = catalog::load(&mut tx, day, &[]).await?;
     let built = tokio::task::spawn_blocking(move || generate::build(day, catalog, &history, None))
         .await
         .map_err(|_| ApiError::Serialization)?;
@@ -1206,7 +1206,7 @@ async fn reveal(
     let reconstruct = published.is_none() && !profiles.is_empty();
     let catalog = if approximate || !needed.is_empty() || reconstruct {
         let mut conn = pool.acquire().await?;
-        Some(catalog::load(&mut conn, board.date, &needed, reconstruct).await?)
+        Some(catalog::load(&mut conn, board.date, &needed).await?)
     } else {
         None
     };

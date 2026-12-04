@@ -67,34 +67,6 @@ const scoreAdjustment = new Intl.NumberFormat(undefined, {
   signDisplay: "exceptZero",
 });
 
-function finishDescription(career) {
-  const { finish, weighted_finishes: weighted } = career;
-  if (!weighted) {
-    return "Original formula used the best varsity team, speaker, or season place, with double weight for Nationals.";
-  }
-  if (!finish) {
-    return career.prestige_discount
-      ? "The strongest varsity finish or season ranking counts. Nationals count double and larger fields count more."
-      : "";
-  }
-
-  const awards = {
-    team: "Varsity team",
-    speaker: "Varsity speaker",
-    soty: "Speaker of the Year",
-    toty: "Team of the Year",
-  };
-  const parts = [`${awards[finish.kind]} · place ${finish.rank}`];
-  if (finish.field) {
-    const unit = finish.kind === "team" ? "teams" : "speakers";
-    parts.push(
-      `${finish.field} ${unit} (×${scoreNumber.format(finish.field_weight)})`,
-    );
-  }
-  if (finish.nationals) parts.push("Nationals ×2");
-  return parts.join(" · ");
-}
-
 function renderScoreExplanation(answer) {
   const panel = document.createElement("div");
   panel.className = "immaculate-score-explanation";
@@ -111,28 +83,45 @@ function renderScoreExplanation(answer) {
   }
 
   if (recalculatedScore != null) {
-    addNote("Estimated breakdown based on records available now.");
+    addNote("Estimate using current records and scoring.");
   }
   const { career, frequencies, raw, curved, floor, cap } = explanation;
   const finalScore = recalculatedScore ?? answer.score;
+  const legacyAdjustment =
+    career.legacy_award_discount ?? career.prestige_discount ?? 0;
+  const { attendance } = career;
   const rows = [
     ["Starting rarity", career.base],
     ["Time since last active season", career.inactivity, true],
-    ["Standings points", -career.standings_discount, true],
-    ["Career length", -career.career_discount, true],
-    ["Tournament attendance", -career.attendance_discount, true],
     [
-      "Strongest finish",
-      -career.prestige_discount,
+      legacyAdjustment ? "Standings and awards" : "Standings points",
+      -(career.standings_discount + legacyAdjustment),
       true,
-      finishDescription(career),
     ],
-    ...frequencies.map(({ matches, discount }, index) => [
-      index === 0 ? "Row clue" : "Column clue",
-      -discount,
+    ["Career length", -career.career_discount, true],
+    [
+      "Tournament attendance",
+      -career.attendance_discount,
       true,
-      `${matches} qualifying ${matches === 1 ? "match" : "matches"}`,
-    ]),
+      attendance &&
+        `${attendance.tournaments} tournaments · ${scoreNumber.format(attendance.weighted)} weighted`,
+    ],
+    ...frequencies.map(
+      ({ matches, discount, weighted_matches: weighted }, index) => {
+        const count = `${matches} qualifying ${matches === 1 ? "match" : "matches"}`;
+        const detail =
+          weighted != null &&
+          scoreNumber.format(weighted) !== scoreNumber.format(matches)
+            ? `${count} · ${scoreNumber.format(weighted)} weighted`
+            : count;
+        return [
+          index === 0 ? "Row clue" : "Column clue",
+          -discount,
+          true,
+          detail,
+        ];
+      },
+    ),
     ["Raw rarity", raw],
   ];
   const minimum = floor > curved;
@@ -171,6 +160,9 @@ function renderScoreExplanation(answer) {
     breakdown.append(row);
   });
   panel.append(breakdown);
+  if (attendance) {
+    addNote("Larger fields count more. Nationals count double.");
+  }
   if (minimum) addNote("This square’s minimum raised the score.");
   if (capped) addNote(`This answer reached its ${cap}-point cap.`);
   if (answer.tier.key === "rare" && answer.score < 50) {
