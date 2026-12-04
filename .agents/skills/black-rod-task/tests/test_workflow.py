@@ -1,0 +1,217 @@
+"""Offline checks for watcher state transitions and checkout isolation."""
+import importlib.machinery
+import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+SCRIPTS = Path(__file__).resolve().parents[1] / 'scripts'
+loader = importlib.machinery.SourceFileLoader('ci_watch', str(SCRIPTS / 'ci-watch'))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+watch = importlib.util.module_from_spec(spec)
+loader.exec_module(watch)
+
+
+def snapshot(sha='abc', status='COMPLETED', conclusion='SUCCESS'):
+    return {'headRefOid': sha, 'statusCheckRollup': [
+        {'__typename': 'CheckRun', 'name': 'Tests', 'status': status,
+         'conclusion': conclusion}]}
+
+
+class WatchTests(unittest.TestCase):
+    def wait(self, snapshots):
+        with patch.object(watch, 'gh_json', side_effect=snapshots), \
+             patch.object(watch.time, 'sleep'):
+            return watch.wait_for_checks(1, 60, 600)
+
+    def test_pending_and_empty_checks_do_not_complete(self):
+        final = snapshot()
+        sha, checks = self.wait([
+            {'headRefOid': 'abc', 'statusCheckRollup': []},
+            snapshot(status='IN_PROGRESS', conclusion=None), final, final])
+        self.assertEqual(sha, 'abc')
+        self.assertTrue(watch.ok(checks[0]))
+
+    def test_new_head_resets_stability(self):
+        sha, _ = self.wait([snapshot('old'), snapshot('new'), snapshot('new')])
+        self.assertEqual(sha, 'new')
+
+    def test_transient_error_retries(self):
+        self.assertEqual(self.wait([RuntimeError('network'), snapshot(), snapshot()])[0], 'abc')
+
+    def test_timeout(self):
+        with patch.object(watch, 'gh_json', return_value=snapshot(status='QUEUED')), \
+             patch.object(watch.time, 'monotonic', side_effect=[0, 601]):
+            with self.assertRaises(TimeoutError):
+                watch.wait_for_checks(1, 60, 600)
+
+    def test_legacy_status_checks(self):
+        self.assertTrue(watch.done({'state': 'ERROR'}))
+        self.assertFalse(watch.ok({'state': 'ERROR'}))
+        self.assertFalse(watch.done({'state': 'PENDING'}))
+        self.assertTrue(watch.ok({'state': 'SUCCESS'}))
+        self.assertFalse(watch.ok(snapshot(conclusion='CANCELLED')['statusCheckRollup'][0]))
+
+    def test_failure_includes_actions_tail_once_per_run(self):
+        checks = [dict(snapshot(conclusion='FAILURE')['statusCheckRollup'][0],
+                       name=name, detailsUrl=f'https://github.com/{watch.REPO}/actions/runs/123/job/{i}')
+                  for i, name in enumerate(['Lint', 'Tests'])]
+        with patch.object(watch, 'actions_log_tail', return_value='assertion failed') as logs:
+            passed, summary = watch.report(12, 'abcdefghi', checks)
+        self.assertFalse(passed)
+        self.assertIn('Lint: FAILURE', summary)
+        self.assertIn('Tests: FAILURE', summary)
+        self.assertIn('assertion failed', summary)
+        logs.assert_called_once()
+
+    def test_external_log_url_is_not_fetched(self):
+        with patch.object(watch.subprocess, 'run') as run:
+            self.assertIsNone(watch.actions_log_tail('https://github.com/other/repo/actions/runs/1'))
+        run.assert_not_called()
+
+    def test_first_failure_returns_with_checks_still_running(self):
+        pending = {"__typename": "CheckRun", "name": "Tests", "status": "IN_PROGRESS"}
+        failures = [
+            {"__typename": "CheckRun", "name": "Lint", "status": "COMPLETED",
+             "conclusion": "FAILURE"},
+            {"__typename": "StatusContext", "context": "Lint", "state": "FAILURE"},
+        ]
+        for failure in failures:
+            with self.subTest(failure=failure):
+                snapshot = {"headRefOid": "abc", "statusCheckRollup": [pending, failure]}
+                with patch.object(watch, "gh_json", side_effect=[snapshot]), \
+                        patch.object(watch.time, "sleep") as sleep:
+                    sha, checks = watch.wait_for_checks(1, 60, 600)
+                sleep.assert_not_called()
+                passed, summary = watch.report(1, sha, checks, include_logs=False)
+                self.assertFalse(passed)
+                self.assertIn("Lint: FAILURE", summary)
+                self.assertNotIn("Tests:", summary)
+
+    def test_background_pass_writes_result_without_notifying(self):
+        check = {"__typename": "CheckRun", "status": "COMPLETED", "conclusion": "SUCCESS"}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(watch, "STATE", Path(directory)), \
+                patch.object(watch, "wait_for_checks", return_value=("abc", [check])), \
+                patch.object(watch, "wake") as wake:
+            args = SimpleNamespace(pr=1, interval=60, timeout=600, thread="current-chat")
+            watch.background(args)
+            wake.assert_not_called()
+            self.assertIn("CI PASSED", (Path(directory) / "ci-watch-1.result").read_text())
+
+    def test_background_notifies_before_fetching_logs(self):
+        check = {"__typename": "CheckRun", "name": "Lint", "status": "COMPLETED",
+                 "conclusion": "FAILURE"}
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(watch, "STATE", Path(directory)), \
+                patch.object(watch, "wait_for_checks", return_value=("abc", [check])), \
+                patch.object(watch, "wake") as wake, \
+                patch.object(watch, "actions_log_tail") as fetch_logs:
+            def fetch_tail(*_args):
+                wake.assert_called_once()
+                return "failure details"
+
+            fetch_logs.side_effect = fetch_tail
+            args = SimpleNamespace(pr=1, interval=60, timeout=600, thread="current-chat")
+            watch.background(args)
+            fetch_logs.assert_called_once()
+            thread, message, _ = wake.call_args.args
+            self.assertEqual(thread, "current-chat")
+            self.assertIn("Lint: FAILURE", message)
+            self.assertIn("failure details", (Path(directory) / "ci-watch-1.log").read_text())
+
+    def test_detached_watcher_deduplicates_and_logs_without_queue(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'gh').write_text(
+                '#!/usr/bin/env bash\n'
+                'if [[ $* != *headRefOid* ]]; then\n'
+                '  echo \'{"number":7}\'\n'
+                'elif [[ -f "$BLACK_ROD_TEST_COMPLETED" ]]; then\n'
+                '  echo \'{"headRefOid":"abc","statusCheckRollup":'
+                '[{"__typename":"CheckRun","name":"Lint","status":"COMPLETED",'
+                '"conclusion":"FAILURE"}]}\'\n'
+                'else\n'
+                '  echo \'{"headRefOid":"abc","statusCheckRollup":[]}\'\n'
+                'fi\n'
+            )
+            (root / 'codex').write_text('#!/usr/bin/env bash\nexit 1\n')
+            for command in ('gh', 'codex'):
+                (root / command).chmod(0o755)
+            marker = root / 'complete'
+            env = {**os.environ, 'PATH': str(root) + os.pathsep + os.environ['PATH'],
+                   'TMPDIR': directory, 'CODEX_THREAD_ID': 'fixture',
+                   'BLACK_ROD_TEST_COMPLETED': str(marker)}
+            command = [SCRIPTS / 'ci-watch', '7', '--detach', '--interval', '1', '--timeout', '10']
+            first = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
+            self.assertIn('Codex queue is unavailable', first.stderr)
+            second = subprocess.run(command, env=env, capture_output=True, text=True, check=True)
+            self.assertIn('Already watching PR #7', second.stdout)
+            marker.touch()
+            result = root / f'black-rod-ci-{os.getuid()}' / 'ci-watch-7.result'
+            deadline = time.monotonic() + 5
+            while not result.exists() and time.monotonic() < deadline:
+                time.sleep(0.05)
+            self.assertIn('Lint: FAILURE', result.read_text())
+
+
+class WorktreeTests(unittest.TestCase):
+    def git(self, directory, *args):
+        return subprocess.check_output(
+            ['git', '-C', str(directory), *args], text=True
+        ).strip()
+
+    def test_worktree_and_image_commit_leave_unrelated_changes_alone(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            origin = base / 'origin.git'
+            checkout = base / 'black-rod'
+            self.git(base, 'init', '-q', '--bare', str(origin))
+            self.git(base, 'init', '-q', '-b', 'master', str(checkout))
+            self.git(checkout, 'config', 'user.name', 'Fixture')
+            self.git(checkout, 'config', 'user.email', 'fixture@example.test')
+            (checkout / 'tracked.txt').write_text('committed')
+            self.git(checkout, 'add', '.')
+            self.git(checkout, 'commit', '-qm', 'initial')
+            self.git(checkout, 'remote', 'add', 'origin', str(origin))
+            self.git(checkout, 'push', '-q', 'origin', 'master')
+            (checkout / 'tracked.txt').write_text('uncommitted')
+            (checkout / '.env').write_text('ENV=production\n')
+
+            subprocess.run([SCRIPTS / 'start-task', 'example'], cwd=checkout,
+                           capture_output=True, check=True)
+            task = base / 'black-rod-example'
+            self.assertEqual(self.git(task, 'branch', '--show-current'), 'codex/example')
+            self.assertEqual((checkout / 'tracked.txt').read_text(), 'uncommitted')
+            self.assertEqual((task / 'tracked.txt').read_text(), 'committed')
+            self.assertFalse((task / '.env').exists())
+
+            (task / 'tracked.txt').write_text('staged')
+            self.git(task, 'add', 'tracked.txt')
+            shots = base / 'shots'
+            shots.mkdir()
+            names = ['desktop.png', 'mobile.png']
+            for name in names:
+                (shots / name).write_bytes(b'\x89PNG\r\n\x1a\nfixture')
+            output = subprocess.check_output(
+                [SCRIPTS / 'pr-images', *(shots / name for name in names)],
+                cwd=task, text=True,
+            )
+            sha = self.git(task, 'rev-parse', 'HEAD')
+            self.assertEqual(self.git(origin, 'rev-parse', 'refs/heads/codex/example'), sha)
+            self.assertEqual(self.git(task, 'diff', '--cached', '--name-only'), 'tracked.txt')
+            self.assertEqual(
+                self.git(task, 'show', '--format=', '--name-only', 'HEAD').splitlines(),
+                [f'docs/img/example/{name}' for name in names],
+            )
+            for name in names:
+                self.assertIn(f'{sha}/docs/img/example/{name}', output)
+
+
+if __name__ == '__main__':
+    unittest.main()
