@@ -48,6 +48,7 @@ fn fixture_board(id: u128) -> Board {
         columns: clues("column"),
         answers: vec![Default::default(); 9],
         aliases: Default::default(),
+        explanations: Vec::new(),
         clue_memberships: Default::default(),
     }
 }

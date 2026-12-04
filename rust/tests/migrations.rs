@@ -47,7 +47,8 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
     let pool = sqlite().await;
     migrate(&pool).await.unwrap();
     sqlx::raw_sql(
-        "DROP INDEX core_tournament_forum_publication_id;
+        "ALTER TABLE core_immaculategridboard DROP COLUMN score_explanations;
+         DROP INDEX core_tournament_forum_publication_id;
          ALTER TABLE core_tournament DROP COLUMN forum_publication_id;
          ALTER TABLE core_tournament DROP COLUMN forum_tab_cards_synced;
          DROP INDEX core_importedroundjudge_judge;
@@ -119,7 +120,7 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
             .fetch_one(&pool)
             .await
             .unwrap(),
-        3
+        4
     );
     let qualification_totals = sqlx::query_as::<_, (String, i64, f64, f64)>(
         "SELECT q.season,CAST(q.qual_type AS BIGINT),CAST(p.points AS DOUBLE PRECISION),

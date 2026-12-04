@@ -1,6 +1,7 @@
 use std::collections::{HashMap, HashSet};
 
 use chrono::{Datelike, Months, NaiveDate};
+use serde::{Deserialize, Serialize};
 use sqlx::{AnyConnection, AssertSqlSafe, Row, any::AnyRow};
 use tokio_stream::StreamExt;
 use unicode_normalization::UnicodeNormalization;
@@ -85,7 +86,7 @@ const HIDDEN: &str = "
 pub(super) struct Catalog {
     pub(super) aliases: HashMap<i64, String>,
     pub(super) clues: HashMap<String, Category>,
-    pub(super) rarity: HashMap<String, f64>,
+    pub(super) rarity: HashMap<String, CareerRarity>,
     pub(super) recent: HashSet<String>,
     pub(super) progress: HashMap<String, HashMap<String, i64>>,
 }
@@ -271,13 +272,41 @@ impl Event {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
+pub(super) struct CareerRarity {
+    base: f64,
+    inactivity: f64,
+    standings_discount: f64,
+    career_discount: f64,
+    attendance_discount: f64,
+    prestige_discount: f64,
+}
+
+impl CareerRarity {
+    #[cfg(test)]
+    pub(super) fn with_base(base: f64) -> Self {
+        Self {
+            base,
+            ..Self::default()
+        }
+    }
+
+    pub(super) fn total(self) -> f64 {
+        self.base + self.inactivity
+            - self.standings_discount
+            - self.career_discount
+            - self.attendance_discount
+            - self.prestige_discount
+    }
+}
+
 pub(super) fn rarity(
     seasons_since_active: i32,
     points: f64,
     prestige: i64,
     span: i32,
     attended: usize,
-) -> f64 {
+) -> CareerRarity {
     let age = f64::from(seasons_since_active.max(0));
     let rise = AGE
         .windows(2)
@@ -290,11 +319,14 @@ pub(super) fn rarity(
     let career_discount = (1.5 * f64::from(span)).clamp(0.0, 12.0);
     let recent = ((8.0 - f64::from(seasons_since_active)) / 4.0).clamp(0.0, 1.0);
     let activity = (1.0 + attended as f64 / 5.0).log2();
-    64.0 + rise
-        - discount
-        - career_discount
-        - (3.0 * activity + recent * (5.5 * activity).min(10.0))
-        - 0.45 * prestige as f64
+    CareerRarity {
+        base: 64.0,
+        inactivity: rise,
+        standings_discount: discount,
+        career_discount,
+        attendance_discount: 3.0 * activity + recent * (5.5 * activity).min(10.0),
+        prestige_discount: 0.45 * prestige as f64,
+    }
 }
 
 async fn profiles(

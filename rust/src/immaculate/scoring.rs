@@ -4,6 +4,8 @@ use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use super::generate::ScoreExplanation;
+
 pub(super) const WIDTH: usize = 3;
 pub(super) const CELLS: usize = WIDTH * WIDTH;
 const WRONG_GUESS_PENALTY: i64 = 5;
@@ -32,6 +34,8 @@ pub(super) struct Board {
     pub(super) rows: Vec<Clue>,
     pub(super) columns: Vec<Clue>,
     pub(super) answers: Vec<HashMap<String, i64>>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(super) explanations: Vec<HashMap<String, ScoreExplanation>>,
     pub(super) aliases: HashMap<i64, String>,
     pub(super) clue_memberships: HashMap<String, HashSet<String>>,
 }

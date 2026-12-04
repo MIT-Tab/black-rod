@@ -2,9 +2,10 @@ use std::collections::{HashMap, HashSet};
 
 use chrono::NaiveDate;
 use ring::digest::{SHA512, digest};
+use serde::{Deserialize, Serialize};
 
 use super::{
-    catalog::{Catalog, Category},
+    catalog::{CareerRarity, Catalog, Category},
     scoring::{Board, Clue, WIDTH},
 };
 
@@ -194,10 +195,32 @@ fn partner_from_school(catalog: &Catalog, named: &Category, school: &Category) -
     false
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+struct ClueFrequency {
+    matches: usize,
+    discount: f64,
+}
+
+fn clue_frequency(clue: &Category, person: &str) -> ClueFrequency {
+    let frequency = clue.frequency(person);
+    ClueFrequency {
+        matches: frequency as usize,
+        discount: (if partner(clue) { 8.0 } else { 2.0 }) * frequency.log2(),
+    }
+}
+
+fn adjusted_rarity(career: CareerRarity, [row, column]: [ClueFrequency; 2]) -> f64 {
+    career.total() - (row.discount + column.discount)
+}
+
 fn answer_rarity(catalog: &Catalog, first: &Category, second: &Category, person: &str) -> f64 {
-    let discount =
-        |clue: &Category| (if partner(clue) { 8.0 } else { 2.0 }) * clue.frequency(person).log2();
-    catalog.rarity[person] - (discount(first) + discount(second))
+    adjusted_rarity(
+        catalog.rarity[person],
+        [
+            clue_frequency(first, person),
+            clue_frequency(second, person),
+        ],
+    )
 }
 
 fn top_two(scores: impl Iterator<Item = f64>) -> (f64, f64, f64) {
@@ -258,28 +281,59 @@ fn curve(raw: f64) -> f64 {
         .unwrap_or(100.0)
 }
 
-fn answer_scores(catalog: &Catalog, row: &Category, column: &Category) -> HashMap<String, i64> {
+#[derive(Debug, Deserialize, Serialize)]
+pub(super) struct ScoreExplanation {
+    career: CareerRarity,
+    frequencies: [ClueFrequency; 2],
+    raw: f64,
+    curved: f64,
+    floor: f64,
+    cap: i64,
+}
+
+impl ScoreExplanation {
+    pub(super) fn score(&self) -> i64 {
+        (self.curved.max(self.floor).round_ties_even() as i64).min(self.cap)
+    }
+}
+
+pub(super) fn answer_explanations(
+    catalog: &Catalog,
+    row: &Category,
+    column: &Category,
+) -> HashMap<String, ScoreExplanation> {
     let scores: Vec<_> = row
         .people
         .intersection(&column.people)
-        .map(|person| (person, answer_rarity(catalog, row, column, person)))
+        .map(|person| {
+            let career = catalog.rarity[person];
+            let frequencies = [clue_frequency(row, person), clue_frequency(column, person)];
+            let raw = adjusted_rarity(career, frequencies);
+            (person, career, frequencies, raw)
+        })
         .collect();
-    let (best, second, _) = top_two(scores.iter().map(|(_, score)| *score));
+    let (best, second, _) = top_two(scores.iter().map(|(_, _, _, raw)| *raw));
     let floors: Vec<_> = [(best, 35.0), (second, 25.0)]
         .into_iter()
         .filter(|(anchor, target)| curve(*anchor) < *target)
         .collect();
     scores
         .into_iter()
-        .map(|(person, raw)| {
+        .map(|(person, career, frequencies, raw)| {
             let floor = floors
                 .iter()
                 .map(|(anchor, target)| target - 2.0 * (anchor - raw).max(0.0))
                 .fold(1.0, f64::max);
-            let cap = if raw >= 100.0 { 100 } else { 99 };
             (
                 person.clone(),
-                (curve(raw).max(floor).round_ties_even() as i64).min(cap),
+                ScoreExplanation {
+                    career,
+                    frequencies,
+                    raw,
+                    curved: curve(raw),
+                    floor,
+                    cap: if raw >= 100.0 { 100 } else { 99 },
+                },
             )
         })
         .collect()
@@ -430,16 +484,24 @@ pub(super) fn build(
         PythonRandom::integer,
     );
     let (rows, columns) = choose(&catalog, links, &mut seed)?;
-    let answers: Vec<_> = rows
+    let explanations: Vec<_> = rows
         .iter()
         .flat_map(|row| {
             let catalog = &catalog;
             columns.iter().map(move |column| {
-                answer_scores(catalog, &catalog.clues[*row], &catalog.clues[*column])
+                answer_explanations(catalog, &catalog.clues[*row], &catalog.clues[*column])
             })
         })
         .collect();
-    let eligible: HashSet<_> = answers.iter().flat_map(|scores| scores.keys()).collect();
+    let answers = explanations
+        .iter()
+        .map(|cell| {
+            cell.iter()
+                .map(|(person, explanation)| (person.clone(), explanation.score()))
+                .collect()
+        })
+        .collect();
+    let eligible: HashSet<_> = explanations.iter().flat_map(|cell| cell.keys()).collect();
     let aliases = catalog
         .aliases
         .iter()
@@ -463,6 +525,7 @@ pub(super) fn build(
             .map(|key| catalog.clues[*key].display.clone())
             .collect(),
         answers,
+        explanations,
         aliases,
         clue_memberships,
     })
