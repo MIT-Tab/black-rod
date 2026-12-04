@@ -26,7 +26,8 @@ use crate::{ApiError, AppState, flash, login, session, web};
 const BOARD: &str = "
     SELECT CAST(id AS BIGINT) AS id, CAST(date AS TEXT) AS day, CAST(rows AS TEXT) AS rows,
         CAST(columns AS TEXT) AS columns, CAST(answers AS TEXT) AS answers,
-        CAST(aliases AS TEXT) AS aliases, CAST(clue_memberships AS TEXT) AS memberships
+        CAST(aliases AS TEXT) AS aliases, CAST(clue_memberships AS TEXT) AS memberships,
+        CAST(score_explanations AS TEXT) AS explanations
     FROM core_immaculategridboard WHERE CAST(date AS TEXT) = $1 AND replaced_at IS NULL
 ";
 const PLAY: &str = "
@@ -107,6 +108,7 @@ async fn board<'a>(
         rows: serde_json::from_str(row.try_get("rows")?)?,
         columns: serde_json::from_str(row.try_get("columns")?)?,
         answers: serde_json::from_str(row.try_get("answers")?)?,
+        explanations: serde_json::from_str(row.try_get("explanations")?)?,
         aliases: serde_json::from_str(row.try_get("aliases")?)?,
         clue_memberships: serde_json::from_str(row.try_get("memberships")?)?,
     };
@@ -427,13 +429,14 @@ async fn save_daily_board(conn: &mut AnyConnection, mut next: Board) -> Result<B
     .execute(&mut *conn)
     .await?;
     let json_sql = if conn.backend_name() == "SQLite" {
-        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships)
-         VALUES ($1,$2,$3,$4,$5,$6) RETURNING CAST(id AS BIGINT)"
+        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships, score_explanations)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING CAST(id AS BIGINT)"
     } else {
-        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships)
+        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships, score_explanations)
          VALUES (CAST(CAST($1 AS TEXT) AS DATE), CAST(CAST($2 AS TEXT) AS JSONB),
             CAST(CAST($3 AS TEXT) AS JSONB), CAST(CAST($4 AS TEXT) AS JSONB), CAST(CAST($5 AS TEXT) AS JSONB),
-            CAST(CAST($6 AS TEXT) AS JSONB)) RETURNING CAST(id AS BIGINT)"
+            CAST(CAST($6 AS TEXT) AS JSONB),
+            CAST(CAST($7 AS TEXT) AS JSONB)) RETURNING CAST(id AS BIGINT)"
     };
     let memberships = next
         .clue_memberships
@@ -451,6 +454,7 @@ async fn save_daily_board(conn: &mut AnyConnection, mut next: Board) -> Result<B
         .bind(serde_json::to_string(&next.answers)?)
         .bind(serde_json::to_string(&next.aliases)?)
         .bind(serde_json::to_string(&memberships)?)
+        .bind(serde_json::to_string(&next.explanations)?)
         .fetch_one(conn)
         .await?;
     next.id = id as u128;
@@ -490,6 +494,7 @@ async fn stored_daily_view(
         rows: serde_json::from_str(row.try_get("rows")?)?,
         columns: serde_json::from_str(row.try_get("columns")?)?,
         answers: vec![Default::default(); CELLS],
+        explanations: Vec::new(),
         aliases: Default::default(),
         clue_memberships: Default::default(),
     };
@@ -1155,20 +1160,6 @@ async fn reveal(
     cell: usize,
 ) -> Result<Value, ApiError> {
     let best = board.answers[cell].values().copied().max();
-    let mut viewed = HashSet::new();
-    let mut options: Vec<_> = answer_profiles(pool, board, cell).await?
-        .into_iter().filter(|profile| viewed.insert(profile.current_identity.clone())).map(|profile| {
-            json!({"name":profile.name, "school":profile.school, "score":profile.score, "tier":scoring::tier(profile.score, best)})
-        }).collect();
-    options.sort_by(|a, b| {
-        b["score"].as_i64().cmp(&a["score"].as_i64()).then_with(|| {
-            a["name"]
-                .as_str()
-                .unwrap_or_default()
-                .to_lowercase()
-                .cmp(&b["name"].as_str().unwrap_or_default().to_lowercase())
-        })
-    });
     let clues = [
         &board.rows[cell / scoring::WIDTH],
         &board.columns[cell % scoring::WIDTH],
@@ -1194,12 +1185,56 @@ async fn reveal(
             .then_some((*topic).to_owned())
         })
         .collect();
-    let catalog = if approximate || !needed.is_empty() {
+    let profiles = answer_profiles(pool, board, cell).await?;
+    let published = board.explanations.get(cell);
+    let reconstruct = published.is_none() && !profiles.is_empty();
+    let catalog = if approximate || !needed.is_empty() || reconstruct {
         let mut conn = pool.acquire().await?;
         Some(catalog::load(&mut conn, board.date, &needed).await?)
     } else {
         None
     };
+    let reconstructed = if reconstruct {
+        catalog.as_ref().and_then(|catalog| {
+            Some(generate::answer_explanations(
+                catalog,
+                catalog.clues.get(&clues[0].key)?,
+                catalog.clues.get(&clues[1].key)?,
+            ))
+        })
+    } else {
+        None
+    };
+    let mut viewed = HashSet::new();
+    let mut options: Vec<_> = profiles
+        .into_iter()
+        .filter(|profile| viewed.insert(profile.current_identity.clone()))
+        .map(|profile| {
+            let saved = published.and_then(|cell| cell.get(&profile.person));
+            let estimate = reconstructed.as_ref().and_then(|cell| {
+                let person = catalog.as_ref()?.aliases.get(&profile.id)?;
+                cell.get(person)
+            });
+            let explanation = saved.or(estimate);
+            json!({
+                "name": profile.name,
+                "school": profile.school,
+                "score": profile.score,
+                "tier": scoring::tier(profile.score, best),
+                "explanation": explanation,
+                "recalculated_score": estimate.map(generate::ScoreExplanation::score),
+            })
+        })
+        .collect();
+    options.sort_by(|a, b| {
+        b["score"].as_i64().cmp(&a["score"].as_i64()).then_with(|| {
+            a["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase()
+                .cmp(&b["name"].as_str().unwrap_or_default().to_lowercase())
+        })
+    });
     let misses: Vec<_> = guesses
         .iter()
         .map(|guess| {

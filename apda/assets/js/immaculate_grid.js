@@ -59,6 +59,76 @@ function renderMissTable(table, misses, clues) {
   });
 }
 
+const scoreNumber = new Intl.NumberFormat(undefined, {
+  maximumFractionDigits: 2,
+});
+const scoreAdjustment = new Intl.NumberFormat(undefined, {
+  maximumFractionDigits: 2,
+  signDisplay: "exceptZero",
+});
+
+function renderScoreExplanation(answer, clues) {
+  const panel = document.createElement("div");
+  panel.className = "immaculate-score-explanation small";
+  const note = document.createElement("p");
+  note.className = "text-muted mb-2";
+  const { explanation, recalculated_score: recalculatedScore } = answer;
+  if (!explanation) {
+    note.textContent =
+      "The original breakdown is unavailable for this published score.";
+    panel.append(note);
+    return panel;
+  }
+
+  if (recalculatedScore != null) {
+    note.textContent = "Estimate based on records available now.";
+    panel.append(note);
+  }
+  const { career, frequencies, raw, curved, floor, cap } = explanation;
+  const rows = [
+    ["Starting rarity", career.base],
+    ["Time since last active season", career.inactivity, true],
+    ["Standings points", -career.standings_discount, true],
+    ["Career length", -career.career_discount, true],
+    ["Tournament attendance", -career.attendance_discount, true],
+    ["Top finishes", -career.prestige_discount, true],
+    ...frequencies.map(({ matches, discount }, index) => [
+      `${clues[index]} (${matches} qualifying ${matches === 1 ? "match" : "matches"})`,
+      -discount,
+      true,
+    ]),
+    ["Raw rarity", raw],
+    ["Points after rarity curve", curved],
+  ];
+  if (floor > curved) rows.push(["Raised to a minimum for this answer", floor]);
+  if (Math.round(Math.max(curved, floor)) > cap) {
+    rows.push(["Maximum for this answer", cap]);
+  }
+  rows.push(["Final points", recalculatedScore ?? answer.score]);
+  if (recalculatedScore != null) rows.push(["Published points", answer.score]);
+
+  const breakdown = document.createElement("dl");
+  breakdown.className = "immaculate-score-breakdown mb-0";
+  rows.forEach(([label, points, adjustment]) => {
+    const term = document.createElement("dt");
+    term.textContent = label;
+    const value = document.createElement("dd");
+    value.textContent = (adjustment ? scoreAdjustment : scoreNumber).format(
+      points,
+    );
+    breakdown.append(term, value);
+  });
+  panel.append(breakdown);
+  if (answer.tier.key === "rare" && answer.score < 50) {
+    const tierNote = document.createElement("p");
+    tierNote.className = "text-muted mt-2 mb-0";
+    tierNote.textContent =
+      "The highest-scoring answer in a square is always at least Rare.";
+    panel.append(tierNote);
+  }
+  return panel;
+}
+
 function initAnswerReview(grid, missNames) {
   const modal = grid.querySelector("#immaculate-answers");
   if (!modal) return;
@@ -112,8 +182,12 @@ function initAnswerReview(grid, missNames) {
       }
       data.answers.forEach((answer) => {
         const item = document.createElement("li");
-        item.className =
-          "list-group-item d-flex align-items-center justify-content-between";
+        item.className = "list-group-item immaculate-answer-item";
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        const chevron = document.createElement("span");
+        chevron.className = "immaculate-answer-chevron";
+        chevron.setAttribute("aria-hidden", "true");
         const profile = document.createElement("span");
         profile.className = "immaculate-answer-profile";
         const name = document.createElement("strong");
@@ -125,7 +199,14 @@ function initAnswerReview(grid, missNames) {
         const score = document.createElement("span");
         score.className = `immaculate-answer-score immaculate-rarity-${answer.tier.key}`;
         score.textContent = `${answer.tier.label} · ${answer.score} pts`;
-        item.append(profile, score);
+        summary.append(chevron, profile, score);
+        details.append(summary);
+        details.addEventListener(
+          "toggle",
+          () => details.append(renderScoreExplanation(answer, data.clues)),
+          { once: true },
+        );
+        item.append(details);
         results.append(item);
       });
       status.textContent = `${data.answers.length} valid answers`;

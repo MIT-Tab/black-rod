@@ -92,7 +92,10 @@ async fn linked_careers_keep_private_awards_and_count_distinct_qualifying_events
     assert_eq!(catalog.clues["partner_school:1"].frequency("d3"), 2.0);
     assert_eq!(people("attendance_semester:3"), HashSet::from(["a1", "d3"]));
     assert!(!catalog.clues.contains_key("attendance_semester:5"));
-    assert_eq!(catalog.rarity["a1"], rarity(1, 20.0, 20, 0, 5));
+    assert_eq!(
+        catalog.rarity["a1"].total(),
+        super::rarity(1, 20.0, 20, 0, 5).total()
+    );
 }
 
 #[tokio::test]
@@ -117,7 +120,10 @@ async fn linked_rarity_combines_career_spans_and_counts_seasonal_points_once() {
     )
     .await
     .unwrap();
-    assert_eq!(catalog.rarity["a1"], rarity(1, 150.0, 20, 4, 5));
+    assert_eq!(
+        catalog.rarity["a1"].total(),
+        super::rarity(1, 150.0, 20, 4, 5).total()
+    );
     assert_eq!(catalog.clues["SOTY:10"].frequency("a1"), 1.0);
     assert_eq!(catalog.clues["TOTY:10"].frequency("a1"), 1.0);
     assert!(catalog.clues["school:1"].people.contains("a1"));
@@ -183,24 +189,28 @@ fn attendance_clues_count_qualifying_semesters_years_and_careers_separately() {
 
 #[test]
 fn rarity_rises_with_time_away_and_drops_with_achievements_and_attendance() {
-    let reference = rarity(4, 20.0, 10, 0, 0);
-    assert!(rarity(5, 20.0, 10, 0, 0) > reference);
-    assert!(rarity(4, 10.0, 10, 0, 0) > reference);
-    assert!(rarity(4, 20.0, 5, 0, 0) > reference);
-    assert!(rarity(2, 100.0, 10, 8, 0) < rarity(2, 100.0, 10, 4, 0));
-    assert!(rarity(2, 100.0, 10, 4, 0) < rarity(2, 100.0, 10, 1, 0));
-    assert!(rarity(2, 300.0, 20, 4, 0) < rarity(0, 100.0, 10, 3, 0));
-    assert!(rarity(0, 100.0, 10, 3, 0) < rarity(10, 300.0, 20, 4, 0));
+    let reference = super::rarity(4, 20.0, 10, 0, 0).total();
+    assert!(super::rarity(5, 20.0, 10, 0, 0).total() > reference);
+    assert!(super::rarity(4, 10.0, 10, 0, 0).total() > reference);
+    assert!(super::rarity(4, 20.0, 5, 0, 0).total() > reference);
+    assert!(super::rarity(2, 100.0, 10, 8, 0).total() < super::rarity(2, 100.0, 10, 4, 0).total());
+    assert!(super::rarity(2, 100.0, 10, 4, 0).total() < super::rarity(2, 100.0, 10, 1, 0).total());
+    assert!(super::rarity(2, 300.0, 20, 4, 0).total() < super::rarity(0, 100.0, 10, 3, 0).total());
+    assert!(super::rarity(0, 100.0, 10, 3, 0).total() < super::rarity(10, 300.0, 20, 4, 0).total());
 
-    let scores: Vec<_> = (0..=16).map(|age| rarity(age, 100.0, 10, 0, 0)).collect();
+    let scores: Vec<_> = (0..=16)
+        .map(|age| super::rarity(age, 100.0, 10, 0, 0).total())
+        .collect();
     assert!((scores[2] - scores[0] - 1.0).abs() < 1e-9);
     assert!(scores[4] - scores[0] > 25.0);
     assert!(scores[6] - scores[4] > 15.0);
     assert!(scores[13] - scores[6] > 30.0);
     assert!(scores.windows(2).all(|pair| pair[0] <= pair[1]));
 
-    let recent_discount = rarity(2, 0.0, 0, 0, 0) - rarity(2, 0.0, 0, 0, 20);
-    let historical_discount = rarity(15, 0.0, 0, 0, 0) - rarity(15, 0.0, 0, 0, 20);
+    let recent_discount =
+        super::rarity(2, 0.0, 0, 0, 0).total() - super::rarity(2, 0.0, 0, 0, 20).total();
+    let historical_discount =
+        super::rarity(15, 0.0, 0, 0, 0).total() - super::rarity(15, 0.0, 0, 0, 20).total();
     assert!(recent_discount > 15.0);
     assert!(historical_discount > 0.0);
     assert!(historical_discount < recent_discount / 2.0);

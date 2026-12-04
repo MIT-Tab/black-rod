@@ -106,6 +106,7 @@ fn share_text_keeps_scores_and_rarity_without_revealing_any_guesses() {
             .map(|(chosen, score)| HashMap::from([(chosen.person.clone(), score)]))
             .collect(),
         aliases: HashMap::new(),
+        explanations: Vec::new(),
         clue_memberships: HashMap::new(),
     };
     for cell in [3, 4] {

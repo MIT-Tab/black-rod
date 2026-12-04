@@ -60,6 +60,7 @@ async fn past_player_boards_require_login_and_hide_guess_history_from_other_play
                 columns: clues("Column"),
                 answers: vec![HashMap::from([("d1".into(), 60)]); CELLS],
                 aliases: HashMap::new(),
+                explanations: Vec::new(),
                 clue_memberships: HashMap::new(),
             },
         )
@@ -237,6 +238,7 @@ async fn hiding_a_linked_partner_generates_a_new_daily_board() {
                 columns: clues("column"),
                 answers: vec![HashMap::new(); CELLS],
                 aliases: HashMap::new(),
+                explanations: Vec::new(),
                 clue_memberships: HashMap::new(),
             },
         )
@@ -319,6 +321,52 @@ async fn hiding_a_linked_partner_generates_a_new_daily_board() {
         let response = answers(State(state.clone()), OriginalUri(uri), headers.clone()).await;
         assert_eq!(response.status(), status, "{path}");
     }
+
+    let completed: Vec<_> = (0..CELLS)
+        .map(|cell| Guess {
+            cell,
+            person: String::new(),
+            debater_id: None,
+            name: String::new(),
+            score: Some(0),
+        })
+        .collect();
+    assert!(
+        write_guess(&pool, replacement.id, owner, None, completed)
+            .await
+            .unwrap()
+    );
+    let review = async || {
+        let uri = format!(
+            "/immaculate-grid/answers/?day={day}&board={}&cell=0",
+            replacement.id
+        )
+        .parse()
+        .unwrap();
+        let response = answers(State(state.clone()), OriginalUri(uri), headers.clone()).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        serde_json::from_slice::<Value>(&body).unwrap()
+    };
+    let published = review().await;
+    let answer = &published["answers"][0];
+    let details: generate::ScoreExplanation =
+        serde_json::from_value(answer["explanation"].clone()).unwrap();
+    assert_eq!(answer["score"], details.score());
+    assert!(answer["recalculated_score"].is_null());
+
+    sqlx::query("UPDATE core_immaculategridboard SET score_explanations='[]' WHERE id=$1")
+        .bind(replacement.id as i64)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let legacy = review().await;
+    let estimate = &legacy["answers"][0];
+    assert_eq!(estimate["score"], answer["score"]);
+    assert_eq!(estimate["recalculated_score"], answer["score"]);
+    assert!(!estimate["explanation"].is_null());
 }
 
 #[tokio::test]
@@ -359,6 +407,7 @@ async fn replacement_daily_board_preserves_prior_guesses_and_rejects_stale_write
             .collect(),
         answers: vec![HashMap::from([("d42".into(), 60)]); CELLS],
         aliases: HashMap::from([(42, "d42".into())]),
+        explanations: Vec::new(),
         clue_memberships: HashMap::new(),
     };
     let mut tx = pool.begin().await.unwrap();
@@ -452,6 +501,7 @@ async fn giving_up_uses_a_frozen_lowest_score_without_adding_a_guess_or_penalty(
         aliases: [(1, "d1".into()), (2, "d2".into()), (3, "d3".into())]
             .into_iter()
             .collect(),
+        explanations: Vec::new(),
         clue_memberships: Default::default(),
     };
     let item = pick_guess(&pool, &board, &[], None, 0, 0)

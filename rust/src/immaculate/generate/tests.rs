@@ -40,9 +40,10 @@ fn catalog(keys: [&str; 6], overlap: usize, recent: usize, scores: [f64; 2]) -> 
     let mut catalog = Catalog::default();
     for index in 0..overlap {
         let id = format!("d{}", index + 10);
-        catalog
-            .rarity
-            .insert(id.clone(), scores.get(index).copied().unwrap_or(1.0));
+        catalog.rarity.insert(
+            id.clone(),
+            CareerRarity::with_base(scores.get(index).copied().unwrap_or(1.0)),
+        );
         if index < recent {
             catalog.recent.insert(id.clone());
         }
@@ -53,7 +54,9 @@ fn catalog(keys: [&str; 6], overlap: usize, recent: usize, scores: [f64; 2]) -> 
     for (index, key) in keys.into_iter().enumerate() {
         let id = format!("d{}", index + 1000);
         catalog.recent.insert(id.clone());
-        catalog.rarity.insert(id.clone(), 10.0);
+        catalog
+            .rarity
+            .insert(id.clone(), CareerRarity::with_base(10.0));
         catalog.plain(key.into(), key.into(), None, &id, []);
     }
     catalog
@@ -75,7 +78,9 @@ fn generation_rejects_incomplete_intersections_and_sets_floors_for_top_answers()
         );
     }
     let mut tied = catalog(CLUES, 15, 10, [50., 50.]);
-    tied.rarity.values_mut().for_each(|score| *score = 50.0);
+    tied.rarity
+        .values_mut()
+        .for_each(|score| *score = CareerRarity::with_base(50.0));
     assert!(build(date, tied, &[], None).is_none());
     let mut broad = catalog(CLUES, 15, 10, [20., 15.]);
     broad
@@ -192,8 +197,12 @@ fn partner_intersections_need_five_answers_and_three_recent_debaters() {
             .iter()
             .map(|person| (*person).to_owned())
             .collect();
-        catalog.rarity.insert("d23".into(), 20.0);
-        catalog.rarity.insert("d24".into(), 21.0);
+        catalog
+            .rarity
+            .insert("d23".into(), CareerRarity::with_base(20.0));
+        catalog
+            .rarity
+            .insert("d24".into(), CareerRarity::with_base(21.0));
         if !recent {
             catalog.recent.remove("d12");
         }
@@ -213,33 +222,43 @@ fn score_curve_preserves_the_archived_range_and_discounts_frequent_answers() {
     let values = [0.0, 25.0, 35.0, 50.0, 65.0, 75.0, 99.9, 100.0];
     for (index, raw) in values.iter().copied().enumerate() {
         let name = index.to_string();
-        catalog.rarity.insert(name.clone(), raw);
+        catalog
+            .rarity
+            .insert(name.clone(), CareerRarity::with_base(raw));
         for key in ["row", "column"] {
             catalog.plain(key.into(), key.into(), None, &name, []);
         }
     }
-    let scores = answer_scores(&catalog, &catalog.clues["row"], &catalog.clues["column"]);
+    let scores = answer_explanations(&catalog, &catalog.clues["row"], &catalog.clues["column"]);
     assert_eq!(
         (0..values.len())
-            .map(|index| scores[&index.to_string()])
+            .map(|index| scores[&index.to_string()].score())
             .collect::<Vec<_>>(),
         [1, 30, 45, 65, 85, 95, 99, 100]
     );
 
     for (name, count) in [("frequent", 20), ("once", 1)] {
-        catalog.rarity.insert(name.into(), 50.0);
+        catalog
+            .rarity
+            .insert(name.into(), CareerRarity::with_base(50.0));
         catalog.plain("partner:d1".into(), "Partner".into(), None, name, 0..count);
         catalog.plain("column".into(), "Column".into(), None, name, []);
     }
-    let scores = answer_scores(
+    let scores = answer_explanations(
         &catalog,
         &catalog.clues["partner:d1"],
         &catalog.clues["column"],
     );
-    assert_eq!(scores["once"], 65);
-    assert!(scores["frequent"] < scores["once"]);
+    assert_eq!(scores["once"].score(), 65);
+    assert_eq!(scores["frequent"].frequencies[0].matches, 20);
+    assert_eq!(
+        scores["frequent"].frequencies[0].discount,
+        8.0 * 20.0_f64.log2()
+    );
+    assert_eq!(scores["frequent"].frequencies[1].discount, 0.0);
+    assert!(scores["frequent"].score() < scores["once"].score());
 
-    let returning_career = super::super::catalog::rarity(4, 150.0, 10, 4, 36) - 2.0;
+    let returning_career = super::super::catalog::rarity(4, 150.0, 10, 4, 36).total() - 2.0;
     let score = curve(returning_career).round_ties_even() as i64;
     assert!((25..=35).contains(&score));
 }
