@@ -198,13 +198,18 @@ fn partner_from_school(catalog: &Catalog, named: &Category, school: &Category) -
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 struct ClueFrequency {
     matches: usize,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weighted_matches: Option<f64>,
     discount: f64,
 }
 
 fn clue_frequency(clue: &Category, person: &str) -> ClueFrequency {
-    let frequency = clue.frequency(person);
+    let matches = clue.frequency(person);
+    let weighted_matches = clue.weighted_matches.get(person).copied();
+    let frequency = weighted_matches.unwrap_or(matches).max(1.0);
     ClueFrequency {
-        matches: frequency as usize,
+        matches: matches as usize,
+        weighted_matches,
         discount: (if partner(clue) { 8.0 } else { 2.0 }) * frequency.log2(),
     }
 }
