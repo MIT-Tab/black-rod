@@ -2,10 +2,10 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use rust_decimal::Decimal;
 use serde_json::Value;
-use sqlx::{AnyConnection, Row};
+use sqlx::AnyConnection;
 
 use crate::{
-    ApiError,
+    ApiError, bulk,
     round_contract::{metadata_elimination, metadata_ids, metadata_winner},
 };
 
@@ -19,20 +19,21 @@ pub(super) struct Identities {
 
 impl Identities {
     pub(super) async fn load(conn: &mut AnyConnection) -> Result<Self, ApiError> {
-        let rows=sqlx::query("SELECT CAST(id AS BIGINT) AS id, CAST(alias_group_id AS BIGINT) AS alias_id, first_season
-            FROM core_debater ORDER BY id").fetch_all(conn).await?;
+        let mut rows: Vec<(i64, Option<i64>, Option<String>)> = bulk::json_rows(
+            conn,
+            "SELECT COALESCE(json_group_array(json_array(CAST(id AS BIGINT), CAST(alias_group_id AS BIGINT), first_season)), '[]') FROM core_debater",
+            "SELECT CAST(COALESCE(json_agg(json_build_array(CAST(id AS BIGINT), CAST(alias_group_id AS BIGINT), first_season)), '[]'::json) AS TEXT) FROM core_debater",
+        )
+        .await?;
+        rows.sort_unstable_by_key(|row| row.0);
         let mut lookup = Self::default();
+        lookup.canonical.reserve(rows.len());
         let mut aliases = HashMap::new();
         let mut seasons = HashMap::<i64, String>::new();
-        for row in rows {
-            let id = row.try_get("id")?;
-            let group = row.try_get::<Option<i64>, _>("alias_id")?;
+        for (id, group, first_season) in rows {
             let canonical = group.map_or(id, |group| *aliases.entry(group).or_insert(id));
             lookup.canonical.insert(id, canonical);
-            if let Some(season) = row
-                .try_get::<Option<String>, _>("first_season")?
-                .filter(|season| !season.is_empty())
-            {
+            if let Some(season) = first_season.filter(|season| !season.is_empty()) {
                 let first = seasons.entry(canonical).or_insert_with(|| season.clone());
                 if season < *first {
                     *first = season;
@@ -127,161 +128,255 @@ fn team(people: &[i64]) -> Option<Partnership> {
     }
 }
 
-pub(super) async fn seasons(conn: &mut AnyConnection) -> Result<Vec<String>, ApiError> {
-    Ok(sqlx::query_scalar::<_, String>(
-        "SELECT DISTINCT season FROM core_tournament ORDER BY season DESC",
-    )
-    .fetch_all(conn)
-    .await?)
-}
-
-pub(super) async fn tournaments(
+pub(super) async fn all_seasons(
     conn: &mut AnyConnection,
-    season: &str,
-    identities: &Identities,
-) -> Result<BTreeMap<i64, Tournament>, ApiError> {
-    let mut tournaments = BTreeMap::new();
-    for row in sqlx::query(
-        "SELECT CAST(id AS BIGINT) AS id, CAST(num_rounds AS BIGINT) AS rounds,
-        CAST(qual_type AS BIGINT) AS qual_type FROM core_tournament WHERE season=$1",
+) -> Result<(Identities, Vec<(String, BTreeMap<i64, Tournament>)>), ApiError> {
+    let raw_tournaments: Vec<(i64, String, i64, i64)> = bulk::json_rows(
+        conn,
+        "SELECT COALESCE(json_group_array(json_array(CAST(id AS BIGINT), season, CAST(num_rounds AS BIGINT), CAST(qual_type AS BIGINT))), '[]')
+         FROM core_tournament WHERE id IN (SELECT DISTINCT tournament_id FROM core_round)",
+        "SELECT CAST(COALESCE(json_agg(json_build_array(CAST(id AS BIGINT), season, CAST(num_rounds AS BIGINT), CAST(qual_type AS BIGINT))), '[]'::json) AS TEXT)
+         FROM core_tournament WHERE id IN (SELECT DISTINCT tournament_id FROM core_round)",
     )
-    .bind(season)
-    .fetch_all(&mut *conn)
-    .await?
-    {
-        let id = row.try_get("id")?;
+    .await?;
+    if raw_tournaments.is_empty() {
+        return Ok((Identities::default(), Vec::new()));
+    }
+    let identities = Identities::load(conn).await?;
+    let mut by_season: BTreeMap<String, Vec<i64>> = BTreeMap::new();
+    let mut tournaments: HashMap<i64, Tournament> = HashMap::with_capacity(raw_tournaments.len());
+    for (id, season, rounds, qual_type) in raw_tournaments {
+        by_season.entry(season).or_default().push(id);
         tournaments.insert(
             id,
             Tournament {
                 id,
-                rounds: row.try_get("rounds")?,
-                novice: row.try_get::<i64, _>("qual_type")? == 9,
+                rounds,
+                novice: qual_type == 9,
                 debates: BTreeMap::new(),
                 breaks: Default::default(),
                 awards: Vec::new(),
             },
         );
     }
-    let rows=sqlx::query("WITH teams AS (
-        SELECT r.gov_id AS id FROM core_round r JOIN core_tournament t ON t.id=r.tournament_id WHERE t.season=$1
-        UNION SELECT r.opp_id FROM core_round r JOIN core_tournament t ON t.id=r.tournament_id WHERE t.season=$1
-        UNION SELECT r.team_id FROM core_teamresult r JOIN core_tournament t ON t.id=r.tournament_id
-            WHERE t.season=$1 AND r.place>0
-        ) SELECT CAST(m.team_id AS BIGINT) AS team_id,CAST(m.debater_id AS BIGINT) AS debater_id
-        FROM core_team_debaters m JOIN teams ON teams.id=m.team_id").bind(season).fetch_all(&mut *conn).await?;
-    let mut members: HashMap<i64, Vec<i64>> = HashMap::new();
-    for row in rows {
-        members
-            .entry(row.try_get("team_id")?)
-            .or_default()
-            .push(identities.id(row.try_get("debater_id")?));
-    }
+    let mut members: HashMap<i64, Vec<i64>> = HashMap::with_capacity(512);
+    bulk::int_pairs(
+        conn,
+        "WITH active_teams AS (
+            SELECT gov_id AS id FROM core_round
+            UNION SELECT opp_id FROM core_round
+            UNION SELECT r.team_id FROM core_teamresult r
+                  WHERE r.place > 0 AND r.tournament_id IN (SELECT DISTINCT tournament_id FROM core_round)
+        )
+        SELECT COALESCE(group_concat(m.team_id || ',' || m.debater_id, ';'), '')
+        FROM core_team_debaters m JOIN active_teams a ON a.id = m.team_id",
+        "WITH active_teams AS (
+            SELECT gov_id AS id FROM core_round
+            UNION SELECT opp_id FROM core_round
+            UNION SELECT r.team_id FROM core_teamresult r
+                  WHERE r.place > 0 AND r.tournament_id IN (SELECT DISTINCT tournament_id FROM core_round)
+        )
+        SELECT COALESCE(string_agg(CAST(m.team_id AS TEXT) || ',' || CAST(m.debater_id AS TEXT), ';'), '')
+        FROM core_team_debaters m JOIN active_teams a ON a.id = m.team_id",
+        |team_id, debater_id| {
+            members
+                .entry(team_id)
+                .or_default()
+                .push(identities.id(debater_id));
+        },
+    )
+    .await?;
     for people in members.values_mut() {
-        people.sort_unstable();
-        people.dedup();
+        if people.len() > 1 {
+            people.sort_unstable();
+            people.dedup();
+        }
     }
 
-    let rows=sqlx::query("SELECT CAST(r.id AS BIGINT) AS id,CAST(t.id AS BIGINT) AS tournament_id,
-        CAST(r.round_number AS BIGINT) AS number,r.stage,r.division,CAST(r.victor AS BIGINT) AS victor,
-        CAST(r.metadata AS TEXT) AS metadata,CAST(r.gov_id AS BIGINT) AS gov_id,CAST(r.opp_id AS BIGINT) AS opp_id,
-        CAST(g1.debater_id AS BIGINT) AS gov_one, CAST(g2.debater_id AS BIGINT) AS gov_two,
-        CAST(o1.debater_id AS BIGINT) AS opp_one, CAST(o2.debater_id AS BIGINT) AS opp_two
-        FROM core_round r JOIN core_tournament t ON t.id=r.tournament_id
+    type RawRound = (
+        i64,
+        i64,
+        i64,
+        String,
+        Option<String>,
+        i64,
+        String,
+        i64,
+        i64,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+        Option<i64>,
+    );
+    let raw_rounds: Vec<RawRound> = bulk::json_rows(
+        conn,
+        "SELECT COALESCE(json_group_array(json_array(
+            CAST(r.id AS BIGINT), CAST(r.tournament_id AS BIGINT), CAST(r.round_number AS BIGINT),
+            r.stage, r.division, CAST(r.victor AS BIGINT), CAST(r.metadata AS TEXT),
+            CAST(r.gov_id AS BIGINT), CAST(r.opp_id AS BIGINT),
+            CAST(g1.debater_id AS BIGINT), CAST(g2.debater_id AS BIGINT),
+            CAST(o1.debater_id AS BIGINT), CAST(o2.debater_id AS BIGINT)
+        )), '[]')
+        FROM core_round r
         LEFT JOIN core_importedroundmetadata m ON m.round_id=r.id
         LEFT JOIN core_debateralias g1 ON g1.id=m.gov_1_alias_id
         LEFT JOIN core_debateralias g2 ON g2.id=m.gov_2_alias_id
         LEFT JOIN core_debateralias o1 ON o1.id=m.opp_1_alias_id
-        LEFT JOIN core_debateralias o2 ON o2.id=m.opp_2_alias_id
-        WHERE t.season=$1").bind(season).fetch_all(&mut *conn).await?;
-    for row in rows {
-        let metadata: Value = serde_json::from_str(row.try_get("metadata")?)?;
-        let side = |a, b, field, key| -> Result<Option<Partnership>, sqlx::Error> {
-            if let Some((a, b)) = row
-                .try_get::<Option<i64>, _>(a)?
-                .zip(row.try_get::<Option<i64>, _>(b)?)
-            {
-                return Ok(partnership(identities.id(a), identities.id(b)));
-            }
-            if let Some(ids) = metadata_ids(&metadata, field)
-                && let [a, b] = ids.as_slice()
-            {
-                return Ok(partnership(identities.id(*a), identities.id(*b)));
-            }
-            Ok(members
-                .get(&row.try_get::<i64, _>(key)?)
-                .and_then(|people| team(people)))
+        LEFT JOIN core_debateralias o2 ON o2.id=m.opp_2_alias_id",
+        "SELECT CAST(COALESCE(json_agg(json_build_array(
+            CAST(r.id AS BIGINT), CAST(r.tournament_id AS BIGINT), CAST(r.round_number AS BIGINT),
+            r.stage, r.division, CAST(r.victor AS BIGINT), CAST(r.metadata AS TEXT),
+            CAST(r.gov_id AS BIGINT), CAST(r.opp_id AS BIGINT),
+            CAST(g1.debater_id AS BIGINT), CAST(g2.debater_id AS BIGINT),
+            CAST(o1.debater_id AS BIGINT), CAST(o2.debater_id AS BIGINT)
+        )), '[]'::json) AS TEXT)
+        FROM core_round r
+        LEFT JOIN core_importedroundmetadata m ON m.round_id=r.id
+        LEFT JOIN core_debateralias g1 ON g1.id=m.gov_1_alias_id
+        LEFT JOIN core_debateralias g2 ON g2.id=m.gov_2_alias_id
+        LEFT JOIN core_debateralias o1 ON o1.id=m.opp_1_alias_id
+        LEFT JOIN core_debateralias o2 ON o2.id=m.opp_2_alias_id",
+    )
+    .await?;
+    for (
+        round_id,
+        tournament_id,
+        number,
+        stage,
+        division,
+        victor,
+        raw_metadata,
+        gov_id,
+        opp_id,
+        gov_one,
+        gov_two,
+        opp_one,
+        opp_two,
+    ) in raw_rounds
+    {
+        let Some(tournament) = tournaments.get_mut(&tournament_id) else {
+            continue;
         };
-        let victor = row.try_get("victor")?;
-        let tournament = row.try_get("tournament_id")?;
-        tournaments
-            .get_mut(&tournament)
-            .ok_or(ApiError::Serialization)?
-            .debates
-            .insert(
-                row.try_get("id")?,
-                Debate {
-                    number: row.try_get("number")?,
-                    elimination: metadata_elimination(&metadata, row.try_get("stage")?),
-                    novice: row.try_get::<Option<&str>, _>("division")? == Some("novice"),
-                    partnerships: [
-                        side("gov_one", "gov_two", "team_a_ids", "gov_id")?,
-                        side("opp_one", "opp_two", "team_b_ids", "opp_id")?,
-                    ],
-                    victor,
-                    winner: metadata_winner(&metadata, victor),
-                    scores: HashMap::new(),
-                },
-            );
+        let parsed_metadata: Option<Value> = if raw_metadata == "{}" {
+            None
+        } else {
+            Some(serde_json::from_str(&raw_metadata)?)
+        };
+        let side =
+            |a: Option<i64>, b: Option<i64>, field: &str, team_id: i64| -> Option<Partnership> {
+                if let Some((a, b)) = a.zip(b) {
+                    return partnership(identities.id(a), identities.id(b));
+                }
+                if let Some(metadata) = parsed_metadata.as_ref()
+                    && let Some(ids) = metadata_ids(metadata, field)
+                    && let [a, b] = ids.as_slice()
+                {
+                    return partnership(identities.id(*a), identities.id(*b));
+                }
+                members.get(&team_id).and_then(|people| team(people))
+            };
+        let elimination = match parsed_metadata.as_ref() {
+            Some(metadata) => metadata_elimination(metadata, &stage),
+            None => matches!(
+                stage.trim().to_ascii_lowercase().as_str(),
+                "outround" | "elim"
+            ),
+        };
+        let winner = match parsed_metadata.as_ref() {
+            Some(metadata) => metadata_winner(metadata, victor),
+            None => match victor {
+                1 | 3 => Some(0),
+                2 | 4 => Some(1),
+                _ => None,
+            },
+        };
+        tournament.debates.insert(
+            round_id,
+            Debate {
+                number,
+                elimination,
+                novice: division.as_deref() == Some("novice"),
+                partnerships: [
+                    side(gov_one, gov_two, "team_a_ids", gov_id),
+                    side(opp_one, opp_two, "team_b_ids", opp_id),
+                ],
+                victor,
+                winner,
+                scores: HashMap::new(),
+            },
+        );
     }
-    let rows=sqlx::query("SELECT CAST(t.id AS BIGINT) AS tournament_id,CAST(r.id AS BIGINT) AS round_id,
-        CAST(s.debater_id AS BIGINT) AS debater_id,CAST(s.speaks AS TEXT) AS speaks,CAST(s.ranks AS TEXT) AS ranks
-        FROM core_roundstats s JOIN core_round r ON r.id=s.round_id JOIN core_tournament t ON t.id=r.tournament_id
-        WHERE t.season=$1 AND r.stage='prelim'").bind(season).fetch_all(&mut *conn).await?;
-    for row in rows {
-        let tournament = row.try_get("tournament_id")?;
-        let round = row.try_get("round_id")?;
-        tournaments
+    type RawStat = (i64, i64, i64, Option<String>, Option<String>);
+    let raw_stats: Vec<RawStat> = bulk::json_rows(
+        conn,
+        "SELECT COALESCE(json_group_array(json_array(
+            CAST(r.tournament_id AS BIGINT), CAST(r.id AS BIGINT), CAST(s.debater_id AS BIGINT),
+            CAST(s.speaks AS TEXT), CAST(s.ranks AS TEXT)
+        )), '[]')
+        FROM core_roundstats s JOIN core_round r ON r.id=s.round_id
+        WHERE r.stage='prelim'",
+        "SELECT CAST(COALESCE(json_agg(json_build_array(
+            CAST(r.tournament_id AS BIGINT), CAST(r.id AS BIGINT), CAST(s.debater_id AS BIGINT),
+            CAST(s.speaks AS TEXT), CAST(s.ranks AS TEXT)
+        )), '[]'::json) AS TEXT)
+        FROM core_roundstats s JOIN core_round r ON r.id=s.round_id
+        WHERE r.stage='prelim'",
+    )
+    .await?;
+    for (tournament, round, debater_id, speaks, ranks) in raw_stats {
+        if let Some(debate) = tournaments
             .get_mut(&tournament)
             .and_then(|tournament| tournament.debates.get_mut(&round))
-            .ok_or(ApiError::Serialization)?
-            .scores
-            .entry(identities.id(row.try_get("debater_id")?))
-            .or_default()
-            .push(row.try_get("speaks")?, row.try_get("ranks")?)?;
-    }
-    let rows=sqlx::query("SELECT CAST(r.tournament_id AS BIGINT) AS tournament_id,CAST(r.team_id AS BIGINT) AS team_id,
-        CAST(r.type_of_place AS BIGINT) AS division FROM core_teamresult r JOIN core_tournament t ON t.id=r.tournament_id
-        WHERE t.season=$1 AND r.place>0").bind(season).fetch_all(&mut *conn).await?;
-    for row in rows {
-        let tournament = row.try_get("tournament_id")?;
-        if let Some(pair) = members
-            .get(&row.try_get("team_id")?)
-            .and_then(|people| team(people))
         {
-            let novice = row.try_get::<i64, _>("division")? == 0;
-            tournaments
-                .get_mut(&tournament)
-                .ok_or(ApiError::Serialization)?
-                .breaks[usize::from(novice)]
-            .insert(pair);
+            debate
+                .scores
+                .entry(identities.id(debater_id))
+                .or_default()
+                .push(speaks.as_deref(), ranks.as_deref())?;
         }
     }
-    let rows=sqlx::query("SELECT CAST(r.tournament_id AS BIGINT) AS tournament_id,CAST(r.debater_id AS BIGINT) AS debater_id,
-        CAST(r.type_of_place AS BIGINT) AS division,CAST(r.place AS BIGINT) AS place,
-        CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT) AS tied
-        FROM core_speakerresult r JOIN core_tournament t ON t.id=r.tournament_id WHERE t.season=$1 AND r.place>0")
-        .bind(season).fetch_all(conn).await?;
-    for row in rows {
-        let tournament = row.try_get("tournament_id")?;
-        tournaments
-            .get_mut(&tournament)
-            .ok_or(ApiError::Serialization)?
-            .awards
-            .push(Award {
-                speaker: identities.id(row.try_get("debater_id")?),
-                novice: row.try_get::<i64, _>("division")? == 0,
-                place: (row.try_get::<i64, _>("place")? - row.try_get::<i64, _>("tied")?).max(1),
-            });
+    bulk::int_triples(
+        conn,
+        "SELECT COALESCE(group_concat(tournament_id || ',' || team_id || ',' || type_of_place, ';'), '')
+         FROM core_teamresult WHERE place>0 AND tournament_id IN (SELECT DISTINCT tournament_id FROM core_round)",
+        "SELECT COALESCE(string_agg(CAST(tournament_id AS TEXT) || ',' || CAST(team_id AS TEXT) || ',' || CAST(type_of_place AS TEXT), ';'), '')
+         FROM core_teamresult WHERE place>0 AND tournament_id IN (SELECT DISTINCT tournament_id FROM core_round)",
+        |tournament, team_id, division| {
+            if let Some(target) = tournaments.get_mut(&tournament)
+                && let Some(pair) = members.get(&team_id).and_then(|people| team(people))
+            {
+                let novice = division == 0;
+                target.breaks[usize::from(novice)].insert(pair);
+            }
+        },
+    )
+    .await?;
+    bulk::int_five(
+        conn,
+        "SELECT COALESCE(group_concat(tournament_id || ',' || debater_id || ',' || type_of_place || ',' || place || ',' || CASE WHEN tie THEN 1 ELSE 0 END, ';'), '')
+         FROM core_speakerresult WHERE place>0 AND tournament_id IN (SELECT DISTINCT tournament_id FROM core_round)",
+        "SELECT COALESCE(string_agg(CAST(tournament_id AS TEXT) || ',' || CAST(debater_id AS TEXT) || ',' || CAST(type_of_place AS TEXT) || ',' || CAST(place AS TEXT) || ',' || CASE WHEN tie THEN '1' ELSE '0' END, ';'), '')
+         FROM core_speakerresult WHERE place>0 AND tournament_id IN (SELECT DISTINCT tournament_id FROM core_round)",
+        |tournament, debater_id, division, place, tied| {
+            if let Some(target) = tournaments.get_mut(&tournament) {
+                target.awards.push(Award {
+                    speaker: identities.id(debater_id),
+                    novice: division == 0,
+                    place: (place - tied).max(1),
+                });
+            }
+        },
+    )
+    .await?;
+    let mut seasons = Vec::with_capacity(by_season.len());
+    for (season, ids) in by_season.into_iter().rev() {
+        let mut map = BTreeMap::new();
+        for id in ids {
+            if let Some(tournament) = tournaments.remove(&id) {
+                map.insert(id, tournament);
+            }
+        }
+        seasons.push((season, map));
     }
-    Ok(tournaments)
+    Ok((identities, seasons))
 }

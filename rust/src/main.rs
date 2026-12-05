@@ -139,6 +139,14 @@ async fn run(root: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
                     sqlx::query("SET TIME ZONE 'UTC'")
                         .execute(connection)
                         .await?;
+                } else if connection.backend_name() == "SQLite" {
+                    for pragma in [
+                        "PRAGMA temp_store = MEMORY",
+                        "PRAGMA cache_size = -32000",
+                        "PRAGMA mmap_size = 268435456",
+                    ] {
+                        let _ = sqlx::query(pragma).execute(&mut *connection).await;
+                    }
                 }
                 Ok(())
             })

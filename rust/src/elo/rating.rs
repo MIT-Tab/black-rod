@@ -183,7 +183,11 @@ pub(super) fn compute(tournaments: usize, debates: &[Debate], settings: Settings
         }
         for index in sides.into_iter().flatten() {
             let player = &mut result.players[index].1;
-            player.seasons.insert(debate.season.clone(), player.current);
+            if let Some(slot) = player.seasons.get_mut(&debate.season) {
+                *slot = player.current;
+            } else {
+                player.seasons.insert(debate.season.clone(), player.current);
+            }
         }
         if debate.elimination {
             result.outrounds += 1;

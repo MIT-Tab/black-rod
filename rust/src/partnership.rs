@@ -2,7 +2,7 @@ mod graph;
 pub(crate) mod network;
 pub(crate) mod stats;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use axum::{
     Json,
@@ -16,7 +16,7 @@ use sqlx::{AssertSqlSafe, Row};
 
 use crate::{ApiError, AppState, is_django_integer, session, team_profile::read_transaction, web};
 
-use graph::{Graph, People, Person, pairs, shortest_paths};
+use graph::{People, Person, pairs, shortest_paths_fast};
 
 const PATH: &str = "/core/debaters/partnership-paths/";
 
@@ -52,52 +52,80 @@ async fn paths_page(
     let mut fields = BTreeMap::from([("first_debater", json!({})), ("second_debater", json!({}))]);
     let mut searched = false;
     if !values.is_empty() {
-        let mut tx = read_transaction(&state.pool).await?;
-        let people = People::load(&mut tx).await?;
-        let [first, last] = ["first_debater", "second_debater"].map(|key| {
-            let result = selected(&people, &values, key);
-            fields.insert(
-                key,
-                match result {
-                    Ok(person) => json!({"value":person.id,"label":person.name}),
-                    Err(error) => json!({"error":error}),
-                },
-            );
-            result
-        });
-        if let (Ok(first), Ok(last)) = (first, last) {
-            searched = true;
-            let begin = people.canonical[&first.id];
-            let end = people.canonical[&last.id];
-            if begin == end {
-                paths.push(vec![json!(first)]);
-            } else {
-                let mut graph = Graph::new();
-                for members in people.rosters(&mut tx).await?.into_values() {
-                    for (left, right) in pairs(&members) {
-                        graph.entry(left).or_default().insert(right);
-                        graph.entry(right).or_default().insert(left);
+        let parse_param = |key: &str| -> Result<i64, &'static str> {
+            let value = values.get(key).map(String::as_str).unwrap_or_default();
+            if value.is_empty() {
+                return Err("This field is required.");
+            }
+            if !is_django_integer(value) {
+                return Err(
+                    "Select a valid choice. That choice is not one of the available choices.",
+                );
+            }
+            value.parse::<i64>().map_err(
+                |_| "Select a valid choice. That choice is not one of the available choices.",
+            )
+        };
+        let raw_first = parse_param("first_debater");
+        let raw_last = parse_param("second_debater");
+        if let (Err(first_err), Err(last_err)) = (raw_first, raw_last) {
+            fields.insert("first_debater", json!({"error": first_err}));
+            fields.insert("second_debater", json!({"error": last_err}));
+        } else {
+            let mut tx = read_transaction(&state.pool).await?;
+            let people = People::load(&mut tx).await?;
+            let [first, last] = ["first_debater", "second_debater"].map(|key| {
+                let result = selected(&people, &values, key);
+                fields.insert(
+                    key,
+                    match result {
+                        Ok(person) => json!({"value":person.id,"label":person.name}),
+                        Err(error) => json!({"error":error}),
+                    },
+                );
+                result
+            });
+            if let (Ok(first), Ok(last)) = (first, last) {
+                searched = true;
+                let begin = people.canonical[&first.id];
+                let end = people.canonical[&last.id];
+                if begin == end {
+                    paths.push(vec![json!(first)]);
+                } else {
+                    let mut graph: HashMap<i64, Vec<i64>> =
+                        HashMap::with_capacity(people.groups.len());
+                    for members in people.rosters(&mut tx).await?.into_values() {
+                        for (left, right) in pairs(&members) {
+                            graph.entry(left).or_default().push(right);
+                            graph.entry(right).or_default().push(left);
+                        }
+                    }
+                    for neighbors in graph.values_mut() {
+                        if neighbors.len() > 1 {
+                            neighbors.sort_unstable();
+                            neighbors.dedup();
+                        }
+                    }
+                    for path in shortest_paths_fast(&graph, begin, end) {
+                        paths.push(
+                            path.into_iter()
+                                .map(|id| {
+                                    let person = if id == begin {
+                                        first
+                                    } else if id == end {
+                                        last
+                                    } else {
+                                        &people.profiles[&id]
+                                    };
+                                    json!(person)
+                                })
+                                .collect(),
+                        );
                     }
                 }
-                for path in shortest_paths(&graph, begin, end) {
-                    paths.push(
-                        path.into_iter()
-                            .map(|id| {
-                                let person = if id == begin {
-                                    first
-                                } else if id == end {
-                                    last
-                                } else {
-                                    &people.profiles[&id]
-                                };
-                                json!(person)
-                            })
-                            .collect(),
-                    );
-                }
             }
+            tx.commit().await?;
         }
-        tx.commit().await?;
     }
     page(
         state,

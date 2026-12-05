@@ -66,3 +66,6 @@ adotenv = { version = "1.8.0", default-features = false }
 [dev-dependencies]
 http-body-util = "0.1"
 tracing = "0.1"
+
+[profile.release]
+lto = "thin"

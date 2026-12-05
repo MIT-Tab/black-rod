@@ -1,9 +1,9 @@
 use std::collections::HashMap;
 
-use sqlx::{AnyConnection, Row, any::AnyRow};
+use sqlx::{Row, any::AnyRow};
 
 use super::{Field, FilterValue, Filters, Input, RowCells};
-use crate::{ApiError, team_profile};
+use crate::ApiError;
 
 #[derive(Clone, Copy)]
 pub(super) enum Standing {
@@ -236,10 +236,10 @@ impl Standing {
             .collect()
     }
 
-    pub(super) async fn cells(
+    pub(super) fn cells(
         self,
         row: &AnyRow,
-        connection: &mut AnyConnection,
+        team_members: &HashMap<i64, Vec<serde_json::Value>>,
     ) -> Result<RowCells, ApiError> {
         let id: i64 = row.try_get("entity_id")?;
         let place: i64 = row.try_get("place")?;
@@ -261,7 +261,7 @@ impl Standing {
         )]);
         match self {
             Self::Team => {
-                let people = team_profile::members(connection, id, "").await?;
+                let people = team_members.get(&id).map(Vec::as_slice).unwrap_or_default();
                 cells.push(plain(
                     people
                         .iter()

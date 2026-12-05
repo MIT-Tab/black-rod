@@ -1,4 +1,8 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    ops::Deref,
+    sync::Arc,
+};
 
 use axum::{
     Extension, Json,
@@ -6,6 +10,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
+use serde::Serialize;
 use serde_json::{Value, json};
 use sqlx::{AnyConnection, AssertSqlSafe, Row, any::AnyRow};
 
@@ -13,14 +18,11 @@ use crate::{
     ApiError, AppState, api_response, is_django_integer, json_error, options,
     routing::limit,
     schedule::{TOURNAMENT_COLUMNS, Tournament, proxy_url, season_display},
-    schools::{DEBATER_COLUMNS, Debater},
+    schools::{DEBATER_COLUMNS, School, region_label, region_list},
     session::{self, User},
-    standings::{lite_school, place_display},
-    team_profile::{
-        Card, SCHOOL_COLUMNS, ScoreColumns, Team, cards, members, members_for, read_transaction,
-        school,
-    },
-    tournament_profile::{tournament, videos},
+    standings::place_display,
+    team_profile::{Card, SCHOOL_COLUMNS, ScoreColumns, cards, read_transaction, school},
+    tournament_profile::videos,
 };
 
 const PERSON: &str = "
@@ -83,15 +85,357 @@ const TEAMS: &str = "
     WHERE NOT t.synthetic AND td.debater_id = $1
     ORDER BY tournament_count DESC, COALESCE((SELECT SUM(b.points) FROM core_toty b WHERE b.team_id = t.id), 0) DESC, {tie_breaker}
 ";
+const MEMBERS: &str = "
+    SELECT {columns}, {school}, CAST(td.team_id AS BIGINT) AS member_team_id
+    FROM core_debater d JOIN core_team_debaters td ON d.id = td.debater_id
+    LEFT JOIN core_school s ON s.id = d.school_id
+    WHERE td.team_id IN ({teams}) AND NOT (d.temporary OR d.synthetic)
+";
 const MARKER_NAMES: [&str; 6] = ["one", "two", "three", "four", "five", "six"];
+const MARKER_COLS: [(&str, &str, &str, &str); 6] = [
+    ("points_one", "id_one", "name_one", "date_one"),
+    ("points_two", "id_two", "name_two", "date_two"),
+    ("points_three", "id_three", "name_three", "date_three"),
+    ("points_four", "id_four", "name_four", "date_four"),
+    ("points_five", "id_five", "name_five", "date_five"),
+    ("points_six", "id_six", "name_six", "date_six"),
+];
 
-fn person_payload(row: &AnyRow, origin: &str) -> Result<Value, ApiError> {
-    let school = school(row, origin)?;
-    Ok(serde_json::to_value(Debater::from_row(
-        row,
-        origin,
-        school.as_ref(),
-    )?)?)
+struct Shared<T>(Arc<T>);
+
+impl<T> Shared<T> {
+    fn new(value: T) -> Self {
+        Self(Arc::new(value))
+    }
+}
+
+impl<T> Clone for Shared<T> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0))
+    }
+}
+
+impl<T> Deref for Shared<T> {
+    type Target = T;
+
+    fn deref(&self) -> &Self::Target {
+        &self.0
+    }
+}
+
+impl<T: Serialize> Serialize for Shared<T> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        self.0.serialize(serializer)
+    }
+}
+
+#[derive(Clone, Copy)]
+enum StatusLabel {
+    Novice,
+    Varsity,
+    Dino,
+    Other(i64),
+}
+
+impl StatusLabel {
+    fn from_code(code: i64) -> Self {
+        match code {
+            0 => Self::Novice,
+            1 => Self::Varsity,
+            2 => Self::Dino,
+            other => Self::Other(other),
+        }
+    }
+}
+
+impl Serialize for StatusLabel {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Novice => serializer.serialize_str("Novice"),
+            Self::Varsity => serializer.serialize_str("Varsity"),
+            Self::Dino => serializer.serialize_str("Dino"),
+            Self::Other(code) => serializer.serialize_i64(*code),
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+enum DivisionLabel {
+    Novice,
+    Varsity,
+    Other(i64),
+}
+
+impl DivisionLabel {
+    fn from_code(code: i64) -> Self {
+        match code {
+            0 => Self::Novice,
+            1 => Self::Varsity,
+            other => Self::Other(other),
+        }
+    }
+}
+
+impl Serialize for DivisionLabel {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Novice => serializer.serialize_str("Novice"),
+            Self::Varsity => serializer.serialize_str("Varsity"),
+            Self::Other(code) => serializer.serialize_i64(*code),
+        }
+    }
+}
+
+enum TotyPoints {
+    Zero,
+    Float(f64),
+}
+
+impl Serialize for TotyPoints {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::Zero => serializer.serialize_i64(0),
+            Self::Float(points) => serializer.serialize_f64(*points),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct OwnedDebater {
+    id: i64,
+    name: String,
+    first_name: String,
+    last_name: String,
+    status: StatusLabel,
+    status_code: i64,
+    school_id: Option<i64>,
+    school_name: Option<String>,
+    school: Option<School>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    regions: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    region_display: Option<String>,
+    url: String,
+    api_url: String,
+}
+
+impl OwnedDebater {
+    fn from_row(row: &AnyRow, origin: &str) -> Result<Self, sqlx::Error> {
+        let id: i64 = row.try_get("id")?;
+        let first_name: String = row.try_get("first_name")?;
+        let last_name: String = row.try_get("last_name")?;
+        let status_code: i64 = row.try_get("status")?;
+        let school = school(row, origin)?;
+        let regions = if row.try_get::<i64, _>("show_region")? != 0 {
+            region_list(&row.try_get::<String, _>("region")?)
+        } else {
+            Vec::new()
+        };
+        let region_display = (!regions.is_empty()).then(|| {
+            regions
+                .iter()
+                .map(|code| region_label(code))
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+        Ok(Self {
+            id,
+            name: format!("{first_name} {last_name}").trim().to_owned(),
+            first_name,
+            last_name,
+            status: StatusLabel::from_code(status_code),
+            status_code,
+            school_id: school.as_ref().map(|s| s.id),
+            school_name: school.as_ref().map(|s| s.name.clone()),
+            school,
+            regions,
+            region_display,
+            url: format!("{origin}/core/debaters/{id}"),
+            api_url: format!("{origin}/api/debaters/{id}/detail/"),
+        })
+    }
+
+    fn lite(&self) -> LiteDebater {
+        LiteDebater {
+            id: self.id,
+            name: self.name.clone(),
+            school_id: self.school_id,
+            school_name: self.school_name.clone(),
+            url: self.url.clone(),
+        }
+    }
+}
+
+#[derive(Serialize)]
+struct LiteDebater {
+    id: i64,
+    name: String,
+    school_id: Option<i64>,
+    school_name: Option<String>,
+    url: String,
+}
+
+#[derive(Serialize)]
+struct LiteSchool {
+    id: i64,
+    name: String,
+    url: String,
+}
+
+#[derive(Serialize)]
+struct OwnedTeam {
+    id: i64,
+    name: String,
+    hybrid: bool,
+    debaters: Vec<Shared<OwnedDebater>>,
+    url: String,
+    api_url: String,
+}
+
+#[derive(Serialize)]
+struct LiteTeam {
+    id: i64,
+    name: String,
+    debaters: Vec<LiteDebater>,
+    url: String,
+}
+
+#[derive(Serialize)]
+struct TeamAwardPayload {
+    id: i64,
+    place: i64,
+    place_display: String,
+    #[serde(rename = "type")]
+    kind: DivisionLabel,
+    type_code: i64,
+    ghost_points: bool,
+    team: Option<Shared<OwnedTeam>>,
+    tournament: Shared<Tournament>,
+}
+
+#[derive(Serialize)]
+struct SpeakerAwardPayload {
+    id: i64,
+    place: i64,
+    tie: bool,
+    #[serde(rename = "type")]
+    kind: DivisionLabel,
+    type_code: i64,
+    debater: Shared<OwnedDebater>,
+    tournament: Shared<Tournament>,
+}
+
+#[derive(Serialize)]
+struct TournamentSummary {
+    tournament: Shared<Tournament>,
+    team: Option<Shared<OwnedTeam>>,
+    team_results: Vec<TeamAwardPayload>,
+    speaker_results: Vec<SpeakerAwardPayload>,
+    record: String,
+    tab_card: Vec<Value>,
+}
+
+#[derive(Serialize)]
+struct SeasonSummary {
+    season: String,
+    season_display: String,
+    tournaments: Vec<TournamentSummary>,
+}
+
+#[derive(Serialize)]
+struct HistoryTournament {
+    id: i64,
+    name: String,
+    display: String,
+    date: Option<String>,
+    url: String,
+}
+
+#[derive(Serialize)]
+struct HistoryMarker {
+    slot: usize,
+    points: f64,
+    tournament: HistoryTournament,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum HistoryEntity {
+    Team {
+        team: LiteTeam,
+    },
+    Speaker {
+        debater: LiteDebater,
+        school: Option<LiteSchool>,
+    },
+}
+
+#[derive(Serialize)]
+struct HistoryEntry {
+    id: i64,
+    season: String,
+    season_display: String,
+    place: i64,
+    place_display: String,
+    points: f64,
+    tied: bool,
+    markers: Vec<HistoryMarker>,
+    #[serde(flatten)]
+    entity: HistoryEntity,
+}
+
+#[derive(Serialize)]
+struct StandingsPayload {
+    toty: Vec<HistoryEntry>,
+    soty: Vec<HistoryEntry>,
+    noty: Vec<HistoryEntry>,
+}
+
+#[derive(Serialize)]
+struct TeamParticipation {
+    team: Shared<OwnedTeam>,
+    tournament_count: i64,
+    toty_points: TotyPoints,
+}
+
+#[derive(Serialize)]
+struct RegionChoice {
+    value: String,
+    label: String,
+}
+
+#[derive(Serialize)]
+struct ContactPreferences {
+    paradigm_url: Option<String>,
+    to_outreach: bool,
+    judge_outreach: bool,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    regions: Vec<RegionChoice>,
+}
+
+#[derive(Serialize)]
+struct Links {
+    #[serde(rename = "self")]
+    self_url: String,
+}
+
+#[derive(Serialize)]
+struct ProfilePayload {
+    debater: Shared<OwnedDebater>,
+    first_season: Option<String>,
+    latest_season: Option<String>,
+    is_dino: bool,
+    contact_preferences: ContactPreferences,
+    also_debated_under: Vec<Shared<OwnedDebater>>,
+    teams: Vec<TeamParticipation>,
+    standings: StandingsPayload,
+    season_summaries: Vec<SeasonSummary>,
+    videos: Vec<Value>,
+    links: Links,
+}
+
+fn person_payload(row: &AnyRow, origin: &str) -> Result<Shared<OwnedDebater>, ApiError> {
+    Ok(Shared::new(OwnedDebater::from_row(row, origin)?))
 }
 
 #[derive(Default)]
@@ -117,18 +461,11 @@ struct SpeakerAward {
     tied: bool,
 }
 
-fn division_label(code: i64) -> Value {
-    match code {
-        0 => json!("Novice"),
-        1 => json!("Varsity"),
-        _ => json!(code),
-    }
-}
-
 struct ProfileEvents {
     events: BTreeMap<i64, SeasonEvent>,
     redacted_pairs: HashSet<(i64, i64)>,
     hidden_speaker_tournaments: HashMap<i64, HashSet<i64>>,
+    teams_with_rounds: HashSet<i64>,
 }
 
 async fn events(conn: &mut AnyConnection, id: i64) -> Result<ProfileEvents, ApiError> {
@@ -144,6 +481,7 @@ async fn events(conn: &mut AnyConnection, id: i64) -> Result<ProfileEvents, ApiE
     let mut buckets: BTreeMap<i64, SeasonEvent> = BTreeMap::new();
     let mut redacted_pairs = HashSet::new();
     let mut hidden_speaker_tournaments: HashMap<i64, HashSet<i64>> = HashMap::new();
+    let mut teams_with_rounds = HashSet::new();
     for result in team_awards {
         let tournament = result.try_get::<i64, _>("tournament_id")?;
         let team = result.try_get::<i64, _>("team_id")?;
@@ -197,28 +535,66 @@ async fn events(conn: &mut AnyConnection, id: i64) -> Result<ProfileEvents, ApiE
             continue;
         }
         let is_gov = row.try_get::<i64, _>("is_gov")? != 0;
+        let team_id = if is_gov { gov } else { opp };
+        teams_with_rounds.insert(team_id);
         let name = row.try_get(if is_gov { "gov_name" } else { "opp_name" })?;
         buckets
             .entry(tournament)
             .or_default()
             .round_affiliation
-            .get_or_insert((if is_gov { gov } else { opp }, name));
+            .get_or_insert((team_id, name));
     }
     Ok(ProfileEvents {
         events: buckets,
         redacted_pairs,
         hidden_speaker_tournaments,
+        teams_with_rounds,
     })
 }
 
+async fn members_for_typed(
+    conn: &mut AnyConnection,
+    teams: &[i64],
+    origin: &str,
+) -> Result<HashMap<i64, Vec<Shared<OwnedDebater>>>, ApiError> {
+    let mut members = teams
+        .iter()
+        .map(|id| (*id, Vec::new()))
+        .collect::<HashMap<_, _>>();
+    for group in teams.chunks(200) {
+        let placeholders = (1..=group.len())
+            .map(|position| format!("${position}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let query = MEMBERS
+            .replace("{columns}", DEBATER_COLUMNS)
+            .replace("{school}", SCHOOL_COLUMNS)
+            .replace("{teams}", &placeholders);
+        let mut statement = sqlx::query(AssertSqlSafe(query));
+        for id in group {
+            statement = statement.bind(id);
+        }
+        for row in statement.fetch_all(&mut *conn).await? {
+            let team: i64 = row.try_get("member_team_id")?;
+            members
+                .entry(team)
+                .or_default()
+                .push(Shared::new(OwnedDebater::from_row(&row, origin)?));
+        }
+    }
+    Ok(members)
+}
+
 struct Teams {
-    roster: HashMap<i64, Vec<Value>>,
+    roster: HashMap<i64, Vec<Shared<OwnedDebater>>>,
+    built: HashMap<i64, Shared<OwnedTeam>>,
 }
 
 impl Teams {
     async fn new(conn: &mut AnyConnection, ids: &[i64], origin: &str) -> Result<Self, ApiError> {
         Ok(Self {
-            roster: members_for(conn, ids, origin).await?,
+            roster: members_for_typed(conn, ids, origin).await?,
+            built: HashMap::with_capacity(ids.len()),
         })
     }
 
@@ -227,39 +603,56 @@ impl Teams {
         conn: &mut AnyConnection,
         id: i64,
         origin: &str,
-    ) -> Result<&[Value], ApiError> {
+    ) -> Result<&[Shared<OwnedDebater>], ApiError> {
         let rows = match self.roster.entry(id) {
             std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-            std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert(members(conn, id, origin).await?)
-            }
+            std::collections::hash_map::Entry::Vacant(entry) => entry.insert(
+                members_for_typed(conn, &[id], origin)
+                    .await?
+                    .remove(&id)
+                    .unwrap_or_default(),
+            ),
         };
         Ok(rows)
     }
 
-    fn serialize(id: i64, name: &str, people: &[Value], origin: &str) -> Result<Value, ApiError> {
-        let hybrid = people
-            .iter()
-            .map(|person| person["school_id"].as_i64())
-            .collect::<HashSet<_>>()
-            .len()
-            == 2;
-        Ok(serde_json::to_value(Team::new(
-            id, name, hybrid, people, origin,
-        ))?)
+    async fn get_team(
+        &mut self,
+        conn: &mut AnyConnection,
+        id: i64,
+        name: &str,
+        origin: &str,
+    ) -> Result<Shared<OwnedTeam>, ApiError> {
+        if let Some(cached) = self.built.get(&id) {
+            return Ok(cached.clone());
+        }
+        let people = self.load(conn, id, origin).await?.to_vec();
+        let hybrid = {
+            let mut schools = HashSet::new();
+            for person in &people {
+                schools.insert(person.school_id);
+            }
+            schools.len() == 2
+        };
+        let team = Shared::new(OwnedTeam {
+            id,
+            name: name.to_owned(),
+            hybrid,
+            debaters: people,
+            url: format!("{origin}/core/teams/{id}"),
+            api_url: format!("{origin}/api/teams/{id}/detail/"),
+        });
+        self.built.insert(id, team.clone());
+        Ok(team)
     }
 
-    fn lite(id: i64, name: &str, people: &[Value], origin: &str) -> Value {
-        let people = people
-            .iter()
-            .map(|person| {
-                json!({
-                    "id": person["id"], "name": person["name"], "school_id": person["school_id"],
-                    "school_name": person["school_name"], "url": person["url"],
-                })
-            })
-            .collect::<Vec<_>>();
-        json!({"id": id, "name": name, "debaters": people, "url": format!("{origin}/core/teams/{id}")})
+    fn lite(id: i64, name: &str, people: &[Shared<OwnedDebater>], origin: &str) -> LiteTeam {
+        LiteTeam {
+            id,
+            name: name.to_owned(),
+            debaters: people.iter().map(|person| person.lite()).collect(),
+            url: format!("{origin}/core/teams/{id}"),
+        }
     }
 }
 
@@ -273,7 +666,7 @@ async fn tournaments_for(
     conn: &mut AnyConnection,
     ids: &[i64],
     origin: &str,
-) -> Result<HashMap<i64, (Tournament, i64)>, ApiError> {
+) -> Result<HashMap<i64, (Shared<Tournament>, i64)>, ApiError> {
     let mut tournaments = HashMap::new();
     for chunk in ids.chunks(200) {
         let ids = (1..=chunk.len())
@@ -290,7 +683,10 @@ async fn tournaments_for(
         }
         for row in statement.fetch_all(&mut *conn).await? {
             let tournament = Tournament::from_row(&row, origin)?;
-            tournaments.insert(tournament.id, (tournament, row.try_get("num_rounds")?));
+            tournaments.insert(
+                tournament.id,
+                (Shared::new(tournament), row.try_get("num_rounds")?),
+            );
         }
     }
     Ok(tournaments)
@@ -299,12 +695,12 @@ async fn tournaments_for(
 async fn summaries(
     conn: &mut AnyConnection,
     profile: &ProfileEvents,
-    debater: &Value,
+    debater: &Shared<OwnedDebater>,
     origin: &str,
     teams: &mut Teams,
     columns: ScoreColumns,
-) -> Result<Vec<Value>, ApiError> {
-    let mut seasons = BTreeMap::<String, Vec<(String, Value)>>::new();
+) -> Result<Vec<SeasonSummary>, ApiError> {
+    let mut seasons = BTreeMap::<String, Vec<(String, TournamentSummary)>>::new();
     let tournament_ids = profile.events.keys().copied().collect::<Vec<_>>();
     let tournaments = tournaments_for(conn, &tournament_ids, origin).await?;
     let mut team_cards = HashMap::new();
@@ -323,46 +719,68 @@ async fn summaries(
                     .map(|(id, name)| (*id, name.as_str()))
             })
             .filter(|(team, _)| !profile.redacted_pairs.contains(&(*team, id)));
-        let (team, card) = if let Some((team, name)) = affiliation {
-            let people = teams.load(conn, team, origin).await?;
-            let team_json = Teams::serialize(team, name, people, origin)?;
-            let cards = match team_cards.entry(team) {
+        let (team, card) = if let Some((team_id, name)) = affiliation {
+            let team_obj = teams.get_team(conn, team_id, name, origin).await?;
+            let cards = match team_cards.entry(team_id) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(cards(&mut *conn, team, people, origin, None, columns).await?)
+                    let loaded = if profile.teams_with_rounds.contains(&team_id) {
+                        let people_json = team_obj
+                            .debaters
+                            .iter()
+                            .map(serde_json::to_value)
+                            .collect::<Result<Vec<_>, _>>()?;
+                        cards(&mut *conn, team_id, &people_json, origin, None, columns).await?
+                    } else {
+                        HashMap::new()
+                    };
+                    entry.insert(loaded)
                 }
             };
-            (team_json, cards.remove(&id))
+            (Some(team_obj), cards.remove(&id))
         } else {
-            (Value::Null, None)
+            (None, None)
         };
         let mut team_results: Vec<_> = event.team_candidates.iter().collect();
         team_results.sort_by_key(|result| (-result.division, result.place));
-        let mut team_awards = Vec::new();
+        let mut team_awards = Vec::with_capacity(team_results.len());
         for award in team_results {
-            let team = if profile.redacted_pairs.contains(&(award.team_id, id)) {
-                Value::Null
+            let award_team = if profile.redacted_pairs.contains(&(award.team_id, id)) {
+                None
             } else {
-                let people = teams.load(conn, award.team_id, origin).await?;
-                Teams::serialize(award.team_id, &award.team_name, people, origin)?
+                Some(
+                    teams
+                        .get_team(conn, award.team_id, &award.team_name, origin)
+                        .await?,
+                )
             };
-            team_awards.push(json!({
-                "id": award.id, "place": award.place,
-                "place_display": if award.place > 0 {place_display(award.place)} else {String::new()},
-                "type": division_label(award.division), "type_code": award.division,
-                "ghost_points": award.ghost, "team": team, "tournament": tournament,
-            }));
+            team_awards.push(TeamAwardPayload {
+                id: award.id,
+                place: award.place,
+                place_display: if award.place > 0 {
+                    place_display(award.place)
+                } else {
+                    String::new()
+                },
+                kind: DivisionLabel::from_code(award.division),
+                type_code: award.division,
+                ghost_points: award.ghost,
+                team: award_team,
+                tournament: tournament.clone(),
+            });
         }
         let mut speaker_results: Vec<_> = event.speaker_awards.iter().collect();
         speaker_results.sort_by_key(|result| (-result.division, result.place));
         let speaker_awards = speaker_results
             .into_iter()
-            .map(|award| {
-                json!({
-                    "id": award.id, "place": award.place, "tie": award.tied,
-                    "type": division_label(award.division), "type_code": award.division,
-                    "debater": debater, "tournament": tournament,
-                })
+            .map(|award| SpeakerAwardPayload {
+                id: award.id,
+                place: award.place,
+                tie: award.tied,
+                kind: DivisionLabel::from_code(award.division),
+                type_code: award.division,
+                debater: debater.clone(),
+                tournament: tournament.clone(),
             })
             .collect::<Vec<_>>();
         let (record, tab_card) = if let Some(Card { wins, rounds }) = card {
@@ -372,10 +790,14 @@ async fn summaries(
         };
         seasons.entry(tournament.season.clone()).or_default().push((
             tournament.date.clone(),
-            json!({
-                "tournament": tournament, "team": team, "team_results": team_awards,
-                "speaker_results": speaker_awards, "record": record, "tab_card": tab_card,
-            }),
+            TournamentSummary {
+                tournament: tournament.clone(),
+                team,
+                team_results: team_awards,
+                speaker_results: speaker_awards,
+                record,
+                tab_card,
+            },
         ));
     }
     Ok(seasons
@@ -383,15 +805,14 @@ async fn summaries(
         .rev()
         .map(|(season, mut results)| {
             results.sort_by(|a, b| a.0.cmp(&b.0));
-            json!({"season": season, "season_display": format_season(&season),
-               "tournaments": results.into_iter().map(|(_, value)| value).collect::<Vec<_>>()})
+            let season_display = format_season(&season);
+            SeasonSummary {
+                season,
+                season_display,
+                tournaments: results.into_iter().map(|(_, value)| value).collect(),
+            }
         })
         .collect())
-}
-
-fn lite_person(person: &Value) -> Value {
-    json!({"id": person["id"], "name": person["name"], "school_id": person["school_id"],
-           "school_name": person["school_name"], "url": person["url"]})
 }
 
 enum History {
@@ -405,7 +826,7 @@ enum History {
 
 struct HistoryScope<'a> {
     debater_id: i64,
-    debater: &'a Value,
+    debater: &'a Shared<OwnedDebater>,
     redacted_teams: &'a HashSet<i64>,
     events: &'a ProfileEvents,
     origin: &'a str,
@@ -416,7 +837,7 @@ async fn history(
     board: History,
     scope: &HistoryScope<'_>,
     teams: &mut Teams,
-) -> Result<Vec<Value>, ApiError> {
+) -> Result<Vec<HistoryEntry>, ApiError> {
     let (table, cols, relation, slots) = match board {
         History::Team => (
             "core_toty",
@@ -453,7 +874,7 @@ async fn history(
         .bind(scope.debater_id)
         .fetch_all(&mut *conn)
         .await?;
-    let mut history = Vec::new();
+    let mut history = Vec::with_capacity(rows.len());
     for row in rows {
         let entity = match board {
             History::Team => {
@@ -462,24 +883,28 @@ async fn history(
                     continue;
                 }
                 let people = teams.load(conn, id, scope.origin).await?;
-                json!({"team": Teams::lite(id, row.try_get("team_name")?, people, scope.origin)})
+                HistoryEntity::Team {
+                    team: Teams::lite(id, row.try_get("team_name")?, people, scope.origin),
+                }
             }
             History::Speaker { .. } => {
-                let school = match scope.debater["school_id"].as_i64() {
-                    Some(id) => lite_school(
-                        id,
-                        scope.debater["school_name"].as_str().unwrap_or_default(),
-                        scope.origin,
-                    ),
-                    None => Value::Null,
-                };
-                json!({"debater": lite_person(scope.debater), "school": school})
+                let school = scope.debater.school_id.map(|id| LiteSchool {
+                    id,
+                    name: scope.debater.school_name.clone().unwrap_or_default(),
+                    url: format!("{}/core/schools/{id}", scope.origin),
+                });
+                HistoryEntity::Speaker {
+                    debater: scope.debater.lite(),
+                    school,
+                }
             }
         };
         let mut markers = Vec::new();
-        for (index, marker) in MARKER_NAMES[..slots].iter().enumerate() {
-            let points = row.try_get::<f64, _>(format!("points_{marker}").as_str())?;
-            let id = row.try_get::<Option<i64>, _>(format!("id_{marker}").as_str())?;
+        for (index, &(points_col, id_col, name_col, date_col)) in
+            MARKER_COLS[..slots].iter().enumerate()
+        {
+            let points = row.try_get::<f64, _>(points_col)?;
+            let id = row.try_get::<Option<i64>, _>(id_col)?;
             let Some(id) = id.filter(|_| points != 0.0) else {
                 continue;
             };
@@ -492,26 +917,32 @@ async fn history(
             {
                 continue;
             }
-            let name = row.try_get::<&str, _>(format!("name_{marker}").as_str())?;
-            markers.push(json!({
-                "slot": index+1, "points": points,
-                "tournament": {"id": id, "name": name, "display": name.split(" (").next().unwrap_or_default(),
-                    "date": row.try_get::<Option<&str>, _>(format!("date_{marker}").as_str())?,
-                    "url": format!("{}/core/tournaments/{id}", scope.origin)}
-            }));
+            let name = row.try_get::<&str, _>(name_col)?;
+            markers.push(HistoryMarker {
+                slot: index + 1,
+                points,
+                tournament: HistoryTournament {
+                    id,
+                    display: name.split(" (").next().unwrap_or_default().to_owned(),
+                    name: name.to_owned(),
+                    date: row.try_get::<Option<String>, _>(date_col)?,
+                    url: format!("{}/core/tournaments/{id}", scope.origin),
+                },
+            });
         }
         let season = row.try_get::<&str, _>("season")?;
         let place = row.try_get::<i64, _>("place")?;
-        let mut payload = json!({
-            "id": row.try_get::<i64, _>("id")?, "season": season, "season_display": format_season(season),
-            "place": place, "place_display": place_display(place),
-            "points": row.try_get::<f64, _>("points")?, "tied": row.try_get::<i64, _>("tied")? != 0,
-            "markers": markers,
+        history.push(HistoryEntry {
+            id: row.try_get::<i64, _>("id")?,
+            season_display: format_season(season),
+            season: season.to_owned(),
+            place,
+            place_display: place_display(place),
+            points: row.try_get::<f64, _>("points")?,
+            tied: row.try_get::<i64, _>("tied")? != 0,
+            markers,
+            entity,
         });
-        if let (Some(target), Value::Object(entity)) = (payload.as_object_mut(), entity) {
-            target.extend(entity);
-        }
-        history.push(payload);
     }
     Ok(history)
 }
@@ -524,7 +955,7 @@ async fn load(
     max: Option<i64>,
     path: &str,
     columns: ScoreColumns,
-) -> Result<Value, ApiError> {
+) -> Result<ProfilePayload, ApiError> {
     let mut tx = read_transaction(&state.pool).await?;
     let query = PERSON
         .replace("{debater}", DEBATER_COLUMNS)
@@ -535,31 +966,26 @@ async fn load(
         .await?
         .ok_or(ApiError::NotFound("Debater not found"))?;
     let debater = person_payload(&data, origin)?;
-    let first_season = data.try_get::<Option<&str>, _>("first_season")?;
-    let latest_season = data.try_get::<Option<&str>, _>("latest_season")?;
-    let is_dino = debater["status_code"].as_i64() == Some(2);
+    let first_season = data.try_get::<Option<String>, _>("first_season")?;
+    let latest_season = data.try_get::<Option<String>, _>("latest_season")?;
+    let is_dino = debater.status_code == 2;
     let paradigm = data
-        .try_get::<Option<&str>, _>("paradigm")?
+        .try_get::<Option<String>, _>("paradigm")?
         .filter(|url| !url.is_empty() && user.can_view_private_videos);
-    let mut contacts = json!({
-        "paradigm_url": paradigm,
-        "to_outreach": data.try_get::<i64, _>("outreach")? != 0,
-        "judge_outreach": is_dino && data.try_get::<i64, _>("judge")? != 0,
-    });
-    if let Some(regions) = debater["regions"]
-        .as_array()
-        .filter(|regions| !regions.is_empty())
-    {
-        contacts["regions"] = json!(
-            regions
-                .iter()
-                .map(|region| {
-                    let code = region.as_str().unwrap_or_default();
-                    json!({"value": code, "label": crate::schools::region_label(code)})
-                })
-                .collect::<Vec<_>>()
-        );
-    }
+    let contact_regions = debater
+        .regions
+        .iter()
+        .map(|code| RegionChoice {
+            value: code.clone(),
+            label: region_label(code).to_owned(),
+        })
+        .collect();
+    let contacts = ContactPreferences {
+        paradigm_url: paradigm,
+        to_outreach: data.try_get::<i64, _>("outreach")? != 0,
+        judge_outreach: is_dino && data.try_get::<i64, _>("judge")? != 0,
+        regions: contact_regions,
+    };
     let aliases = if let Some(alias) = data.try_get::<Option<i64>, _>("alias_group_id")? {
         let query = ALIASES
             .replace("{debater}", DEBATER_COLUMNS)
@@ -624,18 +1050,22 @@ async fn load(
         &mut teams,
     )
     .await?;
-    let mut teams_payload = Vec::new();
+    let mut teams_payload = Vec::with_capacity(participation.len());
     for row in participation {
-        let team = row.try_get::<i64, _>("id")?;
-        if redacted_teams.contains(&team) {
+        let team_id = row.try_get::<i64, _>("id")?;
+        if redacted_teams.contains(&team_id) {
             continue;
         }
-        let people = teams.load(&mut tx, team, origin).await?;
-        teams_payload.push(json!({
-            "team": Teams::serialize(team, row.try_get("name")?, people, origin)?,
-            "tournament_count": row.try_get::<i64, _>("tournament_count")?,
-            "toty_points": row.try_get::<Option<f64>, _>("points")?.map_or_else(|| json!(0), |points| json!(points)),
-        }));
+        let team_obj = teams
+            .get_team(&mut tx, team_id, row.try_get("name")?, origin)
+            .await?;
+        teams_payload.push(TeamParticipation {
+            team: team_obj,
+            tournament_count: row.try_get::<i64, _>("tournament_count")?,
+            toty_points: row
+                .try_get::<Option<f64>, _>("points")?
+                .map_or(TotyPoints::Zero, TotyPoints::Float),
+        });
     }
     let tournaments = sqlx::query_scalar::<_, i64>(
         "
@@ -648,30 +1078,40 @@ async fn load(
     .fetch_all(&mut *tx)
     .await?;
     let mut video_rows = Vec::new();
-    for tournament_id in tournaments {
-        let tournament = tournament(&mut tx, tournament_id, origin).await?;
-        video_rows.extend(videos(&mut tx, &tournament, origin, user, Some(id)).await?);
+    if !tournaments.is_empty() {
+        let video_tournaments = tournaments_for(&mut tx, &tournaments, origin).await?;
+        for tournament_id in tournaments {
+            let (tournament, _) = video_tournaments
+                .get(&tournament_id)
+                .ok_or(ApiError::NotFound("Tournament not found"))?;
+            video_rows.extend(videos(&mut tx, tournament, origin, user, Some(id)).await?);
+        }
     }
     video_rows.sort_by_key(|video| video["id"].as_i64());
     tx.commit().await?;
     if let Some(max) = max {
-        for results in [
-            &mut toty,
-            &mut soty,
-            &mut noty,
-            &mut teams_payload,
-            &mut season_summaries,
-        ] {
-            results.truncate(max as usize);
-        }
+        let limit = max as usize;
+        toty.truncate(limit);
+        soty.truncate(limit);
+        noty.truncate(limit);
+        teams_payload.truncate(limit);
+        season_summaries.truncate(limit);
     }
-    Ok(json!({
-        "debater": debater, "first_season": first_season, "latest_season": latest_season,
-        "is_dino": is_dino, "contact_preferences": contacts, "also_debated_under": aliases,
-        "teams": teams_payload, "standings": {"toty": toty, "soty": soty, "noty": noty},
-        "season_summaries": season_summaries, "videos": video_rows,
-        "links": {"self": proxy_url(origin, path)},
-    }))
+    Ok(ProfilePayload {
+        debater,
+        first_season,
+        latest_season,
+        is_dino,
+        contact_preferences: contacts,
+        also_debated_under: aliases,
+        teams: teams_payload,
+        standings: StandingsPayload { toty, soty, noty },
+        season_summaries,
+        videos: video_rows,
+        links: Links {
+            self_url: proxy_url(origin, path),
+        },
+    })
 }
 
 pub(crate) async fn detail(
@@ -723,16 +1163,41 @@ pub(crate) async fn detail_options(Path(id): Path<String>) -> Response {
     )
 }
 
-fn partner(team: &Value, id: i64) -> Value {
-    team["debaters"]
-        .as_array()
-        .and_then(|people| {
-            people
-                .iter()
-                .find(|person| person["id"].as_i64() != Some(id))
-        })
-        .cloned()
-        .unwrap_or_default()
+fn partner(team: Option<&OwnedTeam>, id: i64) -> Option<Shared<OwnedDebater>> {
+    team.and_then(|team| team.debaters.iter().find(|person| person.id != id).cloned())
+}
+
+#[derive(Serialize)]
+struct PageDebater<'a> {
+    #[serde(flatten)]
+    debater: &'a OwnedDebater,
+    first_season: String,
+    latest_season: String,
+    is_dino: bool,
+    paradigm: Option<&'a str>,
+    dino_to_contact_opt_in: bool,
+    dino_judge_contact_opt_in: bool,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum PageAward<'a> {
+    Team(&'static str, &'a TeamAwardPayload),
+    Speaker(&'static str, &'a SpeakerAwardPayload),
+}
+
+#[derive(Serialize)]
+struct PageTeam<'a> {
+    #[serde(flatten)]
+    team: &'a OwnedTeam,
+    partner: Option<Shared<OwnedDebater>>,
+}
+
+#[derive(Serialize)]
+struct PageButton {
+    name: &'static str,
+    class: &'static str,
+    href: String,
 }
 
 pub(crate) async fn page(
@@ -776,15 +1241,23 @@ pub(crate) async fn render_page(
         Err(ApiError::NotFound(_)) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
-    let mut object = data["debater"].clone();
-    for field in ["first_season", "latest_season"] {
-        object[field] = json!(data[field].as_str().map(format_season).unwrap_or_default());
-    }
-    object["is_dino"] = data["is_dino"].clone();
-    let contacts = &data["contact_preferences"];
-    object["paradigm"] = contacts["paradigm_url"].clone();
-    object["dino_to_contact_opt_in"] = contacts["to_outreach"].clone();
-    object["dino_judge_contact_opt_in"] = contacts["judge_outreach"].clone();
+    let object = PageDebater {
+        debater: &data.debater,
+        first_season: data
+            .first_season
+            .as_deref()
+            .map(format_season)
+            .unwrap_or_default(),
+        latest_season: data
+            .latest_season
+            .as_deref()
+            .map(format_season)
+            .unwrap_or_default(),
+        is_dino: data.is_dino,
+        paradigm: data.contact_preferences.paradigm_url.as_deref(),
+        dino_to_contact_opt_in: data.contact_preferences.to_outreach,
+        dino_judge_contact_opt_in: data.contact_preferences.judge_outreach,
+    };
     let query: HashMap<_, _> =
         url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()).collect();
     let all = query.contains_key("all");
@@ -794,18 +1267,13 @@ pub(crate) async fn render_page(
         .filter(|value| !value.is_empty());
     let mut season_choices = Vec::new();
     let mut eligible = Vec::new();
-    for season in data["season_summaries"].as_array().into_iter().flatten() {
-        let year = season["season"].as_str().unwrap_or_default();
-        let tournaments: Vec<_> = season["tournaments"]
-            .as_array()
-            .into_iter()
-            .flatten()
+    for season in &data.season_summaries {
+        let year = season.season.as_str();
+        let tournaments: Vec<&TournamentSummary> = season
+            .tournaments
+            .iter()
             .filter(|event| {
-                all || ["team_results", "speaker_results"].iter().any(|key| {
-                    event[*key]
-                        .as_array()
-                        .is_some_and(|awards| !awards.is_empty())
-                })
+                all || !event.team_results.is_empty() || !event.speaker_results.is_empty()
             })
             .collect();
         if !tournaments.is_empty() {
@@ -814,7 +1282,7 @@ pub(crate) async fn render_page(
                 .parse::<i32>()
                 .is_ok_and(|year| (2004..=state.current_season).contains(&year))
             {
-                season_choices.push((year, season["season_display"].as_str().unwrap_or_default()));
+                season_choices.push((year, season.season_display.as_str()));
             }
         }
     }
@@ -826,42 +1294,40 @@ pub(crate) async fn render_page(
     let mut results = Vec::new();
     for (_, events) in eligible.iter().filter(|(year, _)| *year == current_season) {
         for event in events {
-            let mut awards = Vec::new();
-            for (kind, field) in [("team", "team_results"), ("speaker", "speaker_results")] {
-                awards.extend(
-                    event[field]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .map(|award| json!([kind, award])),
-                );
+            let mut awards =
+                Vec::with_capacity(event.team_results.len() + event.speaker_results.len());
+            for award in &event.team_results {
+                awards.push(PageAward::Team("team", award));
             }
-            results.push(json!({
-                "id": event["tournament"]["id"],
-                "tournament": event["tournament"],
-                "team": event["team"],
-                "partner": partner(&event["team"], id),
-                "data": awards,
-                "tab_card": state.debater_tab_cards.then_some(&event["tab_card"]),
-            }));
+            for award in &event.speaker_results {
+                awards.push(PageAward::Speaker("speaker", award));
+            }
+            let tab_card = state
+                .debater_tab_cards
+                .then(|| crate::web::from_json_slice(&event.tab_card));
+            results.push(minijinja::context! {
+                id => event.tournament.id,
+                tournament => &event.tournament,
+                team => &event.team,
+                partner => partner(event.team.as_deref(), id),
+                data => awards,
+                tab_card,
+            });
         }
     }
-    let teams: Vec<_> = data["teams"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .map(|team| {
-            let mut entry = team["team"].clone();
-            entry["partner"] = partner(&entry, id);
-            entry
+    let teams: Vec<PageTeam<'_>> = data
+        .teams
+        .iter()
+        .map(|entry| PageTeam {
+            team: &entry.team,
+            partner: partner(Some(&entry.team), id),
         })
         .collect();
     let mut videos = Vec::new();
-    let profile_videos = data["videos"].as_array();
     for role in ["pm", "lo", "mg", "mo"] {
-        for video in profile_videos
-            .into_iter()
-            .flatten()
+        for video in data
+            .videos
+            .iter()
             .filter(|video| video["participants"][role]["id"].as_i64() == Some(id))
         {
             let mut item = video.clone();
@@ -902,9 +1368,11 @@ pub(crate) async fn render_page(
             .await
             .unwrap_or(false)
         {
-            buttons.push(
-                json!({"name":name, "class":class, "href":format!("/core/debaters/{id}/{suffix}")}),
-            );
+            buttons.push(PageButton {
+                name,
+                class,
+                href: format!("/core/debaters/{id}/{suffix}"),
+            });
         }
     }
     let partner_breakdown = if state.debater_partner_chart {
@@ -924,25 +1392,32 @@ pub(crate) async fn render_page(
             .unwrap_or(false);
     let common = crate::web::base_context(state, &user, uri);
     let values = minijinja::context! {
-        object, buttons, results, teams, videos, can_edit_profile => owner || user.is_superuser,
-        partner_breakdown, perms => json!({"core":{"change_teamresult":manage_team, "change_speakerresult":manage_speaker}}),
+        object => &object,
+        buttons => &buttons,
+        results,
+        teams => &teams,
+        videos => crate::web::from_json_slice(&videos),
+        can_edit_profile => owner || user.is_superuser,
+        partner_breakdown => partner_breakdown.as_ref().map(crate::web::from_json),
+        perms => minijinja::context! { core => minijinja::context! { change_teamresult => manage_team, change_speakerresult => manage_speaker } },
         can_download_tab_cards_csv => crate::exports::can_download(&state.pool,&user,id).await.unwrap_or(false),
         seasons => season_choices, current_season,
-        also_debated_under => data["also_debated_under"].clone(),
-        totys => data["standings"]["toty"].clone(),
-        sotys => data["standings"]["soty"].clone(),
-        notys => data["standings"]["noty"].clone(),
+        also_debated_under => &data.also_debated_under,
+        totys => &data.standings.toty,
+        sotys => &data.standings.soty,
+        notys => &data.standings.noty,
     };
-    let template = if editing.is_some() {
-        "debaters/update.html"
-    } else {
-        "debaters/detail.html"
+    let rendered = match editing {
+        Some(form) => crate::web::render(
+            "debaters/update.html",
+            minijinja::context! {..form,..values,..common},
+        ),
+        None => crate::web::render_direct(
+            "debaters/detail.html",
+            minijinja::context! {..values,..common},
+        ),
     };
-    let bindings = match editing {
-        Some(form) => minijinja::context! {..form,..values,..common},
-        None => minijinja::context! {..values,..common},
-    };
-    match crate::web::render(template, bindings) {
+    match rendered {
         Ok(html) => (
             [(axum::http::header::VARY, "Cookie")],
             axum::response::Html(html),

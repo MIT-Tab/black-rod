@@ -979,11 +979,42 @@ pub(crate) async fn show(
     let path = uri.path();
     let season = requested_season(raw_query, state.current_season);
     let is_home = path == "/";
-    let default = query
-        .get("default")
-        .map(|value| value.as_ref())
-        .filter(|value| matches!(*value, "toty" | "soty" | "coty") || (is_home && *value == "noty"))
-        .unwrap_or("toty");
+    let default: &'static str = match query.get("default").map(|value| value.as_ref()) {
+        Some("soty") => "soty",
+        Some("coty") => "coty",
+        Some("noty") if is_home => "noty",
+        _ => "toty",
+    };
+    let live_sources = if is_home
+        && season == state.current_season
+        && let Some(live) = &state.live
+    {
+        live.active_sources(&state, season).await
+    } else {
+        Vec::new()
+    };
+    let bundles = state.bundles();
+    let cache_key = if is_home
+        && !user.is_authenticated
+        && live_sources.is_empty()
+        && !query.contains_key("q")
+        && !state.cache_lifetime.is_zero()
+    {
+        standings::generation(&state).await.map(|generation| {
+            let season_param = query
+                .get("season")
+                .map(|value| value.as_ref().to_owned())
+                .unwrap_or_default();
+            (generation, season, season_param, default, bundles.clone())
+        })
+    } else {
+        None
+    };
+    if let Some(key) = &cache_key
+        && let Some(html) = state.home_html.get(key).await
+    {
+        return ([(header::VARY, "Cookie")], Html(html.as_ref().to_owned())).into_response();
+    }
     let home = if is_home {
         let data = standings::cached_boards(&state, season, "", View::Home).await;
         match data {
@@ -996,8 +1027,8 @@ pub(crate) async fn show(
     let rows = |key| {
         home.as_ref()
             .and_then(|boards| boards.iter().find(|(name, _)| *name == key))
-            .map(|(_, rows)| rows.as_slice())
-            .unwrap_or_default()
+            .map(|(_, rows)| from_json_slice(rows))
+            .unwrap_or_else(|| minijinja::Value::from(Vec::<minijinja::Value>::new()))
     };
     let template_name = match path {
         "/" => "core/index.html",
@@ -1009,18 +1040,10 @@ pub(crate) async fn show(
         .map(|year| (year.to_string(), season_display(year)))
         .collect();
     let left_menu = menu(&user, path);
-    let live_sources = if is_home
-        && season == state.current_season
-        && let Some(live) = &state.live
-    {
-        live.active_sources(&state, season).await
-    } else {
-        Vec::new()
-    };
     let bindings = context! {
         request => context! { path, user, GET => query },
         left_menu,
-        bundles => state.bundles().as_ref(),
+        bundles => bundles.as_ref(),
         seasons,
         current_season => season.to_string(),
         season_display => season_display(season),
@@ -1038,9 +1061,17 @@ pub(crate) async fn show(
         online_quals => rows("online_quals"),
         default,
     };
-    let rendered = render(template_name, bindings);
+    let rendered = render_direct(template_name, bindings);
     match rendered {
-        Ok(html) => ([(header::VARY, "Cookie")], Html(html)).into_response(),
+        Ok(html) => {
+            if let Some(key) = cache_key {
+                state
+                    .home_html
+                    .insert(key, std::sync::Arc::from(html.as_str()))
+                    .await;
+            }
+            ([(header::VARY, "Cookie")], Html(html)).into_response()
+        }
         Err(error) => {
             eprintln!("Page template failed: {error}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -1127,19 +1158,51 @@ fn template_numbers(value: minijinja::Value) -> minijinja::Value {
     value
 }
 
-pub(crate) fn render(name: &str, bindings: minijinja::Value) -> Result<String, String> {
+pub(crate) fn from_json(value: &Value) -> minijinja::Value {
+    match value {
+        Value::Null => minijinja::Value::from(()),
+        Value::Bool(flag) => minijinja::Value::from(*flag),
+        Value::Number(number) => {
+            if let Some(integer) = number.as_i64() {
+                minijinja::Value::from(integer)
+            } else if let Some(integer) = number.as_u64() {
+                minijinja::Value::from(integer)
+            } else if let Some(float) = number.as_f64() {
+                minijinja::Value::from(float)
+            } else {
+                minijinja::Value::from(number.to_string())
+            }
+        }
+        Value::String(text) => minijinja::Value::from(text.as_str()),
+        Value::Array(items) => from_json_slice(items),
+        Value::Object(map) => map
+            .iter()
+            .map(|(key, item)| (minijinja::Value::from(key.as_str()), from_json(item)))
+            .collect(),
+    }
+}
+
+pub(crate) fn from_json_slice(items: &[Value]) -> minijinja::Value {
+    items.iter().map(from_json).collect::<Vec<_>>().into()
+}
+
+pub(crate) fn render_direct(name: &str, bindings: minijinja::Value) -> Result<String, String> {
     TEMPLATES
         .as_ref()
         .map_err(|error| error.to_string())
         .and_then(|environment| {
             environment
                 .get_template(name)
-                .and_then(|template| template.render(template_numbers(bindings)))
+                .and_then(|template| template.render(bindings))
                 .map_err(|error| {
                     crate::diagnostics::remember_template(error.kind());
                     error.to_string()
                 })
         })
+}
+
+pub(crate) fn render(name: &str, bindings: minijinja::Value) -> Result<String, String> {
+    render_direct(name, template_numbers(bindings))
 }
 
 pub(crate) fn django_date(value: &str) -> String {

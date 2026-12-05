@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use axum::{
     Json,
@@ -9,13 +9,13 @@ use axum::{
 use minijinja::context;
 use serde::Serialize;
 use serde_json::json;
-use sqlx::{AnyConnection, Row};
+use sqlx::AnyConnection;
 
-use crate::{ApiError, AppState, session, team_profile::read_transaction};
+use crate::{ApiError, AppState, bulk, session, team_profile::read_transaction};
 
 use super::{
     PATH, failed,
-    graph::{Graph, People, pairs, shortest_paths},
+    graph::{People, pairs, shortest_paths_fast},
     page, selected,
 };
 
@@ -30,31 +30,78 @@ const AXES: &[(&str, &str)] = &[
     ("school", "School"),
     ("qualification_count", "Nationals-qualified seasons"),
 ];
-const EVENTS: &str = "
-    SELECT CAST(r.team_id AS BIGINT) AS team_id, CAST(r.tournament_id AS BIGINT) AS tournament_id
-    FROM core_teamresult r JOIN core_tournament t ON t.id=r.tournament_id
-    WHERE ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)
-    UNION
-    SELECT CAST(r.gov_id AS BIGINT),CAST(r.tournament_id AS BIGINT)
-    FROM core_round r JOIN core_tournament t ON t.id=r.tournament_id
-    WHERE ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)
-    UNION
-    SELECT CAST(r.opp_id AS BIGINT),CAST(r.tournament_id AS BIGINT)
-    FROM core_round r JOIN core_tournament t ON t.id=r.tournament_id
-    WHERE ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)";
-const SPEAKER_EVENTS: &str = "
-    SELECT CAST(r.debater_id AS BIGINT) AS person_id,CAST(r.tournament_id AS BIGINT) AS tournament_id
-    FROM core_speakerresult r JOIN core_tournament t ON t.id=r.tournament_id WHERE NOT r.hidden_from_profile
-    AND ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)";
-const TOTY: &str = "
-    SELECT CAST(team_id AS BIGINT) AS id, CAST(points AS DOUBLE PRECISION) AS points FROM core_toty
-    WHERE points>=0 AND ($1='' OR season >= $1) AND ($2='' OR season <= $2)";
-const QUAL_POINTS: &str = "
-    SELECT CAST(debater_id AS BIGINT) AS id, CAST(points AS DOUBLE PRECISION) AS points FROM core_qualpoints
-    WHERE ($1='' OR season >= $1) AND ($2='' OR season <= $2)";
-const QUALS: &str = "
-    SELECT CAST(debater_id AS BIGINT) AS id, season FROM core_qual
-    WHERE ($1='' OR season >= $1) AND ($2='' OR season <= $2)";
+const EVENTS_SQLITE: &str = "
+    SELECT COALESCE(group_concat(team_id || ',' || tournament_id, ';'), '') FROM (
+        SELECT r.team_id, r.tournament_id
+        FROM core_teamresult r JOIN core_tournament t ON t.id=r.tournament_id
+        WHERE ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)
+        UNION ALL
+        SELECT r.gov_id, r.tournament_id
+        FROM core_round r JOIN core_tournament t ON t.id=r.tournament_id
+        WHERE ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)
+        UNION ALL
+        SELECT r.opp_id, r.tournament_id
+        FROM core_round r JOIN core_tournament t ON t.id=r.tournament_id
+        WHERE ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)
+    )";
+const EVENTS_POSTGRES: &str = "
+    SELECT COALESCE(string_agg(CAST(team_id AS TEXT) || ',' || CAST(tournament_id AS TEXT), ';'), '') FROM (
+        SELECT r.team_id, r.tournament_id
+        FROM core_teamresult r JOIN core_tournament t ON t.id=r.tournament_id
+        WHERE ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)
+        UNION ALL
+        SELECT r.gov_id, r.tournament_id
+        FROM core_round r JOIN core_tournament t ON t.id=r.tournament_id
+        WHERE ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)
+        UNION ALL
+        SELECT r.opp_id, r.tournament_id
+        FROM core_round r JOIN core_tournament t ON t.id=r.tournament_id
+        WHERE ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)
+    ) ev";
+const EVENTS_ALL_SQLITE: &str = "
+    SELECT COALESCE(group_concat(team_id || ',' || tournament_id, ';'), '') FROM (
+        SELECT team_id, tournament_id FROM core_teamresult
+        UNION ALL SELECT gov_id, tournament_id FROM core_round
+        UNION ALL SELECT opp_id, tournament_id FROM core_round
+    )";
+const EVENTS_ALL_POSTGRES: &str = "
+    SELECT COALESCE(string_agg(CAST(team_id AS TEXT) || ',' || CAST(tournament_id AS TEXT), ';'), '') FROM (
+        SELECT team_id, tournament_id FROM core_teamresult
+        UNION ALL SELECT gov_id, tournament_id FROM core_round
+        UNION ALL SELECT opp_id, tournament_id FROM core_round
+    ) ev";
+const SPEAKER_EVENTS_SQLITE: &str = "
+    SELECT COALESCE(group_concat(r.debater_id || ',' || r.tournament_id, ';'), '')
+    FROM core_speakerresult r JOIN core_tournament t ON t.id=r.tournament_id
+    WHERE NOT r.hidden_from_profile AND ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)";
+const SPEAKER_EVENTS_POSTGRES: &str = "
+    SELECT COALESCE(string_agg(CAST(r.debater_id AS TEXT) || ',' || CAST(r.tournament_id AS TEXT), ';'), '')
+    FROM core_speakerresult r JOIN core_tournament t ON t.id=r.tournament_id
+    WHERE NOT r.hidden_from_profile AND ($1='' OR t.season >= $1) AND ($2='' OR t.season <= $2)";
+const SPEAKER_EVENTS_ALL_SQLITE: &str = "
+    SELECT COALESCE(group_concat(debater_id || ',' || tournament_id, ';'), '')
+    FROM core_speakerresult WHERE NOT hidden_from_profile";
+const SPEAKER_EVENTS_ALL_POSTGRES: &str = "
+    SELECT COALESCE(string_agg(CAST(debater_id AS TEXT) || ',' || CAST(tournament_id AS TEXT), ';'), '')
+    FROM core_speakerresult WHERE NOT hidden_from_profile";
+const TOTY_SQLITE: &str = "
+    SELECT COALESCE(json_group_array(json_array(CAST(team_id AS BIGINT), CAST(points AS DOUBLE PRECISION))), '[]')
+    FROM core_toty WHERE points>=0 AND ($1='' OR season >= $1) AND ($2='' OR season <= $2)";
+const TOTY_POSTGRES: &str = "
+    SELECT CAST(COALESCE(json_agg(json_build_array(CAST(team_id AS BIGINT), CAST(points AS DOUBLE PRECISION))), '[]'::json) AS TEXT)
+    FROM core_toty WHERE points>=0 AND ($1='' OR season >= $1) AND ($2='' OR season <= $2)";
+const QUAL_POINTS_SQLITE: &str = "
+    SELECT COALESCE(json_group_array(json_array(CAST(debater_id AS BIGINT), CAST(points AS DOUBLE PRECISION))), '[]')
+    FROM core_qualpoints WHERE ($1='' OR season >= $1) AND ($2='' OR season <= $2)";
+const QUAL_POINTS_POSTGRES: &str = "
+    SELECT CAST(COALESCE(json_agg(json_build_array(CAST(debater_id AS BIGINT), CAST(points AS DOUBLE PRECISION))), '[]'::json) AS TEXT)
+    FROM core_qualpoints WHERE ($1='' OR season >= $1) AND ($2='' OR season <= $2)";
+const QUALS_SQLITE: &str = "
+    SELECT COALESCE(json_group_array(json_array(CAST(debater_id AS BIGINT), season)), '[]')
+    FROM core_qual WHERE ($1='' OR season >= $1) AND ($2='' OR season <= $2)";
+const QUALS_POSTGRES: &str = "
+    SELECT CAST(COALESCE(json_agg(json_build_array(CAST(debater_id AS BIGINT), season)), '[]'::json) AS TEXT)
+    FROM core_qual WHERE ($1='' OR season >= $1) AND ($2='' OR season <= $2)";
 
 type Errors = BTreeMap<&'static str, Vec<String>>;
 
@@ -184,25 +231,13 @@ impl Filters {
             errors,
         ))
     }
-
-    async fn rows(
-        &self,
-        conn: &mut AnyConnection,
-        sql: &'static str,
-    ) -> Result<Vec<sqlx::any::AnyRow>, ApiError> {
-        Ok(sqlx::query(sql)
-            .bind(&self.from_season)
-            .bind(&self.to_season)
-            .fetch_all(conn)
-            .await?)
-    }
 }
 
 #[derive(Serialize)]
 struct Node<'a> {
     id: i64,
     label: &'a str,
-    schools: BTreeSet<&'a str>,
+    schools: Vec<&'a str>,
     school_id: i64,
     tournaments: usize,
     qualified: bool,
@@ -241,64 +276,134 @@ async fn build<'a>(
     people: &'a People,
 ) -> Result<Network<'a>, ApiError> {
     let memberships = people.rosters(conn).await?;
-    let mut team_events: HashMap<i64, BTreeSet<i64>> = HashMap::new();
-    for row in filters.rows(conn, EVENTS).await? {
-        let team = row.try_get("team_id")?;
-        if memberships.contains_key(&team) {
-            team_events
-                .entry(team)
-                .or_default()
-                .insert(row.try_get("tournament_id")?);
+    let restricted = !filters.from_season.is_empty() || !filters.to_season.is_empty();
+    let mut team_events: HashMap<i64, Vec<i64>> = HashMap::with_capacity(memberships.len());
+    if restricted {
+        bulk::int_pairs_2(
+            conn,
+            EVENTS_SQLITE,
+            EVENTS_POSTGRES,
+            &filters.from_season,
+            &filters.to_season,
+            |team, tournament| {
+                if memberships.contains_key(&team) {
+                    team_events.entry(team).or_default().push(tournament);
+                }
+            },
+        )
+        .await?;
+    } else {
+        bulk::int_pairs(
+            conn,
+            EVENTS_ALL_SQLITE,
+            EVENTS_ALL_POSTGRES,
+            |team, tournament| {
+                if memberships.contains_key(&team) {
+                    team_events.entry(team).or_default().push(tournament);
+                }
+            },
+        )
+        .await?;
+    }
+    for events in team_events.values_mut() {
+        if events.len() > 1 {
+            events.sort_unstable();
+            events.dedup();
         }
     }
-    let restricted = !filters.from_season.is_empty() || !filters.to_season.is_empty();
-    let mut tournaments: HashMap<i64, BTreeSet<i64>> = HashMap::new();
-    let mut partnerships: BTreeMap<(i64, i64), BTreeSet<i64>> = BTreeMap::new();
-    let empty = BTreeSet::new();
+    let mut tournaments: HashMap<i64, Vec<i64>> = HashMap::with_capacity(people.groups.len());
+    let mut partnerships: HashMap<(i64, i64), Vec<i64>> = HashMap::with_capacity(memberships.len());
     for (team, members) in &memberships {
-        let events = team_events.get(team).unwrap_or(&empty);
+        let events = team_events.get(team).map_or(&[][..], Vec::as_slice);
         if restricted && events.is_empty() {
             continue;
         }
         for person in members {
-            tournaments.entry(*person).or_default().extend(events);
+            tournaments
+                .entry(*person)
+                .or_default()
+                .extend_from_slice(events);
         }
         for pair in pairs(members) {
-            partnerships.entry(pair).or_default().extend(events);
+            partnerships
+                .entry(pair)
+                .or_default()
+                .extend_from_slice(events);
         }
     }
-    for row in filters.rows(conn, SPEAKER_EVENTS).await? {
-        let id: i64 = row.try_get("person_id")?;
-        if let Some(identity) = people.canonical.get(&id) {
-            tournaments
-                .entry(*identity)
-                .or_default()
-                .insert(row.try_get("tournament_id")?);
+    if restricted {
+        bulk::int_pairs_2(
+            conn,
+            SPEAKER_EVENTS_SQLITE,
+            SPEAKER_EVENTS_POSTGRES,
+            &filters.from_season,
+            &filters.to_season,
+            |id, tournament| {
+                if let Some(&identity) = people.canonical.get(&id) {
+                    tournaments.entry(identity).or_default().push(tournament);
+                }
+            },
+        )
+        .await?;
+    } else {
+        bulk::int_pairs(
+            conn,
+            SPEAKER_EVENTS_ALL_SQLITE,
+            SPEAKER_EVENTS_ALL_POSTGRES,
+            |id, tournament| {
+                if let Some(&identity) = people.canonical.get(&id) {
+                    tournaments.entry(identity).or_default().push(tournament);
+                }
+            },
+        )
+        .await?;
+    }
+    for events in tournaments.values_mut() {
+        if events.len() > 1 {
+            events.sort_unstable();
+            events.dedup();
         }
     }
     let mut toty = HashMap::new();
-    for row in filters.rows(conn, TOTY).await? {
-        let id: i64 = row.try_get("id")?;
-        let points: f64 = row.try_get("points")?;
+    let toty_rows: Vec<(i64, f64)> = bulk::json_rows_2(
+        conn,
+        TOTY_SQLITE,
+        TOTY_POSTGRES,
+        &filters.from_season,
+        &filters.to_season,
+    )
+    .await?;
+    for (id, points) in toty_rows {
         for member in memberships.get(&id).into_iter().flatten() {
             *toty.entry(*member).or_insert(0.0) += points;
         }
     }
     let mut qual_points = HashMap::new();
-    for row in filters.rows(conn, QUAL_POINTS).await? {
-        let id: i64 = row.try_get("id")?;
-        if let Some(identity) = people.canonical.get(&id) {
-            *qual_points.entry(*identity).or_insert(0.0) += row.try_get::<f64, _>("points")?;
+    let qp_rows: Vec<(i64, f64)> = bulk::json_rows_2(
+        conn,
+        QUAL_POINTS_SQLITE,
+        QUAL_POINTS_POSTGRES,
+        &filters.from_season,
+        &filters.to_season,
+    )
+    .await?;
+    for (id, points) in qp_rows {
+        if let Some(&identity) = people.canonical.get(&id) {
+            *qual_points.entry(identity).or_insert(0.0) += points;
         }
     }
     let mut quals: HashMap<i64, HashSet<String>> = HashMap::new();
-    for row in filters.rows(conn, QUALS).await? {
-        let id: i64 = row.try_get("id")?;
-        if let Some(identity) = people.canonical.get(&id) {
-            quals
-                .entry(*identity)
-                .or_default()
-                .insert(row.try_get("season")?);
+    let qual_rows: Vec<(i64, String)> = bulk::json_rows_2(
+        conn,
+        QUALS_SQLITE,
+        QUALS_POSTGRES,
+        &filters.from_season,
+        &filters.to_season,
+    )
+    .await?;
+    for (id, season) in qual_rows {
+        if let Some(&identity) = people.canonical.get(&id) {
+            quals.entry(identity).or_default().insert(season);
         }
     }
     let schools: HashSet<i64> = filters.schools.iter().map(|(id, _)| *id).collect();
@@ -314,38 +419,54 @@ async fn build<'a>(
                 });
             (attends_school
                 && (!filters.qualified || quals.contains_key(identity))
-                && tournaments.get(identity).map_or(0, BTreeSet::len) >= filters.minimum)
+                && tournaments.get(identity).map_or(0, Vec::len) >= filters.minimum)
                 .then_some(*identity)
         })
         .collect::<HashSet<_>>();
-    let edges = partnerships
+    let mut edges = partnerships
         .into_iter()
-        .filter_map(|((from, to), events)| {
-            (eligible.contains(&from) && eligible.contains(&to)).then_some(Edge {
-                from,
-                to,
-                tournaments: events.len(),
-            })
+        .filter_map(|((from, to), mut events)| {
+            if eligible.contains(&from) && eligible.contains(&to) {
+                if events.len() > 1 {
+                    events.sort_unstable();
+                    events.dedup();
+                }
+                Some(Edge {
+                    from,
+                    to,
+                    tournaments: events.len(),
+                })
+            } else {
+                None
+            }
         })
         .collect::<Vec<_>>();
-    let mut partner_counts = BTreeMap::new();
+    edges.sort_unstable_by_key(|edge| (edge.from, edge.to));
+    let mut partner_counts: HashMap<i64, usize> = HashMap::with_capacity(eligible.len());
     for edge in &edges {
         *partner_counts.entry(edge.from).or_insert(0) += 1;
         *partner_counts.entry(edge.to).or_insert(0) += 1;
     }
-    let mut nodes = Vec::new();
-    for (id, partner_count) in partner_counts {
+    let mut ordered_nodes: Vec<(i64, usize)> = partner_counts.into_iter().collect();
+    ordered_nodes.sort_unstable_by_key(|(id, _)| *id);
+    let mut nodes = Vec::with_capacity(ordered_nodes.len());
+    for (id, partner_count) in ordered_nodes {
         let person = &people.profiles[&id];
         let profiles = people.groups[&id].iter().map(|id| &people.profiles[id]);
+        let mut node_schools: Vec<&'a str> = profiles
+            .clone()
+            .filter_map(|person| person.school.as_deref())
+            .collect();
+        if node_schools.len() > 1 {
+            node_schools.sort_unstable();
+            node_schools.dedup();
+        }
         nodes.push(Node {
             id,
             label: &person.name,
-            schools: profiles
-                .clone()
-                .filter_map(|person| person.school.as_deref())
-                .collect(),
+            schools: node_schools,
             school_id: person.school_id.unwrap_or_default(),
-            tournaments: tournaments.get(&id).map_or(0, BTreeSet::len),
+            tournaments: tournaments.get(&id).map_or(0, Vec::len),
             qualified: quals.contains_key(&id),
             url: format!("/core/debaters/{id}"),
             toty_points: toty.get(&id).copied().unwrap_or_default(),
@@ -387,30 +508,35 @@ async fn result(state: &AppState, uri: &Uri, want_paths: bool) -> Result<Respons
     }
     let data = build(&mut tx, &filters, &people).await?;
     tx.commit().await?;
-    let value = if let [Some(a), Some(b)] = endpoints {
+    if let [Some(a), Some(b)] = endpoints {
         let nodes = data
             .nodes
             .iter()
             .map(|node| (node.id, node))
-            .collect::<BTreeMap<_, _>>();
+            .collect::<HashMap<_, _>>();
         let paths = if nodes.contains_key(&a) && nodes.contains_key(&b) {
-            let mut graph = Graph::new();
+            let mut graph: HashMap<i64, Vec<i64>> = HashMap::with_capacity(nodes.len());
             for edge in data.edges {
-                graph.entry(edge.from).or_default().insert(edge.to);
-                graph.entry(edge.to).or_default().insert(edge.from);
+                graph.entry(edge.from).or_default().push(edge.to);
+                graph.entry(edge.to).or_default().push(edge.from);
             }
-            shortest_paths(&graph, a, b)
+            for neighbors in graph.values_mut() {
+                if neighbors.len() > 1 {
+                    neighbors.sort_unstable();
+                    neighbors.dedup();
+                }
+            }
+            shortest_paths_fast(&graph, a, b)
                 .into_iter()
                 .map(|path| path.into_iter().map(|id| nodes[&id]).collect::<Vec<_>>())
                 .collect::<Vec<_>>()
         } else {
             Vec::new()
         };
-        json!({"paths":paths})
+        Ok(Json(json!({"paths": paths})).into_response())
     } else {
-        serde_json::to_value(data)?
-    };
-    Ok(Json(value).into_response())
+        Ok(Json(data).into_response())
+    }
 }
 
 pub(crate) async fn data(State(state): State<AppState>, OriginalUri(uri): OriginalUri) -> Response {

@@ -4,7 +4,11 @@ pub(super) mod filters;
 mod parameters;
 pub(super) use parameters::Parameters;
 
-use std::{borrow::Cow, collections::HashMap, sync::LazyLock};
+use std::{
+    borrow::Cow,
+    collections::HashMap,
+    sync::{Arc, LazyLock},
+};
 
 use axum::{
     body::Body,
@@ -12,7 +16,10 @@ use axum::{
     http::StatusCode,
     response::{IntoResponse, Response},
 };
-use minijinja::{Value, context};
+use minijinja::{
+    Value, context,
+    value::{Enumerator, Object},
+};
 use sqlx::{AssertSqlSafe, Row, any::AnyRow};
 
 use super::{
@@ -45,6 +52,98 @@ fn query_string(params: &Parameters) -> String {
             .replace('*', "%2A")
             .replace("%7E", "~")
     )
+}
+
+fn push_encoded(out: &mut String, value: &str) {
+    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+    for &byte in value.as_bytes() {
+        match byte {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                out.push(byte as char);
+            }
+            b' ' => out.push('+'),
+            _ => {
+                out.push('%');
+                out.push(HEX[(byte >> 4) as usize] as char);
+                out.push(HEX[(byte & 0x0f) as usize] as char);
+            }
+        }
+    }
+}
+
+struct FastFilterLink {
+    before: String,
+    after: String,
+}
+
+impl FastFilterLink {
+    fn new(params: &Parameters, name: &str) -> Self {
+        let mut before_pairs = Vec::new();
+        let mut after_pairs = Vec::new();
+        for (key, value) in params.iter() {
+            if key == "p" || key == name {
+                continue;
+            }
+            if key.as_str() < name {
+                before_pairs.push((key.as_str(), value.as_str()));
+            } else {
+                after_pairs.push((key.as_str(), value.as_str()));
+            }
+        }
+        let mut before = String::from("?");
+        if !before_pairs.is_empty() {
+            let encoded = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(before_pairs)
+                .finish()
+                .replace('*', "%2A")
+                .replace("%7E", "~");
+            before.push_str(&encoded);
+            before.push('&');
+        }
+        push_encoded(&mut before, name);
+        before.push('=');
+        let after = if after_pairs.is_empty() {
+            String::new()
+        } else {
+            let encoded = url::form_urlencoded::Serializer::new(String::new())
+                .extend_pairs(after_pairs)
+                .finish()
+                .replace('*', "%2A")
+                .replace("%7E", "~");
+            format!("&{encoded}")
+        };
+        Self { before, after }
+    }
+
+    fn url(&self, value: &str) -> String {
+        let mut out = String::with_capacity(self.before.len() + value.len() + self.after.len());
+        out.push_str(&self.before);
+        push_encoded(&mut out, value);
+        out.push_str(&self.after);
+        out
+    }
+}
+
+#[derive(Debug)]
+struct FilterChoice {
+    label: String,
+    url: String,
+    selected: bool,
+}
+
+impl Object for FilterChoice {
+    fn get_value(self: &Arc<Self>, key: &Value) -> Option<Value> {
+        match key.as_str()? {
+            "label" => Some(Value::from(self.label.as_str())),
+            "url" => Some(Value::from(self.url.as_str())),
+            "selected" => Some(Value::from(self.selected)),
+            _ => None,
+        }
+    }
+
+    fn enumerate(self: &Arc<Self>) -> Enumerator {
+        Enumerator::Str(&["label", "url", "selected"])
+    }
 }
 
 pub(super) struct Source<'a> {
@@ -1136,15 +1235,25 @@ async fn filters(
                     "debater" => " WHERE NOT t0.temporary AND NOT t0.synthetic",
                     _ => "",
                 };
-                let query = format!(
-                    "SELECT CAST(t0.id AS TEXT),{repr} FROM {}{condition} ORDER BY {ordering}",
-                    source.sql()
+                let fast_link = FastFilterLink::new(&cleared, &exact);
+                let mut conn = admin.state.pool.acquire().await?;
+                let from_sql = format!("FROM {}{condition}", source.sql());
+                let sqlite_sql = format!(
+                    "SELECT COALESCE(json_group_array(json_array(v, l)), '[]') FROM (SELECT CAST(t0.id AS TEXT) AS v, {repr} AS l {from_sql} ORDER BY {ordering})"
                 );
-                for (value, label) in sqlx::query_as::<_, (String, String)>(AssertSqlSafe(query))
-                    .fetch_all(&admin.state.pool)
-                    .await?
-                {
-                    choices.push(context!{label=>facets::label(&label,&counts,Some(&value)),url=>link(&cleared,&exact,Some(&value)),selected=>active.contains(&value)});
+                let pg_sql = format!(
+                    "SELECT CAST(COALESCE(json_agg(json_build_array(CAST(t0.id AS TEXT), {repr}) ORDER BY {ordering}), '[]'::json) AS TEXT) {from_sql}"
+                );
+                let rows: Vec<(String, String)> =
+                    crate::bulk::json_rows(&mut conn, &sqlite_sql, &pg_sql).await?;
+                choices.reserve(rows.len());
+                for (value, label) in rows {
+                    let choice = FilterChoice {
+                        label: facets::label(&label, &counts, Some(&value)),
+                        url: fast_link.url(&value),
+                        selected: active.contains(&value),
+                    };
+                    choices.push(Value::from_object(choice));
                 }
             }
             if field.related.as_deref() == Some("contenttypes.contenttype") {
@@ -1191,9 +1300,10 @@ async fn filters(
                 (&mut source, filter.as_str(), expression)
             };
             let projected = projection(source, path);
-            let query = format!(
-                "SELECT value,label FROM (SELECT DISTINCT CAST({expression} AS TEXT) AS value,{projected} AS label
-                FROM {} WHERE {expression} IS NOT NULL{}) choices ORDER BY {ordering}",
+            let fast_link = FastFilterLink::new(&cleared, &exact);
+            let inner = format!(
+                "SELECT DISTINCT CAST({expression} AS TEXT) AS value, {projected} AS label
+                 FROM {} WHERE {expression} IS NOT NULL{}",
                 source.sql(),
                 if source.model.slug() == "school" {
                     " AND NOT t0.temporary"
@@ -1201,14 +1311,24 @@ async fn filters(
                     ""
                 }
             );
-            for row in sqlx::query(AssertSqlSafe(query))
-                .fetch_all(&admin.state.pool)
-                .await?
-            {
-                let value: &str = row.try_get("value")?;
-                let label: Option<&str> = row.try_get("label")?;
-                let label = label.unwrap_or("-");
-                choices.push(context!{label=>facets::label(label,&counts,Some(value)),url=>link(&cleared,&exact,Some(value)),selected=>active.iter().any(|active|active==value)});
+            let mut conn = admin.state.pool.acquire().await?;
+            let sqlite_sql = format!(
+                "SELECT COALESCE(json_group_array(json_array(value, label)), '[]') FROM (SELECT value, label FROM ({inner}) choices ORDER BY {ordering})"
+            );
+            let pg_sql = format!(
+                "SELECT CAST(COALESCE(json_agg(json_build_array(value, label) ORDER BY {ordering}), '[]'::json) AS TEXT) FROM ({inner}) choices"
+            );
+            let rows: Vec<(String, Option<String>)> =
+                crate::bulk::json_rows(&mut conn, &sqlite_sql, &pg_sql).await?;
+            choices.reserve(rows.len());
+            for (value, label) in rows {
+                let label = label.as_deref().unwrap_or("-");
+                let choice = FilterChoice {
+                    label: facets::label(label, &counts, Some(&value)),
+                    url: fast_link.url(&value),
+                    selected: active.iter().any(|active| active == &value),
+                };
+                choices.push(Value::from_object(choice));
             }
         }
         if choices.len() > 1 || matches!(filter.as_str(), "provider" | "app__provider") {
@@ -1647,7 +1767,7 @@ pub(super) async fn page(
         }
     }
     let context = get_list(admin, model, &params, filter).await?;
-    admin.view("site_admin/change_list.html", context)
+    admin.view_direct("site_admin/change_list.html", context)
 }
 
 #[cfg(test)]
