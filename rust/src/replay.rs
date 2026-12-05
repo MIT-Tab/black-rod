@@ -393,24 +393,40 @@ fn assign_places(rows: &mut [Value]) {
 }
 
 async fn load(pool: &AnyPool, season: i32, origin: &str) -> Result<Arc<Replay>, ApiError> {
-    let mut dates = BTreeSet::new();
-    let mut teams = Board::Teams
-        .rows(pool, season, origin, View::Replay)
-        .await?;
-    let mut speakers = Board::Speakers {
-        table: "core_soty",
-        markers: 6,
-        online: false,
-    }
-    .rows(pool, season, origin, View::Replay)
-    .await?;
-    Results::Team
-        .add_markers(pool, season, origin, &mut teams, &mut dates)
-        .await?;
-    Results::Speaker
-        .add_markers(pool, season, origin, &mut speakers, &mut dates)
-        .await?;
-    let schools = coty(pool, season, origin, &mut dates).await?;
+    let ((teams, team_dates), (speakers, speaker_dates), (schools, school_dates)) = tokio::try_join!(
+        async {
+            let mut dates = BTreeSet::new();
+            let mut teams = Board::Teams
+                .rows(pool, season, origin, View::Replay)
+                .await?;
+            Results::Team
+                .add_markers(pool, season, origin, &mut teams, &mut dates)
+                .await?;
+            Ok::<_, ApiError>((teams, dates))
+        },
+        async {
+            let mut dates = BTreeSet::new();
+            let mut speakers = Board::Speakers {
+                table: "core_soty",
+                markers: 6,
+                online: false,
+            }
+            .rows(pool, season, origin, View::Replay)
+            .await?;
+            Results::Speaker
+                .add_markers(pool, season, origin, &mut speakers, &mut dates)
+                .await?;
+            Ok::<_, ApiError>((speakers, dates))
+        },
+        async {
+            let mut dates = BTreeSet::new();
+            let schools = coty(pool, season, origin, &mut dates).await?;
+            Ok::<_, ApiError>((schools, dates))
+        },
+    )?;
+    let mut dates = team_dates;
+    dates.extend(speaker_dates);
+    dates.extend(school_dates);
     Ok(Arc::new(Replay {
         boards: vec![("toty", teams), ("soty", speakers), ("coty", schools)],
         timeline_dates: dates,
@@ -543,6 +559,19 @@ pub(crate) async fn handle(
         None
     };
     let generation = crate::standings::generation(&state).await;
+    let json_cache_key = if !state.cache_lifetime.is_zero() {
+        generation.map(|generation| (generation, origin.clone(), path.to_owned()))
+    } else {
+        None
+    };
+    if let Some(key) = &json_cache_key
+        && let Some(bytes) = state.standings_json.get(key).await
+    {
+        return api_response((
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            bytes,
+        ));
+    }
     let load = load(&state.pool, season, &origin);
     let replay = match generation {
         Some(generation) => {
@@ -587,7 +616,7 @@ pub(crate) async fn handle(
             }
             None => compute.await,
         };
-        api_response(Json(Payload {
+        let payload = Payload {
             season: season.to_string(),
             season_display,
             through: Some(through),
@@ -601,9 +630,20 @@ pub(crate) async fn handle(
                 "replay_html": html,
                 "full_standings": format!("{origin}/api/standings/?season={season}"),
             }),
-        }))
+        };
+        if let Some(key) = json_cache_key
+            && let Ok(bytes) = serde_json::to_vec(&payload)
+        {
+            let bytes = axum::body::Bytes::from(bytes);
+            state.standings_json.insert(key, bytes.clone()).await;
+            return api_response((
+                [(axum::http::header::CONTENT_TYPE, "application/json")],
+                bytes,
+            ));
+        }
+        api_response(Json(payload))
     } else {
-        api_response(Json(Payload {
+        let payload = Payload {
             season: season.to_string(),
             season_display,
             available_seasons: Some(available_seasons(state.current_season)),
@@ -612,7 +652,18 @@ pub(crate) async fn handle(
             marker_limits,
             standings: filter_boards(&replay.boards, &uri),
             links: json!({"self": format!("{origin}{path}"), "html": html}),
-        }))
+        };
+        if let Some(key) = json_cache_key
+            && let Ok(bytes) = serde_json::to_vec(&payload)
+        {
+            let bytes = axum::body::Bytes::from(bytes);
+            state.standings_json.insert(key, bytes.clone()).await;
+            return api_response((
+                [(axum::http::header::CONTENT_TYPE, "application/json")],
+                bytes,
+            ));
+        }
+        api_response(Json(payload))
     }
 }
 

@@ -1,12 +1,15 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::LazyLock,
+};
 
 use chrono::{Datelike, Months, NaiveDate};
 use serde::{Deserialize, Serialize};
-use sqlx::{AnyConnection, AssertSqlSafe, Row, any::AnyRow};
+use sqlx::{AnyConnection, Row};
 use tokio_stream::StreamExt;
 use unicode_normalization::UnicodeNormalization;
 
-use crate::ApiError;
+use crate::{ApiError, bulk};
 
 use super::scoring::{Clue, person_key};
 
@@ -40,42 +43,81 @@ const EVENT_TYPES: &[(i64, &str)] = &[
 
 const SCHOOLS: &str =
     "SELECT CAST(id AS BIGINT) AS id, name FROM core_school WHERE NOT synthetic AND NOT temporary";
-const PROFILES: &str = "
-    SELECT CAST(id AS BIGINT) AS id, CAST(alias_group_id AS BIGINT) AS alias_group,
-        CAST(school_id AS BIGINT) AS school, TRIM(first_name || ' ' || last_name) AS name, first_name, last_name, first_season, latest_season
-    FROM core_debater WHERE NOT synthetic AND NOT temporary ORDER BY id
+const PROFILES_SQLITE: &str = "
+    SELECT COALESCE(json_group_array(json_array(
+        CAST(id AS BIGINT), CAST(alias_group_id AS BIGINT), CAST(school_id AS BIGINT),
+        TRIM(first_name || ' ' || last_name), first_name, last_name, first_season, latest_season
+    )), '[]')
+    FROM core_debater WHERE NOT synthetic AND NOT temporary
 ";
-const TEAMS: &str = "
-    SELECT CAST(m.team_id AS BIGINT) AS team, CAST(m.debater_id AS BIGINT) AS debater
+const PROFILES_POSTGRES: &str = "
+    SELECT CAST(COALESCE(json_agg(json_build_array(
+        CAST(id AS BIGINT), CAST(alias_group_id AS BIGINT), CAST(school_id AS BIGINT),
+        TRIM(first_name || ' ' || last_name), first_name, last_name, first_season, latest_season
+    )), '[]'::json) AS TEXT)
+    FROM core_debater WHERE NOT synthetic AND NOT temporary
+";
+const TEAMS_SQLITE: &str = "
+    SELECT COALESCE(group_concat(m.team_id || ',' || m.debater_id, ';'), '')
     FROM core_team_debaters m JOIN core_team t ON t.id = m.team_id JOIN core_debater d ON d.id = m.debater_id
     WHERE NOT t.synthetic AND NOT d.synthetic AND NOT d.temporary
 ";
-const TOURNAMENT: &str = "
-    CAST(t.id AS BIGINT) AS tournament, t.season, CAST(t.date AS TEXT) AS event_day,
-    CAST(t.host_id AS BIGINT) AS host, CAST(t.qual_type AS BIGINT) AS kind
+const TEAMS_POSTGRES: &str = "
+    SELECT COALESCE(string_agg(CAST(m.team_id AS TEXT) || ',' || CAST(m.debater_id AS TEXT), ';'), '')
+    FROM core_team_debaters m JOIN core_team t ON t.id = m.team_id JOIN core_debater d ON d.id = m.debater_id
+    WHERE NOT t.synthetic AND NOT d.synthetic AND NOT d.temporary
 ";
-const TEAM_RESULTS: &str = "
-    SELECT CAST(r.team_id AS BIGINT) AS team, CAST(r.place AS BIGINT) AS place,
-        CAST(r.type_of_place AS BIGINT) AS division, {tournament}
+const TEAM_RESULTS_SQLITE: &str = "
+    SELECT COALESCE(json_group_array(json_array(
+        CAST(r.team_id AS BIGINT), CAST(r.place AS BIGINT), CAST(r.type_of_place AS BIGINT),
+        CAST(t.id AS BIGINT), t.season, CAST(t.date AS TEXT), CAST(t.host_id AS BIGINT), CAST(t.qual_type AS BIGINT)
+    )), '[]')
     FROM core_teamresult r JOIN core_tournament t ON t.id = r.tournament_id
     JOIN core_team g ON g.id = r.team_id
     WHERE NOT g.synthetic AND CAST(t.date AS TEXT) <= $1
 ";
-const SPEAKER_RESULTS: &str = "
-    SELECT CAST(r.debater_id AS BIGINT) AS debater, CAST(r.place AS BIGINT) AS place,
-        CAST(r.type_of_place AS BIGINT) AS division, CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT) AS tie,
-        {tournament}
+const TEAM_RESULTS_POSTGRES: &str = "
+    SELECT CAST(COALESCE(json_agg(json_build_array(
+        CAST(r.team_id AS BIGINT), CAST(r.place AS BIGINT), CAST(r.type_of_place AS BIGINT),
+        CAST(t.id AS BIGINT), t.season, CAST(t.date AS TEXT), CAST(t.host_id AS BIGINT), CAST(t.qual_type AS BIGINT)
+    )), '[]'::json) AS TEXT)
+    FROM core_teamresult r JOIN core_tournament t ON t.id = r.tournament_id
+    JOIN core_team g ON g.id = r.team_id
+    WHERE NOT g.synthetic AND CAST(t.date AS TEXT) <= $1
+";
+const SPEAKER_RESULTS_SQLITE: &str = "
+    SELECT COALESCE(json_group_array(json_array(
+        CAST(r.debater_id AS BIGINT), CAST(r.place AS BIGINT), CAST(r.type_of_place AS BIGINT),
+        CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT),
+        CAST(t.id AS BIGINT), t.season, CAST(t.date AS TEXT), CAST(t.host_id AS BIGINT), CAST(t.qual_type AS BIGINT)
+    )), '[]')
     FROM core_speakerresult r JOIN core_tournament t ON t.id = r.tournament_id
     WHERE r.place > 0 AND CAST(t.date AS TEXT) <= $1
 ";
-const ATTENDANCE: &str = "
-    SELECT CAST(t.id AS BIGINT) AS tournament, CAST(r.gov_id AS BIGINT) AS team, CAST(t.date AS TEXT) AS event_day
-    FROM core_round r JOIN core_tournament t ON t.id = r.tournament_id
-    WHERE r.victor NOT IN (0, 7) AND CAST(t.date AS TEXT) <= $1
-    UNION
-    SELECT CAST(t.id AS BIGINT) AS tournament, CAST(r.opp_id AS BIGINT) AS team, CAST(t.date AS TEXT) AS event_day
-    FROM core_round r JOIN core_tournament t ON t.id = r.tournament_id
-    WHERE r.victor NOT IN (0, 7) AND CAST(t.date AS TEXT) <= $1
+const SPEAKER_RESULTS_POSTGRES: &str = "
+    SELECT CAST(COALESCE(json_agg(json_build_array(
+        CAST(r.debater_id AS BIGINT), CAST(r.place AS BIGINT), CAST(r.type_of_place AS BIGINT),
+        CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT),
+        CAST(t.id AS BIGINT), t.season, CAST(t.date AS TEXT), CAST(t.host_id AS BIGINT), CAST(t.qual_type AS BIGINT)
+    )), '[]'::json) AS TEXT)
+    FROM core_speakerresult r JOIN core_tournament t ON t.id = r.tournament_id
+    WHERE r.place > 0 AND CAST(t.date AS TEXT) <= $1
+";
+const TOURNAMENT_DATES_SQLITE: &str = "
+    SELECT COALESCE(json_group_array(json_array(CAST(id AS BIGINT), CAST(date AS TEXT))), '[]')
+    FROM core_tournament WHERE CAST(date AS TEXT) <= $1
+";
+const TOURNAMENT_DATES_POSTGRES: &str = "
+    SELECT CAST(COALESCE(json_agg(json_build_array(CAST(id AS BIGINT), CAST(date AS TEXT))), '[]'::json) AS TEXT)
+    FROM core_tournament WHERE CAST(date AS TEXT) <= $1
+";
+const ATTENDANCE_ROUNDS_SQLITE: &str = "
+    SELECT COALESCE(group_concat(tournament_id || ',' || gov_id || ',' || opp_id, ';'), '')
+    FROM core_round WHERE victor NOT IN (0, 7)
+";
+const ATTENDANCE_ROUNDS_POSTGRES: &str = "
+    SELECT COALESCE(string_agg(CAST(tournament_id AS TEXT) || ',' || CAST(gov_id AS TEXT) || ',' || CAST(opp_id AS TEXT), ';'), '')
+    FROM core_round WHERE victor NOT IN (0, 7)
 ";
 const HIDDEN: &str = "
     SELECT CAST(d.id AS BIGINT) AS id, CAST(d.alias_group_id AS BIGINT) AS alias_group
@@ -91,11 +133,48 @@ pub(super) struct Catalog {
     pub(super) progress: HashMap<String, HashMap<String, i64>>,
 }
 
+pub(super) enum Occurrences {
+    One(i64),
+    Many(Vec<i64>),
+}
+
+impl Occurrences {
+    fn from_iter(first: i64, iter: impl Iterator<Item = i64>) -> Self {
+        let mut result = Self::One(first);
+        for item in iter {
+            result.insert(item);
+        }
+        result
+    }
+
+    fn insert(&mut self, value: i64) {
+        match self {
+            Self::One(existing) => {
+                if *existing != value {
+                    *self = Self::Many(vec![*existing, value]);
+                }
+            }
+            Self::Many(values) => {
+                if !values.contains(&value) {
+                    values.push(value);
+                }
+            }
+        }
+    }
+
+    fn len(&self) -> usize {
+        match self {
+            Self::One(_) => 1,
+            Self::Many(values) => values.len(),
+        }
+    }
+}
+
 pub(super) struct Category {
     pub(super) display: Clue,
     pub(super) topic: String,
     pub(super) people: HashSet<String>,
-    pub(super) occurrences: HashMap<String, HashSet<i64>>,
+    pub(super) occurrences: HashMap<String, Occurrences>,
     latest_host_result: Option<NaiveDate>,
 }
 
@@ -128,23 +207,86 @@ impl Catalog {
         occurrences: impl IntoIterator<Item = i64>,
         date: Option<NaiveDate>,
     ) {
-        let key = clue.key.clone();
-        let category = self.clues.entry(key.clone()).or_insert_with(|| Category {
-            display: clue,
-            topic: topic.map_or(key, str::to_owned),
-            people: HashSet::new(),
-            occurrences: HashMap::new(),
-            latest_host_result: None,
-        });
-        category.people.insert(person.to_owned());
-        category
-            .occurrences
-            .entry(person.to_owned())
-            .or_default()
-            .extend(occurrences);
+        let category = if let Some(category) = self.clues.get_mut(&clue.key) {
+            category
+        } else {
+            let key = clue.key.clone();
+            let topic = topic.map_or_else(|| key.clone(), str::to_owned);
+            self.clues.entry(key).or_insert_with(|| Category {
+                display: clue,
+                topic,
+                people: HashSet::new(),
+                occurrences: HashMap::new(),
+                latest_host_result: None,
+            })
+        };
+        if !category.people.contains(person) {
+            category.people.insert(person.to_owned());
+        }
+        let mut iter = occurrences.into_iter();
+        if let Some(first) = iter.next() {
+            if let Some(existing) = category.occurrences.get_mut(person) {
+                existing.insert(first);
+                for value in iter {
+                    existing.insert(value);
+                }
+            } else {
+                category
+                    .occurrences
+                    .insert(person.to_owned(), Occurrences::from_iter(first, iter));
+            }
+        }
         category.latest_host_result = category.latest_host_result.max(date);
     }
 
+    fn add_lazy(
+        &mut self,
+        key: &str,
+        make_label: impl FnOnce() -> String,
+        topic: Option<&str>,
+        person: &str,
+        occurrences: impl IntoIterator<Item = i64>,
+        date: Option<NaiveDate>,
+    ) {
+        let category = if let Some(category) = self.clues.get_mut(key) {
+            category
+        } else {
+            let owned_key = key.to_owned();
+            let owned_topic = topic.map_or_else(|| owned_key.clone(), str::to_owned);
+            self.clues
+                .entry(owned_key.clone())
+                .or_insert_with(|| Category {
+                    display: Clue {
+                        key: owned_key,
+                        label: make_label(),
+                        subject: None,
+                    },
+                    topic: owned_topic,
+                    people: HashSet::new(),
+                    occurrences: HashMap::new(),
+                    latest_host_result: None,
+                })
+        };
+        if !category.people.contains(person) {
+            category.people.insert(person.to_owned());
+        }
+        let mut iter = occurrences.into_iter();
+        if let Some(first) = iter.next() {
+            if let Some(existing) = category.occurrences.get_mut(person) {
+                existing.insert(first);
+                for value in iter {
+                    existing.insert(value);
+                }
+            } else {
+                category
+                    .occurrences
+                    .insert(person.to_owned(), Occurrences::from_iter(first, iter));
+            }
+        }
+        category.latest_host_result = category.latest_host_result.max(date);
+    }
+
+    #[cfg(test)]
     pub(super) fn plain(
         &mut self,
         key: String,
@@ -258,16 +400,23 @@ struct Event {
 }
 
 impl Event {
-    fn from_row(row: &AnyRow) -> Result<Self, ApiError> {
-        let day: &str = row.try_get("event_day")?;
+    fn from_parts(
+        id: i64,
+        season: &str,
+        day: &str,
+        host: Option<i64>,
+        kind: i64,
+        place: i64,
+        division: i64,
+    ) -> Result<Self, ApiError> {
         Ok(Self {
-            id: row.try_get("tournament")?,
-            season: year(row.try_get("season")?),
+            id,
+            season: year(season),
             day: day.parse().map_err(|_| ApiError::InvalidStoredDate)?,
-            host: row.try_get("host")?,
-            kind: row.try_get("kind")?,
-            place: row.try_get("place")?,
-            division: row.try_get("division")?,
+            host,
+            kind,
+            place,
+            division,
         })
     }
 }
@@ -329,13 +478,16 @@ pub(super) fn rarity(
     }
 }
 
+static UNAFFILIATED: LazyLock<regex::Regex> =
+    LazyLock::new(|| regex::Regex::new(r"\bunaffiliated\b").expect("valid school regex"));
+
 async fn profiles(
     conn: &mut AnyConnection,
     catalog: &mut Catalog,
     history: &mut History,
     end: i32,
 ) -> Result<(), ApiError> {
-    let unaffiliated = regex::Regex::new(r"\bunaffiliated\b").expect("valid school regex");
+    let unaffiliated = &*UNAFFILIATED;
     let mut rows = sqlx::query(SCHOOLS).fetch(&mut *conn);
     while let Some(row) = rows.next().await {
         let row = row?;
@@ -350,47 +502,50 @@ async fn profiles(
         }
     }
     drop(rows);
-    let mut rows = sqlx::query(PROFILES).fetch(&mut *conn);
-    while let Some(row) = rows.next().await {
-        let row = row?;
-        let id: i64 = row.try_get("id")?;
-        let person = person_key(id, row.try_get("alias_group")?);
+    type RawProfile = (
+        i64,
+        Option<i64>,
+        Option<i64>,
+        String,
+        String,
+        String,
+        Option<String>,
+        Option<String>,
+    );
+    let mut raw_profiles: Vec<RawProfile> =
+        bulk::json_rows(conn, PROFILES_SQLITE, PROFILES_POSTGRES).await?;
+    raw_profiles.sort_unstable_by_key(|row| row.0);
+    catalog.aliases.reserve(raw_profiles.len());
+    history.careers.reserve(raw_profiles.len());
+    for (id, alias_group, school, name, first_name, last_name, first_season, latest_season) in
+        raw_profiles
+    {
+        let person = person_key(id, alias_group);
         catalog.aliases.insert(id, person.clone());
-        let name: String = row.try_get("name")?;
-        name_clues(
-            catalog,
-            &person,
-            row.try_get("first_name")?,
-            row.try_get("last_name")?,
-        );
+        name_clues(catalog, &person, &first_name, &last_name);
         let career = history.careers.entry(person).or_insert_with(|| Career {
             name,
             ..Default::default()
         });
-        if let Some(school) = row
-            .try_get::<Option<i64>, _>("school")?
-            .filter(|id| history.schools.contains_key(id))
+        let affiliated = if let Some(school) = school.filter(|id| history.schools.contains_key(id))
         {
             career.schools.insert(school);
             history.affiliations.insert(id, school);
-        }
+            true
+        } else {
+            false
+        };
         let cutoff = |value: Option<&str>| value.and_then(year).filter(|value| *value <= end);
         career.season(
-            cutoff(row.try_get("first_season")?),
-            cutoff(row.try_get("latest_season")?),
-            history.affiliations.contains_key(&id),
+            cutoff(first_season.as_deref()),
+            cutoff(latest_season.as_deref()),
+            affiliated,
         );
     }
-    drop(rows);
-    let mut rows = sqlx::query(TEAMS).fetch(&mut *conn);
-    while let Some(row) = rows.next().await {
-        let row = row?;
-        history
-            .teams
-            .entry(row.try_get("team")?)
-            .or_default()
-            .push(row.try_get("debater")?);
-    }
+    bulk::int_pairs(conn, TEAMS_SQLITE, TEAMS_POSTGRES, |team, debater| {
+        history.teams.entry(team).or_default().push(debater);
+    })
+    .await?;
     Ok(())
 }
 
@@ -425,16 +580,15 @@ fn placements(catalog: &mut Catalog, schools: &HashMap<i64, String>, person: &st
         .filter(|(cutoff, _)| event.place <= *cutoff)
     {
         if let Some((topic, school)) = &host {
-            let label = if cutoff == 1 {
-                format!("Won a tournament hosted by {school}")
-            } else {
-                format!("{phrase} at a tournament hosted by {school}")
-            };
-            catalog.add(
-                Clue {
-                    key: format!("{topic}:{cutoff}"),
-                    label,
-                    subject: None,
+            let key = format!("{topic}:{cutoff}");
+            catalog.add_lazy(
+                &key,
+                || {
+                    if cutoff == 1 {
+                        format!("Won a tournament hosted by {school}")
+                    } else {
+                        format!("{phrase} at a tournament hosted by {school}")
+                    }
                 },
                 Some(topic),
                 person,
@@ -443,17 +597,20 @@ fn placements(catalog: &mut Catalog, schools: &HashMap<i64, String>, person: &st
             );
         }
         if let Some((topic, tournament)) = &topic {
-            let label = if cutoff == 1 {
-                format!("{phrase} {tournament}")
-            } else {
-                format!("{phrase} at {tournament}")
-            };
-            catalog.plain(
-                format!("{topic}:{cutoff}"),
-                label,
+            let key = format!("{topic}:{cutoff}");
+            catalog.add_lazy(
+                &key,
+                || {
+                    if cutoff == 1 {
+                        format!("{phrase} {tournament}")
+                    } else {
+                        format!("{phrase} at {tournament}")
+                    }
+                },
                 Some(topic),
                 person,
                 [event.id],
+                None,
             );
         }
     }
@@ -465,15 +622,15 @@ async fn team_results(
     catalog: &mut Catalog,
     history: &mut History,
 ) -> Result<(), ApiError> {
-    let query = TEAM_RESULTS.replace("{tournament}", TOURNAMENT);
-    let mut rows = sqlx::query(AssertSqlSafe(query)).bind(date).fetch(conn);
-    while let Some(row) = rows.next().await {
-        let row = row?;
-        let team: i64 = row.try_get("team")?;
-        let event = Event::from_row(&row)?;
+    type RawTeamResult = (i64, i64, i64, i64, String, String, Option<i64>, i64);
+    let rows: Vec<RawTeamResult> =
+        bulk::json_rows_1(conn, TEAM_RESULTS_SQLITE, TEAM_RESULTS_POSTGRES, date).await?;
+    for (team, place, division, tournament, season, event_day, host, kind) in rows {
         let Some(members) = history.teams.get(&team) else {
             continue;
         };
+        let event =
+            Event::from_parts(tournament, &season, &event_day, host, kind, place, division)?;
         let placing = event.place > 0;
         for (index, left) in members.iter().enumerate() {
             for right in &members[index + 1..] {
@@ -485,20 +642,31 @@ async fn team_results(
                 for (person, partner, profile) in
                     [(&first, &second, right), (&second, &first, left)]
                 {
-                    history
-                        .partners
-                        .entry(person.clone())
-                        .or_default()
-                        .entry(partner.clone())
-                        .or_default()
-                        .insert(event.id);
+                    if let Some(map) = history.partners.get_mut(person.as_str()) {
+                        if let Some(events) = map.get_mut(partner.as_str()) {
+                            events.insert(event.id);
+                        } else {
+                            let mut set = HashSet::new();
+                            set.insert(event.id);
+                            map.insert(partner.clone(), set);
+                        }
+                    } else {
+                        let mut set = HashSet::new();
+                        set.insert(event.id);
+                        let mut map = HashMap::new();
+                        map.insert(partner.clone(), set);
+                        history.partners.insert(person.clone(), map);
+                    }
                     if let Some(school) = history.affiliations.get(profile) {
-                        catalog.plain(
-                            format!("partner_school:{school}"),
-                            format!("Partnered with a debater from {}", history.schools[school]),
+                        let key = format!("partner_school:{school}");
+                        let school_name = &history.schools[school];
+                        catalog.add_lazy(
+                            &key,
+                            || format!("Partnered with a debater from {school_name}"),
                             None,
                             person,
                             [event.id],
+                            None,
                         );
                     }
                     if placing {
@@ -506,7 +674,9 @@ async fn team_results(
                             .careers
                             .get_mut(person)
                             .expect("profile has a career");
-                        career.placed_partners.insert(partner.clone());
+                        if !career.placed_partners.contains(partner.as_str()) {
+                            career.placed_partners.insert(partner.clone());
+                        }
                         career
                             .partner_schools
                             .extend(history.affiliations.get(profile).copied());
@@ -514,12 +684,23 @@ async fn team_results(
                 }
             }
         }
-        let hybrid = members
-            .iter()
-            .filter_map(|id| history.affiliations.get(id))
-            .collect::<HashSet<_>>()
-            .len()
-            > 1;
+        let hybrid = {
+            let mut first_school = None;
+            let mut is_hybrid = false;
+            for id in members {
+                if let Some(&school) = history.affiliations.get(id) {
+                    match first_school {
+                        None => first_school = Some(school),
+                        Some(prev) if prev != school => {
+                            is_hybrid = true;
+                            break;
+                        }
+                        _ => (),
+                    }
+                }
+            }
+            is_hybrid
+        };
         for id in members {
             let person = catalog.aliases[id].clone();
             let career = history
@@ -532,12 +713,13 @@ async fn team_results(
             }
             placements(catalog, &history.schools, &person, &event);
             if hybrid {
-                catalog.plain(
-                    "hybrid".into(),
-                    "Placed on a hybrid team".into(),
+                catalog.add_lazy(
+                    "hybrid",
+                    || "Placed on a hybrid team".to_owned(),
                     None,
                     &person,
                     [event.id],
+                    None,
                 );
             }
             if event.division == 1
@@ -571,21 +753,21 @@ async fn speaker_results(
     catalog: &mut Catalog,
     history: &mut History,
 ) -> Result<(), ApiError> {
-    let query = SPEAKER_RESULTS.replace("{tournament}", TOURNAMENT);
-    let mut rows = sqlx::query(AssertSqlSafe(query)).bind(date).fetch(conn);
-    while let Some(row) = rows.next().await {
-        let row = row?;
-        let id: i64 = row.try_get("debater")?;
+    type RawSpeakerResult = (i64, i64, i64, i64, i64, String, String, Option<i64>, i64);
+    let rows: Vec<RawSpeakerResult> =
+        bulk::json_rows_1(conn, SPEAKER_RESULTS_SQLITE, SPEAKER_RESULTS_POSTGRES, date).await?;
+    for (id, place, division, tie, tournament, season, event_day, host, kind) in rows {
         let Some(person) = catalog.aliases.get(&id).cloned() else {
             continue;
         };
-        let event = Event::from_row(&row)?;
+        let event =
+            Event::from_parts(tournament, &season, &event_day, host, kind, place, division)?;
         let career = history
             .careers
             .get_mut(&person)
             .expect("profile has a career");
         career.tournament(&event, history.affiliations.get(&id).copied());
-        let rank = (event.place - row.try_get::<i64, _>("tie")?).max(1);
+        let rank = (event.place - tie).max(1);
         if rank == 1 {
             career.winning_speaker_divisions.insert(event.division);
             career
@@ -601,33 +783,39 @@ async fn speaker_results(
         }
         catalog.measure("top_speaker", &person, -rank);
         if rank == 1 {
-            catalog.plain(
-                "top_speaker".into(),
-                "Won at least one varsity top speak".into(),
+            catalog.add_lazy(
+                "top_speaker",
+                || "Won at least one varsity top speak".to_owned(),
                 None,
                 &person,
                 [event.id],
+                None,
             );
         }
         if let Some((host, school)) = event
             .host
             .and_then(|host| history.schools.get(&host).map(|name| (host, name)))
         {
-            catalog.measure(&format!("speaker:{host}"), &person, -rank);
-            for cutoff in [5, 10].into_iter().filter(|cutoff| rank <= *cutoff) {
-                catalog.add(
-                    Clue {
-                        key: format!("speaker:{host}:{cutoff}"),
-                        label: format!(
-                            "Top-{cutoff} varsity speaker at a tournament hosted by {school}"
-                        ),
-                        subject: None,
-                    },
-                    Some(&format!("host:{host}")),
-                    &person,
-                    [event.id],
-                    Some(event.day),
-                );
+            if !catalog.progress.is_empty() {
+                catalog.measure(&format!("speaker:{host}"), &person, -rank);
+            }
+            if rank <= 10 {
+                let topic = format!("host:{host}");
+                for cutoff in [5, 10].into_iter().filter(|cutoff| rank <= *cutoff) {
+                    let key = format!("speaker:{host}:{cutoff}");
+                    catalog.add_lazy(
+                        &key,
+                        || {
+                            format!(
+                                "Top-{cutoff} varsity speaker at a tournament hosted by {school}"
+                            )
+                        },
+                        Some(&topic),
+                        &person,
+                        [event.id],
+                        Some(event.day),
+                    );
+                }
             }
         }
         career.prestige = career
@@ -659,22 +847,22 @@ async fn standings(
         } else {
             "CAST(place AS BIGINT)"
         };
-        let query = format!("SELECT CAST({field} AS BIGINT) AS id, season, {place} AS place,
-            CAST(points AS DOUBLE PRECISION) AS points FROM {table} WHERE season <= $1 AND {restriction}");
-        let mut rows = sqlx::query(AssertSqlSafe(query))
-            .bind(&last)
-            .fetch(&mut *conn);
-        while let Some(row) = rows.next().await {
-            let row = row?;
-            let id: i64 = row.try_get("id")?;
+        let sqlite_sql = format!(
+            "SELECT COALESCE(json_group_array(json_array(CAST({field} AS BIGINT), season, {place}, CAST(points AS DOUBLE PRECISION))), '[]')
+             FROM {table} WHERE season <= $1 AND {restriction}"
+        );
+        let pg_sql = format!(
+            "SELECT CAST(COALESCE(json_agg(json_build_array(CAST({field} AS BIGINT), season, {place}, CAST(points AS DOUBLE PRECISION))), '[]'::json) AS TEXT)
+             FROM {table} WHERE season <= $1 AND {restriction}"
+        );
+        let rows: Vec<(i64, String, i64, f64)> =
+            bulk::json_rows_1(conn, &sqlite_sql, &pg_sql, &last).await?;
+        for (id, season, place, points) in rows {
             let members = if kind != "TOTY" {
                 std::slice::from_ref(&id)
             } else {
                 history.teams.get(&id).map_or(&[][..], Vec::as_slice)
             };
-            let season: &str = row.try_get("season")?;
-            let points = row.try_get("points")?;
-            let place: i64 = row.try_get("place")?;
             for member in members {
                 let Some(person) = catalog.aliases.get(member).cloned() else {
                     continue;
@@ -684,7 +872,7 @@ async fn standings(
                     .get_mut(&person)
                     .expect("profile has a career");
                 if kind != "TOTY" {
-                    career.points(kind, season, points);
+                    career.points(kind, &season, points);
                 }
                 if kind == "QUAL" {
                     continue;
@@ -693,12 +881,14 @@ async fn standings(
                 career.top_ten |= place <= 10;
                 catalog.measure(kind, &person, -place);
                 for cutoff in [10, 20].into_iter().filter(|cutoff| place <= *cutoff) {
-                    catalog.plain(
-                        format!("{kind}:{cutoff}"),
-                        format!("Top-{cutoff} {kind} in at least one season"),
+                    let key = format!("{kind}:{cutoff}");
+                    catalog.add_lazy(
+                        &key,
+                        || format!("Top-{cutoff} {kind} in at least one season"),
                         Some(kind),
                         &person,
-                        [i64::from(year(season).unwrap_or_default())],
+                        [i64::from(year(&season).unwrap_or_default())],
+                        None,
                     );
                 }
             }
@@ -722,22 +912,25 @@ fn name_clues(catalog: &mut Catalog, person: &str, first: &str, last: &str) {
         ("last_initial", "Last name", last),
     ] {
         if let Some(letter) = letter {
-            catalog.plain(
-                format!("{key}:{letter}"),
-                format!("{label} starts with {letter}"),
+            let full_key = format!("{key}:{letter}");
+            catalog.add_lazy(
+                &full_key,
+                || format!("{label} starts with {letter}"),
                 Some(key),
                 person,
                 [],
+                None,
             );
         }
     }
     if first.is_some() && first == last {
-        catalog.plain(
-            "matching_initials".into(),
-            "First and last name start with the same letter".into(),
+        catalog.add_lazy(
+            "matching_initials",
+            || "First and last name start with the same letter".into(),
             None,
             person,
             [],
+            None,
         );
     }
 }
@@ -779,12 +972,14 @@ fn attendance_clues(catalog: &mut Catalog, person: &str, attended: &HashMap<i64,
                 .filter_map(|(&period, &count)| (count > threshold).then_some(period))
                 .collect();
             if !occurrences.is_empty() {
-                catalog.plain(
-                    format!("{key}:{threshold}"),
-                    format!("Attended more than {threshold} tournaments {period}"),
+                let full_key = format!("{key}:{threshold}");
+                catalog.add_lazy(
+                    &full_key,
+                    || format!("Attended more than {threshold} tournaments {period}"),
                     Some(key),
                     person,
                     occurrences,
+                    None,
                 );
             }
         }
@@ -798,9 +993,11 @@ fn career_clues(
     career: &Career,
 ) {
     for school in &career.schools {
-        catalog.plain(
-            format!("school:{school}"),
-            format!("Debated for {}", schools[school]),
+        let full_key = format!("school:{school}");
+        let school_name = &schools[school];
+        catalog.add_lazy(
+            &full_key,
+            || format!("Debated for {school_name}"),
             None,
             person,
             career
@@ -809,6 +1006,7 @@ fn career_clues(
                 .into_iter()
                 .flatten()
                 .copied(),
+            None,
         );
     }
     for (kind, season, label) in [
@@ -821,12 +1019,14 @@ fn career_clues(
         ),
     ] {
         if let Some(season) = season {
-            catalog.plain(
-                format!("{kind}:{season}"),
-                format!("{label} {season}–{:02}", (season + 1) % 100),
+            let full_key = format!("{kind}:{season}");
+            catalog.add_lazy(
+                &full_key,
+                || format!("{label} {season}–{:02}", (season + 1) % 100),
                 None,
                 person,
                 [],
+                None,
             );
         }
     }
@@ -834,12 +1034,13 @@ fn career_clues(
         .into_iter()
         .all(|division| career.winning_speaker_divisions.contains(&division))
     {
-        catalog.plain(
-            "both_divisions".into(),
-            "At least one novice top speak and at least one varsity top speak".into(),
+        catalog.add_lazy(
+            "both_divisions",
+            || "At least one novice top speak and at least one varsity top speak".into(),
             None,
             person,
             career.winning_speaker_tournaments.iter().copied(),
+            None,
         );
     }
     let max_hosts = career
@@ -855,12 +1056,14 @@ fn career_clues(
             .iter()
             .filter(|(_, hosts)| hosts.len() >= cutoff)
             .map(|(year, _)| i64::from(*year));
-        catalog.plain(
-            format!("placed_hosts:{cutoff}"),
-            format!("Varsity semis or better at {cutoff}+ different hosts in one season"),
+        let full_key = format!("placed_hosts:{cutoff}");
+        catalog.add_lazy(
+            &full_key,
+            || format!("Varsity semis or better at {cutoff}+ different hosts in one season"),
             Some("placed_hosts"),
             person,
             years,
+            None,
         );
     }
     catalog.measure(
@@ -869,12 +1072,13 @@ fn career_clues(
         career.finalist_seasons.len() as i64,
     );
     if career.finalist_seasons.len() >= 2 {
-        catalog.plain(
-            "multiple_finals".into(),
-            "Varsity team finalist or better in at least 2 seasons".into(),
+        catalog.add_lazy(
+            "multiple_finals",
+            || "Varsity team finalist or better in at least 2 seasons".into(),
             None,
             person,
             career.finalist_seasons.iter().copied(),
+            None,
         );
     }
     let partner_keys = 0..career.placed_partners.len() as i64;
@@ -915,12 +1119,14 @@ fn career_clues(
     ] {
         catalog.measure(topic, person, count as i64);
         for cutoff in min..=max.min(count) {
-            catalog.plain(
-                format!("{topic}:{cutoff}"),
-                label.replace("{}", &cutoff.to_string()),
+            let full_key = format!("{topic}:{cutoff}");
+            catalog.add_lazy(
+                &full_key,
+                || label.replace("{}", &cutoff.to_string()),
                 Some(topic),
                 person,
                 records.iter().copied(),
+                None,
             );
         }
     }
@@ -945,22 +1151,35 @@ pub(super) async fn load(
     team_results(conn, &day, &mut catalog, &mut history).await?;
     speaker_results(conn, &day, &mut catalog, &mut history).await?;
     standings(conn, end, &mut catalog, &mut history).await?;
-    let mut rows = sqlx::query(ATTENDANCE).bind(&day).fetch(&mut *conn);
-    while let Some(row) = rows.next().await {
-        let row = row?;
-        let tournament: i64 = row.try_get("tournament")?;
-        let team: i64 = row.try_get("team")?;
-        let date: NaiveDate = row
-            .try_get::<&str, _>("event_day")?
-            .parse()
-            .map_err(|_| ApiError::InvalidStoredDate)?;
-        for id in history.teams.get(&team).into_iter().flatten() {
-            if let Some(career) = history.careers.get_mut(&catalog.aliases[id]) {
-                career.attended.insert(tournament, date);
-            }
-        }
+    let raw_dates: Vec<(i64, String)> = bulk::json_rows_1(
+        conn,
+        TOURNAMENT_DATES_SQLITE,
+        TOURNAMENT_DATES_POSTGRES,
+        &day,
+    )
+    .await?;
+    let mut tournament_dates: HashMap<i64, NaiveDate> = HashMap::with_capacity(raw_dates.len());
+    for (id, date_str) in raw_dates {
+        let parsed: NaiveDate = date_str.parse().map_err(|_| ApiError::InvalidStoredDate)?;
+        tournament_dates.insert(id, parsed);
     }
-    drop(rows);
+    bulk::int_triples(
+        conn,
+        ATTENDANCE_ROUNDS_SQLITE,
+        ATTENDANCE_ROUNDS_POSTGRES,
+        |tournament, gov, opp| {
+            if let Some(&event_date) = tournament_dates.get(&tournament) {
+                for team in [gov, opp] {
+                    for id in history.teams.get(&team).into_iter().flatten() {
+                        if let Some(career) = history.careers.get_mut(&catalog.aliases[id]) {
+                            career.attended.insert(tournament, event_date);
+                        }
+                    }
+                }
+            }
+        },
+    )
+    .await?;
     let hidden = sqlx::query(HIDDEN)
         .fetch_all(conn)
         .await?

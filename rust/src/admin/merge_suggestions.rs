@@ -13,9 +13,9 @@ use axum::{
 use minijinja::context;
 use serde::Serialize;
 use serde_json::json;
-use sqlx::{AnyConnection, AnyPool, AssertSqlSafe, Row};
+use sqlx::{AnyConnection, AnyPool, AssertSqlSafe};
 
-use crate::{ApiError, AppState, flash, login, merge_requests, web};
+use crate::{ApiError, AppState, bulk, flash, login, merge_requests, web};
 
 pub(crate) type Cache = moka::future::Cache<(), Arc<Vec<Suggestion>>>;
 
@@ -30,16 +30,35 @@ pub(crate) fn cache(enabled: bool) -> Cache {
         .build()
 }
 
-const CANDIDATES: &str = "
-    SELECT CAST(d.id AS BIGINT) AS id,TRIM(d.first_name || ' ' || d.last_name) AS name,
-        LOWER(d.first_name) AS first,LOWER(d.last_name) AS last,
-        d.first_season,d.latest_season,CAST(d.school_id AS BIGINT) AS school_id,s.name AS school_name
-    FROM core_debater d LEFT JOIN core_school s ON s.id=d.school_id
-    WHERE NOT d.temporary AND NOT d.synthetic AND d.alias_group_id IS NULL
-      AND d.first_name<>'' AND d.last_name<>''
-      AND NOT EXISTS(SELECT 1 FROM core_mergedebaterrequest r
-        WHERE r.status='pending' AND (r.primary_debater_id=d.id OR r.secondary_debater_id=d.id))
-    ORDER BY d.id DESC LIMIT 2000
+const CANDIDATES_SQLITE: &str = "
+    SELECT COALESCE(json_group_array(json_array(
+        id, name, first, last, first_season, latest_season, school_id, school_name
+    )), '[]') FROM (
+        SELECT CAST(d.id AS BIGINT) AS id,TRIM(d.first_name || ' ' || d.last_name) AS name,
+            LOWER(d.first_name) AS first,LOWER(d.last_name) AS last,
+            d.first_season,d.latest_season,CAST(d.school_id AS BIGINT) AS school_id,s.name AS school_name
+        FROM core_debater d LEFT JOIN core_school s ON s.id=d.school_id
+        WHERE NOT d.temporary AND NOT d.synthetic AND d.alias_group_id IS NULL
+          AND d.first_name<>'' AND d.last_name<>''
+          AND NOT EXISTS(SELECT 1 FROM core_mergedebaterrequest r
+            WHERE r.status='pending' AND (r.primary_debater_id=d.id OR r.secondary_debater_id=d.id))
+        ORDER BY d.id DESC LIMIT 2000
+    )
+";
+const CANDIDATES_POSTGRES: &str = "
+    SELECT CAST(COALESCE(json_agg(json_build_array(
+        id, name, first, last, first_season, latest_season, school_id, school_name
+    ) ORDER BY id DESC), '[]'::json) AS TEXT) FROM (
+        SELECT CAST(d.id AS BIGINT) AS id,TRIM(d.first_name || ' ' || d.last_name) AS name,
+            LOWER(d.first_name) AS first,LOWER(d.last_name) AS last,
+            d.first_season,d.latest_season,CAST(d.school_id AS BIGINT) AS school_id,s.name AS school_name
+        FROM core_debater d LEFT JOIN core_school s ON s.id=d.school_id
+        WHERE NOT d.temporary AND NOT d.synthetic AND d.alias_group_id IS NULL
+          AND d.first_name<>'' AND d.last_name<>''
+          AND NOT EXISTS(SELECT 1 FROM core_mergedebaterrequest r
+            WHERE r.status='pending' AND (r.primary_debater_id=d.id OR r.secondary_debater_id=d.id))
+        ORDER BY d.id DESC LIMIT 2000
+    ) c
 ";
 
 #[derive(Clone, Serialize)]
@@ -73,36 +92,70 @@ struct Candidate {
     first: String,
     last: String,
     search: Vec<char>,
+    counts: [u8; 28],
 }
 
+fn char_counts(chars: &[char]) -> [u8; 28] {
+    let mut counts = [0_u8; 28];
+    for &ch in chars {
+        let bucket = match ch {
+            'a'..='z' => (ch as u8 - b'a') as usize,
+            ' ' => 26,
+            _ => 27,
+        };
+        counts[bucket] = counts[bucket].saturating_add(1);
+    }
+    counts
+}
+
+fn upper_bound_matches(left: &[u8; 28], right: &[u8; 28]) -> usize {
+    let mut sum = 0_usize;
+    for i in 0..28 {
+        sum += usize::from(left[i].min(right[i]));
+    }
+    sum
+}
+
+type RawCandidate = (
+    i64,
+    String,
+    String,
+    String,
+    Option<String>,
+    Option<String>,
+    Option<i64>,
+    Option<String>,
+);
+
 async fn candidates(pool: &AnyPool) -> Result<Vec<Candidate>, ApiError> {
-    sqlx::query(CANDIDATES)
-        .fetch_all(pool)
-        .await?
-        .iter()
-        .map(|row| {
-            let name: String = row.try_get("name")?;
-            let search = name.to_lowercase().chars().collect();
-            let person = Person {
-                id: row.try_get("id")?,
-                name,
-                first_season: row.try_get("first_season")?,
-                latest_season: row.try_get("latest_season")?,
-                school_id: row.try_get("school_id")?,
-                school: row
-                    .try_get::<Option<String>, _>("school_name")?
-                    .map(|name| School { name }),
-                total_results: 0,
-            };
-            Ok(Candidate {
-                person,
-                first: row.try_get("first")?,
-                last: row.try_get("last")?,
-                search,
-            })
-        })
-        .collect::<Result<Vec<_>, sqlx::Error>>()
-        .map_err(Into::into)
+    let mut conn = pool.acquire().await?;
+    let rows: Vec<RawCandidate> =
+        bulk::json_rows(&mut conn, CANDIDATES_SQLITE, CANDIDATES_POSTGRES).await?;
+    Ok(rows
+        .into_iter()
+        .map(
+            |(id, name, first, last, first_season, latest_season, school_id, school_name)| {
+                let search: Vec<char> = name.to_lowercase().chars().collect();
+                let counts = char_counts(&search);
+                let person = Person {
+                    id,
+                    name,
+                    first_season,
+                    latest_season,
+                    school_id,
+                    school: school_name.map(|name| School { name }),
+                    total_results: 0,
+                };
+                Candidate {
+                    person,
+                    first,
+                    last,
+                    search,
+                    counts,
+                }
+            },
+        )
+        .collect())
 }
 
 pub(super) async fn totals(
@@ -151,41 +204,61 @@ fn pairs(group: &[usize]) -> impl Iterator<Item = (usize, usize)> + '_ {
     })
 }
 
-// Names are at most 65 characters. SequenceMatcher's popular-element heuristic
-// only applies to strings of length 200 or greater.
-pub(super) fn matching_ratio(left: &[char], right: &[char]) -> f64 {
+#[derive(Default)]
+struct MatchScratch {
+    remaining: Vec<(usize, usize, usize, usize)>,
+    runs: Vec<usize>,
+    previous: Vec<usize>,
+}
+
+fn matching_ratio_with_scratch(left: &[char], right: &[char], scratch: &mut MatchScratch) -> f64 {
     if left.is_empty() && right.is_empty() {
         return 1.0;
     }
     let mut matches = 0;
-    let mut remaining = vec![(0, left.len(), 0, right.len())];
-    let mut runs = vec![0; right.len() + 1];
-    let mut previous = runs.clone();
-    while let Some((lo, hi, start, end)) = remaining.pop() {
+    scratch.remaining.clear();
+    scratch.remaining.push((0, left.len(), 0, right.len()));
+    let needed = right.len() + 1;
+    if scratch.runs.len() < needed {
+        scratch.runs.resize(needed, 0);
+        scratch.previous.resize(needed, 0);
+    }
+    while let Some((lo, hi, start, end)) = scratch.remaining.pop() {
         let (mut a, mut b, mut best) = (lo, start, 0);
-        previous[start..=end].fill(0);
-        runs[start] = 0;
+        scratch.previous[start..=end].fill(0);
+        scratch.runs[start] = 0;
         for (i, ch) in left.iter().enumerate().take(hi).skip(lo) {
             for (j, other) in right.iter().enumerate().take(end).skip(start) {
-                let run = if ch == other { previous[j] + 1 } else { 0 };
-                runs[j + 1] = run;
+                let run = if ch == other {
+                    scratch.previous[j] + 1
+                } else {
+                    0
+                };
+                scratch.runs[j + 1] = run;
                 if run > best {
                     (a, b, best) = (i + 1 - run, j + 1 - run, run);
                 }
             }
-            std::mem::swap(&mut runs, &mut previous);
+            std::mem::swap(&mut scratch.runs, &mut scratch.previous);
         }
         if best > 0 {
             matches += best;
             if lo < a && start < b {
-                remaining.push((lo, a, start, b));
+                scratch.remaining.push((lo, a, start, b));
             }
             if a + best < hi && b + best < end {
-                remaining.push((a + best, hi, b + best, end));
+                scratch.remaining.push((a + best, hi, b + best, end));
             }
         }
     }
     2.0 * matches as f64 / (left.len() + right.len()) as f64
+}
+
+// Names are at most 65 characters. SequenceMatcher's popular-element heuristic
+// only applies to strings of length 200 or greater.
+pub(super) fn matching_ratio(left: &[char], right: &[char]) -> f64 {
+    let mut scratch = MatchScratch::default();
+    matching_ratio_with_scratch(left, right, &mut scratch)
 }
 
 fn candidate_pairs(candidates: &[Candidate]) -> Vec<(usize, usize, f64)> {
@@ -195,6 +268,7 @@ fn candidate_pairs(candidates: &[Candidate]) -> Vec<(usize, usize, f64)> {
         .iter()
         .flat_map(|group| pairs(group).map(|(one, two)| (one, two, 1.0)))
         .collect::<Vec<_>>();
+    let mut scratch = MatchScratch::default();
     for (one, two) in initials
         .iter()
         .filter(|group| group.len() <= 100)
@@ -205,7 +279,14 @@ fn candidate_pairs(candidates: &[Candidate]) -> Vec<(usize, usize, f64)> {
         if a.first == b.first && a.last == b.last {
             continue;
         }
-        let ratio = matching_ratio(&a.search, &b.search);
+        let total_len = a.search.len() + b.search.len();
+        if 8 * a.search.len().min(b.search.len()) < 3 * total_len {
+            continue;
+        }
+        if 8 * upper_bound_matches(&a.counts, &b.counts) < 3 * total_len {
+            continue;
+        }
+        let ratio = matching_ratio_with_scratch(&a.search, &b.search, &mut scratch);
         if ratio >= 0.75 {
             eligible.push((one, two, ratio));
         }
@@ -372,7 +453,7 @@ async fn page(state: &AppState, request: Request) -> Result<Response, ApiError> 
         return Err(ApiError::Serialization);
     };
     let frame = web::base_context(state, &user, uri);
-    let html = web::render(
+    let html = web::render_direct(
         "admin/merge_suggestions.html",
         context! {suggestions=>suggestions.as_ref(),cached,messages=>&messages,..frame},
     )

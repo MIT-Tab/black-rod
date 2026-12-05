@@ -174,7 +174,7 @@ async fn render(state: &AppState) -> Result<String, ApiError> {
             speakers,
         });
     }
-    web::render(
+    web::render_direct(
         "tournaments/recent_results_widget.html",
         context! {
             has_results => !tournaments.is_empty(), tournaments,

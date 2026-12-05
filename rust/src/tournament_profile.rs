@@ -125,36 +125,81 @@ pub(crate) async fn videos(
         .bind(participant)
         .fetch_all(&mut *conn)
         .await?;
-    let mut videos = Vec::new();
-    let mut people = HashMap::new();
+    if rows.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut debater_ids = Vec::with_capacity(rows.len() * 4);
+    let mut video_ids = Vec::with_capacity(rows.len());
+    for row in &rows {
+        video_ids.push(row.try_get::<i64, _>("id")?);
+        for col in ["pm_id", "mg_id", "lo_id", "mo_id"] {
+            debater_ids.push(row.try_get::<i64, _>(col)?);
+        }
+    }
+    debater_ids.sort_unstable();
+    debater_ids.dedup();
+    let mut people = HashMap::with_capacity(debater_ids.len());
+    for chunk in debater_ids.chunks(200) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("${i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let query = format!(
+            "SELECT {DEBATER_COLUMNS}, {SCHOOL_COLUMNS} FROM core_debater d
+            LEFT JOIN core_school s ON s.id = d.school_id WHERE d.id IN ({placeholders})"
+        );
+        let mut statement = sqlx::query(AssertSqlSafe(query));
+        for id in chunk {
+            statement = statement.bind(id);
+        }
+        for row in statement.fetch_all(&mut *conn).await? {
+            let id: i64 = row.try_get("id")?;
+            people.insert(id, debater(&row, origin)?);
+        }
+    }
+    let order = if origin.is_empty() { "ti.id" } else { "t.id" };
+    let mut tags_by_video: HashMap<i64, Vec<String>> = HashMap::with_capacity(video_ids.len());
+    for chunk in video_ids.chunks(200) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("${i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let query = format!(
+            "SELECT CAST(ti.object_id AS BIGINT) AS video_id, t.name
+            FROM taggit_tag t JOIN taggit_taggeditem ti ON ti.tag_id = t.id
+            JOIN django_content_type ct ON ct.id = ti.content_type_id
+            WHERE ct.app_label = 'core' AND ct.model = 'video' AND ti.object_id IN ({placeholders})
+            ORDER BY ti.object_id, {order}"
+        );
+        let mut statement = sqlx::query(AssertSqlSafe(query));
+        for id in chunk {
+            statement = statement.bind(id);
+        }
+        for row in statement.fetch_all(&mut *conn).await? {
+            tags_by_video
+                .entry(row.try_get("video_id")?)
+                .or_default()
+                .push(row.try_get("name")?);
+        }
+    }
+    let mut videos = Vec::with_capacity(rows.len());
     for row in rows {
         let id: i64 = row.try_get("id")?;
         let round: i64 = row.try_get("round")?;
         let permissions: i64 = row.try_get("permissions")?;
         let (round_label, permission_label) = labels(round, permissions);
-        let mut participants = serde_json::Map::new();
-        for role in ["pm", "mg", "lo", "mo"] {
-            let id: i64 = row.try_get(format!("{role}_id").as_str())?;
-            let person = match people.entry(id) {
-                std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
-                std::collections::hash_map::Entry::Vacant(entry) => {
-                    entry.insert(debater_by_id(&mut *conn, id, origin).await?)
-                }
-            };
-            participants.insert(role.into(), person.clone());
+        let mut participants = serde_json::Map::with_capacity(4);
+        for (role, col) in [
+            ("pm", "pm_id"),
+            ("mg", "mg_id"),
+            ("lo", "lo_id"),
+            ("mo", "mo_id"),
+        ] {
+            let person_id: i64 = row.try_get(col)?;
+            let person = people.get(&person_id).cloned().ok_or(ApiError::Database)?;
+            participants.insert(role.into(), person);
         }
-        let order = if origin.is_empty() { "ti.id" } else { "t.id" };
-        let query = format!(
-            "
-            SELECT t.name FROM taggit_tag t JOIN taggit_taggeditem ti ON ti.tag_id = t.id
-            JOIN django_content_type ct ON ct.id = ti.content_type_id
-            WHERE ct.app_label = 'core' AND ct.model = 'video' AND ti.object_id = $1
-            ORDER BY {order}"
-        );
-        let tags = sqlx::query_scalar::<_, String>(AssertSqlSafe(query))
-            .bind(id)
-            .fetch_all(&mut *conn)
-            .await?;
+        let tags = tags_by_video.remove(&id).unwrap_or_default();
         videos.push(json!({
             "id": id, "round": round_label, "round_code": round,
             "link": row.try_get::<&str, _>("link")?,
@@ -190,6 +235,14 @@ async fn team_awards(
         .bind(tournament.id)
         .fetch_all(&mut *conn)
         .await?;
+    let mut team_ids: Vec<i64> = rows
+        .iter()
+        .map(|row| row.try_get("team_id"))
+        .collect::<Result<_, _>>()?;
+    team_ids.sort_unstable();
+    team_ids.dedup();
+    let all_members = crate::team_profile::members_for(&mut *conn, &team_ids, origin).await?;
+    let empty_members = Vec::new();
     let mut varsity_ids = HashSet::new();
     let mut varsity = Vec::new();
     let mut novice = Vec::new();
@@ -199,12 +252,12 @@ async fn team_awards(
         if division == 0 && varsity_ids.contains(&team_id) {
             continue;
         }
-        let people = members(&mut *conn, team_id, origin).await?;
+        let people = all_members.get(&team_id).unwrap_or(&empty_members);
         let team = Team::new(
             team_id,
             row.try_get("team_name")?,
-            hybrid(&people),
-            &people,
+            hybrid(people),
+            people,
             origin,
         );
         let place: i64 = row.try_get("place")?;
@@ -514,21 +567,30 @@ async fn html(
     };
     let ctx = crate::web::base_context(state, user, uri);
     let specific = minijinja::context! {
-        object => tournament, perms, buttons, recipients, varsity_team_results, novice_team_results,
-        varsity_speaker_results, novice_speaker_results, videos => metadata,
-        archive_available, tab_cards_search_enabled, tab_cards_available => !teams.is_empty(), teams, messages,
+        object => tournament,
+        perms,
+        buttons => crate::web::from_json_slice(&buttons),
+        recipients => crate::web::from_json_slice(&recipients),
+        varsity_team_results => crate::web::from_json_slice(&varsity_team_results),
+        novice_team_results => crate::web::from_json_slice(&novice_team_results),
+        varsity_speaker_results => crate::web::from_json_slice(&varsity_speaker_results),
+        novice_speaker_results => crate::web::from_json_slice(&novice_speaker_results),
+        videos => crate::web::from_json_slice(&metadata),
+        archive_available, tab_cards_search_enabled, tab_cards_available => !teams.is_empty(),
+        teams => crate::web::from_json_slice(&teams),
+        messages,
     };
-    let (template, bindings) = match editing {
-        Some(form) => (
+    let rendered = match editing {
+        Some(form) => crate::web::render(
             "tournaments/update.html",
             minijinja::context! {..form,..specific,..ctx},
         ),
-        None => (
+        None => crate::web::render_direct(
             "tournaments/detail.html",
             minijinja::context! {..specific,..ctx},
         ),
     };
-    crate::web::render(template, bindings).map_err(|error| {
+    rendered.map_err(|error| {
         eprintln!("Tournament template failed: {error}");
         ApiError::Serialization
     })

@@ -112,20 +112,25 @@ async fn load(
         WHERE t.host_id = $1 ORDER BY t.date DESC LIMIT $2
     "
     );
-    let tournaments = sqlx::query(AssertSqlSafe(query))
-        .bind(id)
-        .bind(max.unwrap_or(i64::MAX))
-        .fetch_all(&state.pool)
-        .await?
+    let (tournament_rows, history, members, mut breakdowns) = tokio::try_join!(
+        async {
+            Ok::<_, ApiError>(
+                sqlx::query(AssertSqlSafe(query))
+                    .bind(id)
+                    .bind(max.unwrap_or(i64::MAX))
+                    .fetch_all(&state.pool)
+                    .await?,
+            )
+        },
+        async { Ok::<_, ApiError>(history(&state.pool, &school, origin, max).await?) },
+        async { Ok::<_, ApiError>(members(&state.pool, &school, origin, season).await?) },
+        coty_breakdowns(&state.pool, season, origin, Some(id), !path.is_empty()),
+    )?;
+    let tournaments = tournament_rows
         .iter()
         .map(|row| Tournament::from_row(row, origin))
         .collect::<Result<Vec<_>, _>>()?;
-    let history = history(&state.pool, &school, origin, max).await?;
-    let members = members(&state.pool, &school, origin, season).await?;
-    let breakdown = coty_breakdowns(&state.pool, season, origin, Some(id), !path.is_empty())
-        .await?
-        .remove(&id)
-        .unwrap_or_default();
+    let breakdown = breakdowns.remove(&id).unwrap_or_default();
     let label = season_display(season);
     Ok(json!({
         "school": school,
@@ -284,19 +289,21 @@ pub(crate) async fn render_page(
         .map(|value| value.as_ref())
         .unwrap_or("members");
     let common = crate::web::base_context(state, &user, uri);
-    let props = context! { current_season => raw, default, buttons, debaters, quals,
-    object => &loaded["school"], cotys => &loaded["coty_history"],
-    tournaments => &loaded["hosted_tournaments"] };
-    let template = if editing.is_some() {
-        "schools/update.html"
-    } else {
-        "schools/detail.html"
+    let quals_val: Vec<_> = quals.into_iter().map(crate::web::from_json).collect();
+    let props = context! {
+        current_season => raw, default,
+        buttons => crate::web::from_json_slice(&buttons),
+        debaters => crate::web::from_json_slice(&debaters),
+        quals => quals_val,
+        object => crate::web::from_json(&loaded["school"]),
+        cotys => crate::web::from_json(&loaded["coty_history"]),
+        tournaments => crate::web::from_json(&loaded["hosted_tournaments"]),
     };
-    let bindings = match editing {
-        Some(form) => context! {..form,..props,..common},
-        None => context! {..props,..common},
+    let rendered = match editing {
+        Some(form) => crate::web::render("schools/update.html", context! {..form,..props,..common}),
+        None => crate::web::render_direct("schools/detail.html", context! {..props,..common}),
     };
-    match crate::web::render(template, bindings) {
+    match rendered {
         Ok(html) => ([(header::VARY, "Cookie")], Html(html)).into_response(),
         Err(error) => {
             eprintln!("School template failed: {error}");

@@ -2,6 +2,7 @@ mod account;
 mod admin;
 mod agent;
 mod autocomplete;
+mod bulk;
 mod cache;
 mod commands;
 pub use commands::HELP as COMMAND_HELP;
@@ -129,6 +130,8 @@ struct WatchedWebpack {
     bundles: std::sync::RwLock<Arc<Vec<String>>>,
 }
 
+type HomeHtmlKey = (uuid::Uuid, i32, String, &'static str, Arc<Vec<String>>);
+
 #[derive(Clone)]
 pub struct AppState {
     pool: AnyPool,
@@ -156,9 +159,11 @@ pub struct AppState {
     cache_lifetime: Duration,
     import_cache: tournament_import::source::Cache,
     standings: Cache<(uuid::Uuid, String, i32), Arc<standings::Boards>>,
+    standings_json: Cache<(uuid::Uuid, String, String), Bytes>,
     replay: Cache<(uuid::Uuid, String, i32), Arc<replay::Replay>>,
     home: Cache<(uuid::Uuid, i32), Arc<standings::Boards>>,
-    stats: Cache<(), Arc<serde_json::Value>>,
+    home_html: Cache<HomeHtmlKey, Arc<str>>,
+    stats: Cache<(), Arc<stats::CachedStats>>,
     recent_results: Cache<(), Arc<String>>,
     search_marker: Option<Arc<str>>,
     search: Cache<search::SearchGeneration, Arc<search::SearchIndex>>,
@@ -223,6 +228,11 @@ impl AppState {
                 .time_to_live(lifetime)
                 .max_capacity(24)
                 .build(),
+            home_html: Cache::builder()
+                .time_to_live(lifetime)
+                .weigher(|_, html: &Arc<str>| u32::try_from(html.len()).unwrap_or(u32::MAX))
+                .max_capacity(16 * 1024 * 1024)
+                .build(),
             replay: Cache::builder()
                 .time_to_live(lifetime)
                 .max_capacity(12)
@@ -230,6 +240,11 @@ impl AppState {
             standings: Cache::builder()
                 .time_to_live(lifetime)
                 .max_capacity(24)
+                .build(),
+            standings_json: Cache::builder()
+                .time_to_live(lifetime)
+                .weigher(|_, body: &Bytes| u32::try_from(body.len()).unwrap_or(u32::MAX))
+                .max_capacity(32 * 1024 * 1024)
                 .build(),
             public_json: Cache::builder()
                 .expire_after(cache::BodyExpiry)

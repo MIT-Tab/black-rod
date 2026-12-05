@@ -140,6 +140,34 @@ impl Compact {
             }
         }
     }
+
+    fn visit_sparse(
+        &self,
+        vertex: usize,
+        hop: usize,
+        visited: &mut [usize; 4],
+        minimum: usize,
+        counts: &mut [Vec<u64>; 3],
+        touched: &mut [Vec<usize>; 3],
+    ) {
+        for &next in &self.edges[vertex] {
+            if visited[..hop].contains(&next) {
+                continue;
+            }
+            if hop >= 2 && next >= minimum {
+                let slot = hop - 2;
+                let entry = &mut counts[slot][next];
+                if *entry == 0 {
+                    touched[slot].push(next);
+                }
+                *entry += 1;
+            }
+            if hop < 4 {
+                visited[hop] = next;
+                self.visit_sparse(next, hop + 1, visited, minimum, counts, touched);
+            }
+        }
+    }
 }
 
 type Ranked = (Reverse<u64>, i64, i64);
@@ -156,47 +184,157 @@ fn rank_leader(ranking: &mut BinaryHeap<Ranked>, count: u64, left: i64, right: i
 
 fn calculate(people: People, graph: Graph) -> Result<String, ApiError> {
     let compact = Compact::new(&graph);
-    let mut diameter = 0;
-    let mut furthest = Vec::new();
+    let n = compact.ids.len();
+    let workers = if n >= 64 {
+        std::thread::available_parallelism()
+            .map(|count| count.get().min(16))
+            .unwrap_or(1)
+    } else {
+        1
+    };
+    let next_source = std::sync::atomic::AtomicUsize::new(0);
+    type WorkerPartial = (
+        usize,
+        Vec<(i64, i64)>,
+        [BinaryHeap<Ranked>; 6],
+        [BinaryHeap<Ranked>; 3],
+    );
+    let partials: Vec<WorkerPartial> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                let compact = &compact;
+                let next_source = &next_source;
+                scope.spawn(move || {
+                    let mut diameter = 0_usize;
+                    let mut furthest: Vec<(i64, i64)> = Vec::new();
+                    let mut reach: [BinaryHeap<Ranked>; 6] =
+                        std::array::from_fn(|_| BinaryHeap::new());
+                    let mut interconnected: [BinaryHeap<Ranked>; 3] =
+                        std::array::from_fn(|_| BinaryHeap::new());
+                    let mut seen = vec![0_u32; n];
+                    let mut stamp = 0_u32;
+                    let mut frontier: Vec<usize> = Vec::with_capacity(256);
+                    let mut next_frontier: Vec<usize> = Vec::with_capacity(256);
+                    let mut counts: [Vec<u64>; 3] = std::array::from_fn(|_| vec![0; n]);
+                    let mut touched: [Vec<usize>; 3] = std::array::from_fn(|_| Vec::new());
+
+                    loop {
+                        let start = next_source.fetch_add(32, Ordering::Relaxed);
+                        if start >= n {
+                            break;
+                        }
+                        let end = (start + 32).min(n);
+                        for source in start..end {
+                            let id = compact.ids[source];
+                            if compact.edges[source].is_empty() {
+                                continue;
+                            }
+                            stamp = stamp.wrapping_add(1);
+                            if stamp == 0 {
+                                seen.fill(0);
+                                stamp = 1;
+                            }
+                            seen[source] = stamp;
+                            frontier.clear();
+                            frontier.push(source);
+                            let mut depth = 0_usize;
+                            let mut cumulative = 0_u64;
+                            while !frontier.is_empty() {
+                                next_frontier.clear();
+                                for &vertex in &frontier {
+                                    for &neighbor in &compact.edges[vertex] {
+                                        if seen[neighbor] != stamp {
+                                            seen[neighbor] = stamp;
+                                            next_frontier.push(neighbor);
+                                        }
+                                    }
+                                }
+                                if next_frontier.is_empty() {
+                                    break;
+                                }
+                                depth += 1;
+                                cumulative += next_frontier.len() as u64;
+                                if depth <= 6 {
+                                    rank_leader(&mut reach[depth - 1], cumulative, id, 0, 3);
+                                }
+                                std::mem::swap(&mut frontier, &mut next_frontier);
+                            }
+                            for slot in reach.iter_mut().skip(depth) {
+                                rank_leader(slot, cumulative, id, 0, 3);
+                            }
+                            if depth > 0 && depth >= diameter {
+                                if depth > diameter {
+                                    diameter = depth;
+                                    furthest.clear();
+                                }
+                                for &index in &frontier {
+                                    let target_id = compact.ids[index];
+                                    if target_id > id {
+                                        furthest.push((id, target_id));
+                                    }
+                                }
+                            }
+                            let mut visited = [source; 4];
+                            compact.visit_sparse(
+                                source,
+                                1,
+                                &mut visited,
+                                source + 1,
+                                &mut counts,
+                                &mut touched,
+                            );
+                            for slot in 0..3 {
+                                for target in touched[slot].drain(..) {
+                                    let count = counts[slot][target];
+                                    counts[slot][target] = 0;
+                                    rank_leader(
+                                        &mut interconnected[slot],
+                                        count,
+                                        id,
+                                        compact.ids[target],
+                                        5,
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    (diameter, furthest, reach, interconnected)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("partnership stats worker"))
+            .collect()
+    });
+
+    let mut diameter = 0_usize;
+    let mut furthest_ids: Vec<(i64, i64)> = Vec::new();
     let mut reach: [BinaryHeap<Ranked>; 6] = std::array::from_fn(|_| BinaryHeap::new());
     let mut interconnected: [BinaryHeap<Ranked>; 3] = std::array::from_fn(|_| BinaryHeap::new());
-    for (source, &id) in compact.ids.iter().enumerate() {
-        let layers = compact.distances(source);
-        if let Some(last) = layers.last()
-            && layers.len() >= diameter
-        {
-            if layers.len() > diameter {
-                diameter = layers.len();
-                furthest.clear();
+    for (local_diameter, local_furthest, local_reach, local_interconnected) in partials {
+        if local_diameter > diameter {
+            diameter = local_diameter;
+            furthest_ids = local_furthest;
+        } else if local_diameter == diameter {
+            furthest_ids.extend(local_furthest);
+        }
+        for (slot, heap) in local_reach.into_iter().enumerate() {
+            for (Reverse(count), left, right) in heap {
+                rank_leader(&mut reach[slot], count, left, right, 3);
             }
-            let mut last = last
-                .iter()
-                .map(|&index| compact.ids[index])
-                .filter(|end| *end > id)
-                .collect::<Vec<_>>();
-            last.sort_unstable();
-            furthest.extend(
-                last.into_iter()
-                    .map(|end| (&people.profiles[&id], &people.profiles[&end])),
-            );
         }
-        let mut count = 0;
-        for (distance, ranking) in reach.iter_mut().enumerate() {
-            count += layers.get(distance).map_or(0, Vec::len) as u64;
-            rank_leader(ranking, count, id, 0, 3);
-        }
-        for (length, counts) in compact.path_counts(source, true).into_iter().enumerate() {
-            for (target, count) in counts.into_iter().enumerate() {
-                rank_leader(
-                    &mut interconnected[length],
-                    count,
-                    id,
-                    compact.ids[target],
-                    5,
-                );
+        for (slot, heap) in local_interconnected.into_iter().enumerate() {
+            for (Reverse(count), left, right) in heap {
+                rank_leader(&mut interconnected[slot], count, left, right, 5);
             }
         }
     }
+    furthest_ids.sort_unstable();
+    let furthest = furthest_ids
+        .into_iter()
+        .map(|(a, b)| (&people.profiles[&a], &people.profiles[&b]))
+        .collect::<Vec<_>>();
     let reach = reach.map(|ranking| {
         ranking
             .into_sorted_vec()
@@ -211,7 +349,7 @@ fn calculate(people: People, graph: Graph) -> Result<String, ApiError> {
             .map(|(Reverse(count), a, b)| (&people.profiles[&a], &people.profiles[&b], count))
             .collect::<Vec<_>>()
     });
-    web::render("debaters/_partnership_stats_results.html",context!{
+    web::render_direct("debaters/_partnership_stats_results.html",context!{
         diameter,furthest_pairs=>furthest,reach_leaders=>reach,interconnection_leaders=>interconnected,
     }).map_err(|error|{
         eprintln!("Partnership statistics template failed: {error}");

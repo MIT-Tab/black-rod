@@ -215,11 +215,14 @@ async fn lookup(
                     .map(|column| format!("LOWER({column}) LIKE LOWER({term}) ESCAPE '!'")),
             );
             if matches!(resource, Kind::Team) {
-                alternatives.push(format!("EXISTS (
-                    SELECT 1 FROM core_team_debaters td JOIN core_debater d ON d.id = td.debater_id
-                    LEFT JOIN core_school s ON s.id = d.school_id WHERE td.team_id = x.id AND
-                    (LOWER(d.first_name) LIKE LOWER({term}) ESCAPE '!' OR LOWER(d.last_name) LIKE LOWER({term}) ESCAPE '!'
-                     OR LOWER(s.name) LIKE LOWER({term}) ESCAPE '!')
+                alternatives.push(format!("x.id IN (
+                    SELECT td.team_id FROM core_team_debaters td
+                    WHERE td.debater_id IN (
+                        SELECT d.id FROM core_debater d
+                        WHERE LOWER(d.first_name) LIKE LOWER({term}) ESCAPE '!'
+                           OR LOWER(d.last_name) LIKE LOWER({term}) ESCAPE '!'
+                           OR d.school_id IN (SELECT s.id FROM core_school s WHERE LOWER(s.name) LIKE LOWER({term}) ESCAPE '!')
+                    )
                 )"));
             }
         }
