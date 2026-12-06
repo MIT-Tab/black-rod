@@ -215,3 +215,91 @@ fn rarity_rises_with_time_away_and_drops_with_achievements_and_attendance() {
     assert!(historical_discount > 0.0);
     assert!(historical_discount < recent_discount / 2.0);
 }
+
+#[tokio::test]
+async fn tournament_award_clues_use_recent_results_and_match_speaks_by_tournament() {
+    use sqlx::Connection;
+
+    sqlx::any::install_default_drivers();
+    let mut conn = AnyConnection::connect("sqlite::memory:").await.unwrap();
+    for sql in [
+        "CREATE TABLE core_tournament (id BIGINT, season TEXT, date TEXT, host_id BIGINT, qual_type BIGINT)",
+        "CREATE TABLE core_team (id BIGINT, synthetic BOOLEAN)",
+        "CREATE TABLE core_teamresult (team_id BIGINT, place BIGINT, type_of_place BIGINT, tournament_id BIGINT)",
+        "CREATE TABLE core_speakerresult (debater_id BIGINT, place BIGINT, type_of_place BIGINT, tie BOOLEAN, tournament_id BIGINT)",
+        "INSERT INTO core_tournament VALUES (1, '2026', '2026-09-11', NULL, 0), (2, '2026', '2026-10-09', NULL, 0), (3, '2022', '2023-04-14', NULL, 0)",
+        "INSERT INTO core_team VALUES (1, FALSE), (2, FALSE), (3, FALSE), (4, FALSE), (6, FALSE)",
+        "INSERT INTO core_teamresult VALUES (1, 2, 1, 1), (1, 8, 1, 1), (2, 6, 1, 1), (3, 9, 1, 2), (3, 1, 1, 3), (4, -1, 1, 1), (6, 1, 0, 2)",
+        "INSERT INTO core_speakerresult VALUES (5, 11, 0, TRUE, 1), (2, 2, 0, TRUE, 2), (3, 10, 1, FALSE, 2), (3, 1, 1, FALSE, 3), (4, 1, 1, FALSE, 1)",
+    ] {
+        sqlx::query(sql).execute(&mut conn).await.unwrap();
+    }
+    let mut catalog = Catalog {
+        aliases: (1..=4)
+            .map(|id| (id, format!("d{id}")))
+            .chain([(5, "d1".to_owned()), (6, "d6".to_owned())])
+            .collect(),
+        progress: [TOP_SPEAKER_TEAM_ROUND, TOURNAMENT_WIN, RECENT_TOP_SPEAKER]
+            .into_iter()
+            .map(|key| (key.into(), HashMap::new()))
+            .collect(),
+        ..Default::default()
+    };
+    let mut history = History {
+        careers: catalog
+            .aliases
+            .values()
+            .map(|person| (person.clone(), Career::default()))
+            .collect(),
+        teams: [1, 2, 3, 4, 6]
+            .into_iter()
+            .map(|id| (id, vec![id]))
+            .collect(),
+        ..Default::default()
+    };
+    let date = "2026-12-02";
+    let recent_results_start = "2023-12-02".parse().unwrap();
+    team_results(
+        &mut conn,
+        date,
+        recent_results_start,
+        &mut catalog,
+        &mut history,
+    )
+    .await
+    .unwrap();
+    speaker_results(
+        &mut conn,
+        date,
+        recent_results_start,
+        "2023-08-01".parse().unwrap(),
+        &mut catalog,
+        &mut history,
+    )
+    .await
+    .unwrap();
+
+    for cutoff in [2, 4, 8, 16] {
+        let clue = &catalog.clues[&format!("{TOP_SPEAKER_TEAM_ROUND}:{cutoff}")];
+        assert_eq!(clue.topic, TOP_SPEAKER_TEAM_ROUND);
+        assert!(matches!(clue.occurrences["d1"], Occurrences::One(1)));
+        assert!(!clue.people.contains("d2"));
+        assert_eq!(clue.people.contains("d3"), cutoff == 16);
+        assert!(!clue.people.contains("d4"));
+    }
+    assert_eq!(catalog.progress[TOP_SPEAKER_TEAM_ROUND]["d3"], -9);
+    assert_eq!(
+        catalog.clues[TOURNAMENT_WIN].people,
+        HashSet::from(["d6".into()])
+    );
+    assert_eq!(catalog.progress[TOURNAMENT_WIN]["d3"], -9);
+    assert_eq!(
+        catalog.clues[RECENT_TOP_SPEAKER].people,
+        HashSet::from(["d2".into(), "d4".into()])
+    );
+    assert_eq!(
+        catalog.clues[RECENT_TOP_SPEAKER].topic,
+        catalog.clues["top_speaker"].topic
+    );
+    assert_eq!(catalog.progress[RECENT_TOP_SPEAKER]["d3"], -10);
+}

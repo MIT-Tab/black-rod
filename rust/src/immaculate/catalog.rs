@@ -31,6 +31,15 @@ const TOP_CUTOFFS: [(i64, &str); 4] = [
     (4, "Semis or better"),
     (8, "Quarters or better"),
 ];
+const TOP_SPEAKER_TEAM_ROUNDS: [(i64, &str); 4] = [
+    (2, "finals"),
+    (4, "semifinals"),
+    (8, "quarterfinals"),
+    (16, "octofinals"),
+];
+pub(super) const TOP_SPEAKER_TEAM_ROUND: &str = "top_speaker_team_round";
+pub(super) const TOURNAMENT_WIN: &str = "tournament_win";
+pub(super) const RECENT_TOP_SPEAKER: &str = "recent_top_speaker";
 const EVENT_TYPES: &[(i64, &str)] = &[
     (7, "Pro-Am"),
     (13, "Pro-Am"),
@@ -336,6 +345,7 @@ struct Career {
     varsity_seasons: HashSet<i64>,
     speaker_seasons: HashSet<i64>,
     finalist_seasons: HashSet<i64>,
+    team_places: HashMap<i64, i64>,
     semifinal_hosts_by_season: HashMap<i32, HashSet<i64>>,
     placed_partners: HashSet<String>,
     partner_schools: HashSet<i64>,
@@ -619,6 +629,7 @@ fn placements(catalog: &mut Catalog, schools: &HashMap<i64, String>, person: &st
 async fn team_results(
     conn: &mut AnyConnection,
     date: &str,
+    recent_results_start: NaiveDate,
     catalog: &mut Catalog,
     history: &mut History,
 ) -> Result<(), ApiError> {
@@ -711,6 +722,24 @@ async fn team_results(
             if !placing {
                 continue;
             }
+            career
+                .team_places
+                .entry(event.id)
+                .and_modify(|place| *place = (*place).min(event.place))
+                .or_insert(event.place);
+            if event.day >= recent_results_start {
+                catalog.measure(TOURNAMENT_WIN, &person, -event.place);
+                if event.place == 1 {
+                    catalog.add_lazy(
+                        TOURNAMENT_WIN,
+                        || "Won a tournament in the last three years".to_owned(),
+                        None,
+                        &person,
+                        [event.id],
+                        None,
+                    );
+                }
+            }
             placements(catalog, &history.schools, &person, &event);
             if hybrid {
                 catalog.add_lazy(
@@ -750,9 +779,13 @@ async fn team_results(
 async fn speaker_results(
     conn: &mut AnyConnection,
     date: &str,
+    recent_results_start: NaiveDate,
+    team_round_start: NaiveDate,
     catalog: &mut Catalog,
     history: &mut History,
 ) -> Result<(), ApiError> {
+    let start_year = team_round_start.year();
+    let cutoff_label = format!("{start_year}–{:02}", (start_year + 1) % 100);
     type RawSpeakerResult = (i64, i64, i64, i64, i64, String, String, Option<i64>, i64);
     let rows: Vec<RawSpeakerResult> =
         bulk::json_rows_1(conn, SPEAKER_RESULTS_SQLITE, SPEAKER_RESULTS_POSTGRES, date).await?;
@@ -768,6 +801,39 @@ async fn speaker_results(
             .expect("profile has a career");
         career.tournament(&event, history.affiliations.get(&id).copied());
         let rank = (event.place - tie).max(1);
+        if event.day >= recent_results_start {
+            catalog.measure(RECENT_TOP_SPEAKER, &person, -rank);
+            if rank == 1 {
+                catalog.add_lazy(
+                    RECENT_TOP_SPEAKER,
+                    || "Won top speaker at a tournament in the last three years".to_owned(),
+                    Some("top_speaker"),
+                    &person,
+                    [event.id],
+                    None,
+                );
+            }
+        }
+        if rank <= 10
+            && event.day >= team_round_start
+            && let Some(&place) = career.team_places.get(&event.id)
+        {
+            catalog.measure(TOP_SPEAKER_TEAM_ROUND, &person, -place);
+            for (cutoff, round) in TOP_SPEAKER_TEAM_ROUNDS {
+                if place <= cutoff {
+                    catalog.add_lazy(
+                        &format!("{TOP_SPEAKER_TEAM_ROUND}:{cutoff}"),
+                        || format!(
+                            "Reached the {round} at a tournament where they were a top-10 speaker since {cutoff_label}"
+                        ),
+                        Some(TOP_SPEAKER_TEAM_ROUND),
+                        &person,
+                        [event.id],
+                        None,
+                    );
+                }
+            }
+        }
         if rank == 1 {
             career.winning_speaker_divisions.insert(event.division);
             career
@@ -1148,8 +1214,18 @@ pub(super) async fn load(
     let mut history = History::default();
     profiles(conn, &mut catalog, &mut history, end).await?;
     let day = date.to_string();
-    team_results(conn, &day, &mut catalog, &mut history).await?;
-    speaker_results(conn, &day, &mut catalog, &mut history).await?;
+    let recent_results_start = date.checked_sub_months(Months::new(36)).unwrap_or(date);
+    team_results(conn, &day, recent_results_start, &mut catalog, &mut history).await?;
+    let team_round_start = NaiveDate::from_ymd_opt(end - 3, 8, 1).unwrap_or(date);
+    speaker_results(
+        conn,
+        &day,
+        recent_results_start,
+        team_round_start,
+        &mut catalog,
+        &mut history,
+    )
+    .await?;
     standings(conn, end, &mut catalog, &mut history).await?;
     let raw_dates: Vec<(i64, String)> = bulk::json_rows_1(
         conn,
