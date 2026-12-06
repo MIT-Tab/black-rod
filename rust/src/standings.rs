@@ -31,6 +31,7 @@ pub(crate) async fn generation(state: &AppState) -> Option<uuid::Uuid> {
 pub(crate) async fn invalidate_native(state: &AppState) {
     state.home.invalidate_all();
     state.home_html.invalidate_all();
+    state.invalidate_page_html();
     state.standings.invalidate_all();
     state.standings_json.invalidate_all();
     state.replay.invalidate_all();

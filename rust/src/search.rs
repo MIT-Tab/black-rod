@@ -392,6 +392,7 @@ async fn local_generation(state: &AppState) -> Option<uuid::Uuid> {
 
 pub(crate) async fn invalidate(state: &AppState) -> bool {
     state.search.invalidate_all();
+    state.invalidate_page_html();
     if let Some(cache) = &state.memcached {
         if !cache.advance_generation(GENERATION).await {
             eprintln!("Could not invalidate the shared search index");

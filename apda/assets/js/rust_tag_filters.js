@@ -1,3 +1,5 @@
+import $ from "jquery";
+
 const selector = "select[data-rust-tag-url], select[data-rust-select-url]";
 
 async function initTagFilters(root = document) {

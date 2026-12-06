@@ -1,8 +1,8 @@
-mod protocol;
+pub(crate) mod protocol;
 
 use protocol::{
-    api_protocol, append_slash, private_responses, report_server_errors, security_headers,
-    validate_host,
+    api_protocol, append_slash, compression_and_timing, private_responses, public_page_cache,
+    report_server_errors, security_headers, static_cache_headers, validate_host,
 };
 pub(crate) use protocol::{
     limit, missing_route, protect_private_response, protected_api_path, public_api_path,
@@ -566,9 +566,14 @@ pub fn app(state: AppState) -> Router {
         )
         .nest_service(
             "/static",
-            tower_http::services::ServeDir::new(state.release_root.join("apda/assets")).fallback(
-                tower_http::services::ServeDir::new(state.release_root.join("rust/static/vendor")),
-            ),
+            Router::new()
+                .fallback_service(
+                    tower_http::services::ServeDir::new(state.release_root.join("apda/assets"))
+                        .fallback(tower_http::services::ServeDir::new(
+                            state.release_root.join("rust/static/vendor"),
+                        )),
+                )
+                .layer(axum::middleware::from_fn(static_cache_headers)),
         )
         .route(
             "/core/resources/tags_no_create",
@@ -681,6 +686,10 @@ pub fn app(state: AppState) -> Router {
         ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
+            public_page_cache,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
             crate::flash::middleware,
         ))
         .layer(axum::middleware::from_fn_with_state(
@@ -688,6 +697,7 @@ pub fn app(state: AppState) -> Router {
             validate_host,
         ))
         .layer(axum::middleware::from_fn(security_headers))
+        .layer(axum::middleware::from_fn(compression_and_timing))
         .with_state(state);
     let router = if sentry::Hub::current().client().is_some() {
         router.layer(axum::middleware::from_fn(report_server_errors))

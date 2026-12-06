@@ -1,6 +1,11 @@
 mod template_compat;
 
-use std::{fs, path::Path, sync::LazyLock};
+use std::{
+    collections::BTreeMap,
+    fs,
+    path::Path,
+    sync::{Arc, LazyLock},
+};
 
 use crate::standings::{self, View};
 use axum::{
@@ -817,31 +822,122 @@ static TEMPLATES: LazyLock<Result<Environment<'static>, minijinja::Error>> = Laz
                 },
             )
     });
+    environment.add_global(
+        "inline_theme_css",
+        include_str!("../../apda/assets/css/theme.css"),
+    );
+    environment.add_global(
+        "inline_theme_js",
+        include_str!("../../apda/assets/js/theme.js"),
+    );
     for (name, text) in VIEWS {
         environment.add_template_owned(*name, adapt_template(name, text))?;
     }
     Ok(environment)
 });
 
+const MAX_INLINE_CSS_BYTES: usize = 128 * 1024;
+
+#[derive(Clone, Default, PartialEq, Eq, Hash)]
+pub(crate) struct AssetBundles {
+    pub(crate) scripts: Vec<String>,
+    pub(crate) styles: Vec<String>,
+    pub(crate) inline_css: Option<Arc<str>>,
+    pub(crate) chunk_styles: BTreeMap<String, Vec<String>>,
+}
+
 pub(crate) fn bundles(
     path: &Path,
     production: bool,
-) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+) -> Result<AssetBundles, Box<dyn std::error::Error>> {
     let stats: Value = serde_json::from_slice(&fs::read(path)?)?;
     if production && stats["status"] != "done" {
         return Err("Production webpack assets have not finished building".into());
     }
-    let Some(main) = stats["chunks"]["main"].as_array() else {
+    let Some(chunks) = stats["chunks"].as_object() else {
+        return Err("Webpack stats has no chunks".into());
+    };
+    let Some(main) = chunks.get("main").and_then(Value::as_array) else {
         return Err("Webpack stats has no main chunk".into());
     };
-    Ok(main
+    let scripts: Vec<String> = main
         .iter()
         .filter_map(Value::as_str)
         .filter(|name| {
             name.ends_with(".js") && !name.ends_with(".hot-update.js") && !name.contains('/')
         })
         .map(|name| format!("/static/webpack_bundles/{name}"))
-        .collect())
+        .collect();
+    let main_css_names: Vec<&str> = main
+        .iter()
+        .filter_map(Value::as_str)
+        .filter(|name| name.ends_with(".css") && !name.contains('/'))
+        .collect();
+    let styles: Vec<String> = main_css_names
+        .iter()
+        .map(|name| format!("/static/webpack_bundles/{name}"))
+        .collect();
+    let mut chunk_styles = BTreeMap::new();
+    for (chunk_name, entries) in chunks {
+        if chunk_name == "main" {
+            continue;
+        }
+        let Some(entries) = entries.as_array() else {
+            continue;
+        };
+        let css_urls: Vec<String> = entries
+            .iter()
+            .filter_map(Value::as_str)
+            .filter(|name| name.ends_with(".css") && !name.contains('/'))
+            .map(|name| format!("/static/webpack_bundles/{name}"))
+            .collect();
+        if !css_urls.is_empty() {
+            chunk_styles.insert(chunk_name.clone(), css_urls);
+        }
+    }
+    let bundle_dir = path
+        .parent()
+        .map(|parent| parent.join("apda/assets/webpack_bundles"));
+    let inline_css = if !main_css_names.is_empty() {
+        let mut combined = String::new();
+        let mut ok = true;
+        for name in &main_css_names {
+            let disk_path = bundle_dir
+                .as_ref()
+                .map(|dir| dir.join(name))
+                .filter(|candidate| candidate.is_file())
+                .or_else(|| {
+                    stats["assets"][*name]["path"]
+                        .as_str()
+                        .map(std::path::PathBuf::from)
+                        .filter(|candidate| candidate.is_file())
+                });
+            let Some(disk_path) = disk_path else {
+                ok = false;
+                break;
+            };
+            let Ok(text) = fs::read_to_string(disk_path) else {
+                ok = false;
+                break;
+            };
+            if combined.len() + text.len() > MAX_INLINE_CSS_BYTES
+                || text.to_ascii_lowercase().contains("</style")
+            {
+                ok = false;
+                break;
+            }
+            combined.push_str(&text);
+        }
+        (ok && !combined.is_empty()).then(|| Arc::from(combined.as_str()))
+    } else {
+        None
+    };
+    Ok(AssetBundles {
+        scripts,
+        styles,
+        inline_css,
+        chunk_styles,
+    })
 }
 
 #[derive(Serialize)]
@@ -1010,10 +1106,11 @@ pub(crate) async fn show(
     } else {
         None
     };
+    let accepts_gzip = crate::routing::protocol::accepts_gzip(&headers);
     if let Some(key) = &cache_key
-        && let Some(html) = state.home_html.get(key).await
+        && let Some(cached) = state.home_html.get(key).await
     {
-        return ([(header::VARY, "Cookie")], Html(html.as_ref().to_owned())).into_response();
+        return cached.to_response(accepts_gzip, crate::CacheStatus::Hit);
     }
     let home = if is_home {
         let data = standings::cached_boards(&state, season, "", View::Home).await;
@@ -1043,7 +1140,10 @@ pub(crate) async fn show(
     let bindings = context! {
         request => context! { path, user, GET => query },
         left_menu,
-        bundles => bundles.as_ref(),
+        bundles => &bundles.scripts,
+        style_bundles => &bundles.styles,
+        inline_css => bundles.inline_css.as_deref(),
+        chunk_styles => &bundles.chunk_styles,
         seasons,
         current_season => season.to_string(),
         season_display => season_display(season),
@@ -1065,12 +1165,12 @@ pub(crate) async fn show(
     match rendered {
         Ok(html) => {
             if let Some(key) = cache_key {
-                state
-                    .home_html
-                    .insert(key, std::sync::Arc::from(html.as_str()))
-                    .await;
+                let cached = Arc::new(crate::CachedHtml::new(axum::body::Bytes::from(html)));
+                state.home_html.insert(key, cached.clone()).await;
+                cached.to_response(accepts_gzip, crate::CacheStatus::Miss)
+            } else {
+                ([(header::VARY, "Cookie")], Html(html)).into_response()
             }
-            ([(header::VARY, "Cookie")], Html(html)).into_response()
         }
         Err(error) => {
             eprintln!("Page template failed: {error}");
@@ -1088,10 +1188,14 @@ pub(crate) fn base_context(
     let query: std::collections::HashMap<_, _> =
         url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()).collect();
     let left_menu = menu(user, path);
+    let assets = state.bundles();
     context! {
         request => context! { path, user, GET => query },
         user,
-        bundles => state.bundles().as_ref(),
+        bundles => &assets.scripts,
+        style_bundles => &assets.styles,
+        inline_css => assets.inline_css.as_deref(),
+        chunk_styles => &assets.chunk_styles,
         left_menu,
         seasons => seasons(state.current_season),
     }

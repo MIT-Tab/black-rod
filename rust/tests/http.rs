@@ -522,3 +522,123 @@ async fn head_negotiates_the_same_public_api_representation_without_a_body() {
         );
     }
 }
+
+#[tokio::test]
+async fn static_bundles_get_immutable_cache_headers_and_gzip() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let root = sandbox.path();
+    let bundles_dir = root.join("apda/assets/webpack_bundles");
+    std::fs::create_dir_all(&bundles_dir).unwrap();
+    std::fs::create_dir_all(root.join("rust/static/vendor")).unwrap();
+    let sample_js = "console.log('apda standings');\n".repeat(120);
+    let sample_css = "body{color:#212529;background:#fff;}\n".repeat(40);
+    std::fs::write(bundles_dir.join("main-abc123.js"), &sample_js).unwrap();
+    std::fs::write(bundles_dir.join("main-abc123.css"), &sample_css).unwrap();
+    std::fs::write(root.join("apda/assets/favicon.ico"), b"ico").unwrap();
+    std::fs::write(
+        root.join("webpack-stats.json"),
+        r#"{"status":"done","chunks":{"main":["main-abc123.css","main-abc123.js"]},"assets":{}}"#,
+    )
+    .unwrap();
+
+    let state = AppState::new(fixture().await, 2026)
+        .with_release_root(root)
+        .with_webpack_stats(&root.join("webpack-stats.json"))
+        .unwrap();
+    let router = app(state);
+
+    let bundle_resp = router
+        .clone()
+        .oneshot(
+            Request::get("/static/webpack_bundles/main-abc123.js")
+                .header(header::HOST, "localhost")
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bundle_resp.status(), StatusCode::OK);
+    assert_eq!(
+        bundle_resp.headers()[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(bundle_resp.headers()[header::CONTENT_ENCODING], "gzip");
+    assert!(bundle_resp.headers().contains_key("server-timing"));
+    let compressed = bundle_resp.into_body().collect().await.unwrap().to_bytes();
+    assert!(compressed.len() < sample_js.len());
+
+    let static_resp = router
+        .clone()
+        .oneshot(
+            Request::get("/static/favicon.ico")
+                .header(header::HOST, "localhost")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(static_resp.status(), StatusCode::OK);
+    assert_eq!(
+        static_resp.headers()[header::CACHE_CONTROL],
+        "public, max-age=86400, stale-while-revalidate=604800"
+    );
+
+    // Public HTML page renders inline critical CSS, deferred JS, and Speculation Rules,
+    // and hits the anonymous HTML cache on repeat requests.
+    let first = router
+        .clone()
+        .oneshot(
+            Request::get("/games/")
+                .header(header::HOST, "localhost")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    assert!(
+        first.headers()["server-timing"]
+            .to_str()
+            .unwrap()
+            .contains("cache;desc=\"miss\"")
+    );
+    assert_eq!(
+        first.headers()[header::CACHE_CONTROL],
+        "public, max-age=30, s-maxage=300, stale-while-revalidate=600"
+    );
+    let html = String::from_utf8(
+        first
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("<style id=\"critical-css\">"));
+    assert!(html.contains("main-abc123.js\" defer>"));
+    assert!(html.contains("type=\"speculationrules\""));
+    assert!(!html.contains("code.jquery.com"));
+
+    let second = router
+        .clone()
+        .oneshot(
+            Request::get("/games/")
+                .header(header::HOST, "localhost")
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.status(), StatusCode::OK);
+    assert!(
+        second.headers()["server-timing"]
+            .to_str()
+            .unwrap()
+            .contains("cache;desc=\"hit\"")
+    );
+    assert_eq!(second.headers()[header::CONTENT_ENCODING], "gzip");
+}

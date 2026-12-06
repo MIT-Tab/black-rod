@@ -1,86 +1,103 @@
 const path = require("path");
-const webpack = require("webpack");
 const BundleTracker = require("webpack-bundle-tracker");
 // eslint-disable-next-line import/no-extraneous-dependencies
 const autoprefixer = require("autoprefixer");
 // eslint-disable-next-line import/no-extraneous-dependencies
+const CssMinimizerPlugin = require("css-minimizer-webpack-plugin");
+// eslint-disable-next-line import/no-extraneous-dependencies
+const MiniCssExtractPlugin = require("mini-css-extract-plugin");
+// eslint-disable-next-line import/no-extraneous-dependencies
 const sass = require("sass");
 
-module.exports = {
-  context: __dirname,
+module.exports = (env, argv = {}) => {
+  const isProduction = argv.mode === "production";
 
-  entry: "./apda/assets/js/index",
+  return {
+    context: __dirname,
 
-  output: {
-    path: path.resolve(__dirname, "apda/assets/webpack_bundles/"),
-    filename: "[name]-[contenthash].js",
-    clean: true,
-  },
+    entry: {
+      main: "./apda/assets/js/index",
+      "immaculate-grid": "./apda/assets/css/immaculate-grid.scss",
+      "tab-cards": "./apda/assets/css/tab-cards.scss",
+    },
 
-  plugins: [
-    new BundleTracker({
-      filename: process.env.WEBPACK_STATS_FILE || "webpack-stats.json",
-    }),
-    new webpack.ProvidePlugin({
-      $: "jquery",
-      jQuery: "jquery",
-    }),
-  ],
+    output: {
+      path: path.resolve(__dirname, "apda/assets/webpack_bundles/"),
+      publicPath: "/static/webpack_bundles/",
+      filename: "[name]-[contenthash].js",
+      chunkFilename: "[name]-[contenthash].js",
+      clean: true,
+    },
 
-  module: {
-    rules: [
-      {
-        test: /\.(woff2?|ttf|eot)$/,
-        type: "asset/resource",
-      },
-      {
-        test: /\.css$/,
-        use: ["style-loader", "css-loader"],
-      },
+    plugins: [
+      new BundleTracker({
+        filename: process.env.WEBPACK_STATS_FILE || "webpack-stats.json",
+      }),
+      new MiniCssExtractPlugin({
+        filename: "[name]-[contenthash].css",
+        chunkFilename: "[name]-[contenthash].css",
+      }),
+    ],
 
-      {
-        test: /\.scss$/,
-        use: [
-          "style-loader",
-          "css-loader",
-          {
-            loader: "postcss-loader",
-            options: {
-              postcssOptions: {
-                plugins: [autoprefixer],
+    optimization: {
+      minimizer: ["...", new CssMinimizerPlugin()],
+    },
+
+    module: {
+      rules: [
+        {
+          test: /\.(woff2?|ttf|eot)$/,
+          type: "asset/resource",
+        },
+        {
+          test: /\.css$/,
+          use: [MiniCssExtractPlugin.loader, "css-loader"],
+        },
+
+        {
+          test: /\.scss$/,
+          use: [
+            MiniCssExtractPlugin.loader,
+            "css-loader",
+            {
+              loader: "postcss-loader",
+              options: {
+                postcssOptions: {
+                  plugins: [autoprefixer],
+                },
               },
             },
-          },
-          {
-            loader: "sass-loader",
-            options: {
-              implementation: sass,
+            {
+              loader: "sass-loader",
+              options: {
+                implementation: sass,
+              },
             },
-          },
-        ],
-      },
-
-      {
-        test: /\.jsx?$/,
-        exclude: /node_modules/,
-        use: {
-          loader: "babel-loader",
-          options: { presets: ["@babel/preset-env"] },
+          ],
         },
+
+        {
+          test: /\.jsx?$/,
+          exclude: /node_modules/,
+          use: {
+            loader: "babel-loader",
+            options: { presets: ["@babel/preset-env"] },
+          },
+        },
+      ],
+    },
+
+    resolve: {
+      extensions: [".js", ".jsx"],
+      alias: { jQuery: "jquery" },
+    },
+
+    devtool: isProduction ? false : "source-map",
+
+    ignoreWarnings: [
+      {
+        module: /node_modules/,
       },
     ],
-  },
-
-  resolve: {
-    extensions: [".js", ".jsx"],
-    alias: { jQuery: "jquery" },
-  },
-
-  devtool: "source-map",
-
-  ignoreWarnings: [
-    {
-      module: /node_modules/,
-    },
-  ],
+  };
 };

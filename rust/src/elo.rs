@@ -133,6 +133,7 @@ pub(crate) async fn invalidate(state: &AppState) -> Option<u64> {
     state.elo.ingestion.invalidate_all();
     state.elo.ratings.invalidate_all();
     state.elo.results.invalidate_all();
+    state.invalidate_page_html();
     let Some(cache) = &state.memcached else {
         return Some(previous.saturating_add(1));
     };
