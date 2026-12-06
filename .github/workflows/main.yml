@@ -31,12 +31,28 @@ jobs:
             rust/target/release/black-rod webpack-stats.json apda/assets rust/static/vendor \
             rust/assets/oty_guide.txt \
             -C "$RUNNER_TEMP" standings-revision
+      - name: Build the hybrid SSH deployment client
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          curl -fsSLo openssh.tar.gz https://cdn.openbsd.org/pub/OpenBSD/OpenSSH/portable/openssh-10.6p2.tar.gz
+          test "$(openssl dgst -sha256 -binary openssh.tar.gz | openssl base64 -A)" = 'muRIcgkM8vBrPPn/FH5/FvMJZxNAdj7S+ZJIOYrinVs='
+          tar -xzf openssh.tar.gz
+          cd openssh-10.6p2
+          ./configure --sysconfdir=/etc/ssh > "$RUNNER_TEMP/openssh-configure.log" 2>&1 || {
+            tail -50 "$RUNNER_TEMP/openssh-configure.log"
+            exit 1
+          }
+          make -j4 ssh > "$RUNNER_TEMP/openssh-make.log" 2>&1 || {
+            tail -50 "$RUNNER_TEMP/openssh-make.log"
+            exit 1
+          }
+          ./ssh -Q key | grep -Fx ssh-mldsa44-ed25519
       - name: Prepare and activate the Rust release on Linode
         env:
           SSH_HOST: ${{ secrets.SSH_HOST }}
-          SSH_KEY: ${{ secrets.SSH_KEY }}
+          SSH_KEY: ${{ secrets.SSH_KEY_PQ }}
           FORUM_PROFILE_API_TOKEN: ${{ secrets.FORUM_PROFILE_API_TOKEN }}
-          REQUIRE_PQ_SSH: ${{ vars.STANDINGS_REQUIRE_PQ_SSH }}
         run: |
           set -euo pipefail
           umask 077
@@ -47,18 +63,6 @@ jobs:
           ssh-keyscan -T 10 -t ed25519 "$SSH_HOST" > "$ssh_dir/known_hosts"
           fingerprint=$(ssh-keygen -lf "$ssh_dir/known_hosts" -E sha256 | awk '{print $2}' | sort -u)
           test "$fingerprint" = 'SHA256:5HeVlb0uLTqSGTsbdfmkp6v3k1rgbK6dviEqjeeilko'
-          supported_kex=$(ssh -Q kex)
-          hybrid_kex=()
-          for algorithm in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do
-            if grep -Fxq "$algorithm" <<< "$supported_kex"; then
-              hybrid_kex+=("$algorithm")
-            fi
-          done
-          test "${#hybrid_kex[@]}" -gt 0
-          kex=$(IFS=,; printf '%s' "${hybrid_kex[*]}")
-          if [[ "${REQUIRE_PQ_SSH:-}" != true ]]; then
-            kex="^${kex}"
-          fi
           ssh_log="$ssh_dir/ssh.log"
           archive="$RUNNER_TEMP/standings-release.tar.gz"
           checksum=$(sha256sum "$archive" | awk '{print $1}')
@@ -80,7 +84,8 @@ jobs:
           REMOTE
           )
           if ! { printf '%s\n' "$FORUM_PROFILE_API_TOKEN"; cat deploy/prepare-rust-release.sh "$archive"; } |
-            ssh -v -E "$ssh_log" -o KexAlgorithms="$kex" \
+            "$RUNNER_TEMP/openssh-10.6p2/ssh" -v -E "$ssh_log" \
+              -o KexAlgorithms=mlkem768x25519-sha256 -o PubkeyAcceptedAlgorithms=ssh-mldsa44-ed25519 \
               -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
               -o UserKnownHostsFile="$ssh_dir/known_hosts" -i "$ssh_dir/key" "root@$SSH_HOST" \
               "bash -c $(printf '%q' "$remote") -- '$GITHUB_SHA' '$checksum' '$script_size'"; then
