@@ -227,7 +227,6 @@ function initAnswerReview(grid, missNames) {
       data.answers.forEach((answer) => {
         const item = document.createElement("li");
         item.className = "list-group-item immaculate-answer-item";
-        if (answer.selected) item.classList.add("immaculate-answer-selected");
         const details = document.createElement("details");
         const summary = document.createElement("summary");
         const chevron = document.createElement("span");
