@@ -24,7 +24,10 @@ fn valid_key(key: &str) -> bool {
 }
 
 #[derive(Clone)]
-pub(crate) struct Memcached(SocketAddr);
+pub(crate) struct Memcached {
+    address: SocketAddr,
+    timeout: Duration,
+}
 
 struct CacheValue {
     flags: u32,
@@ -34,7 +37,10 @@ struct CacheValue {
 
 impl Memcached {
     pub(crate) fn new(address: SocketAddr) -> Self {
-        Self(address)
+        Self {
+            address,
+            timeout: SERVICE_TIMEOUT,
+        }
     }
 
     pub(crate) fn key(namespace: &str, origin: &str, endpoint: impl std::fmt::Debug) -> String {
@@ -148,8 +154,8 @@ impl Memcached {
         if !valid_key(key) {
             return false;
         }
-        let advanced = timeout(SERVICE_TIMEOUT, async {
-            let stream = TcpStream::connect(self.0).await?;
+        let advanced = timeout(self.timeout, async {
+            let stream = TcpStream::connect(self.address).await?;
             let mut reader = BufReader::new(stream);
             reader
                 .get_mut()
@@ -196,8 +202,8 @@ impl Memcached {
             ));
         }
         let mut values = HashMap::with_capacity(keys.len());
-        let mut reader = timeout(SERVICE_TIMEOUT, async {
-            let mut socket = TcpStream::connect(self.0).await?;
+        let mut reader = timeout(self.timeout, async {
+            let mut socket = TcpStream::connect(self.address).await?;
             socket
                 .write_all(format!("get {}\r\n", keys.join(" ")).as_bytes())
                 .await?;
@@ -205,7 +211,7 @@ impl Memcached {
         })
         .await
         .map_err(io::Error::other)??;
-        while let Some((key, item)) = timeout(SERVICE_TIMEOUT, Self::read_value(&mut reader, false))
+        while let Some((key, item)) = timeout(self.timeout, Self::read_value(&mut reader, false))
             .await
             .map_err(io::Error::other)??
         {
@@ -296,8 +302,8 @@ impl Memcached {
                 "Invalid cache key",
             ));
         }
-        timeout(SERVICE_TIMEOUT, async {
-            let stream = TcpStream::connect(self.0).await?;
+        timeout(self.timeout, async {
+            let stream = TcpStream::connect(self.address).await?;
             let mut reader = BufReader::new(stream);
             let command = if versioned { "gets" } else { "get" };
             reader
@@ -320,8 +326,8 @@ impl Memcached {
     }
 
     async fn reply(&self, command: &str, body: Option<&[u8]>) -> io::Result<Vec<u8>> {
-        timeout(SERVICE_TIMEOUT, async {
-            let stream = TcpStream::connect(self.0).await?;
+        timeout(self.timeout, async {
+            let stream = TcpStream::connect(self.address).await?;
             let mut reader = BufReader::new(stream);
             reader.get_mut().write_all(command.as_bytes()).await?;
             if let Some(body) = body {
@@ -571,116 +577,4 @@ pub(crate) fn python_value(value: &Json) -> Pickle {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use tokio::net::TcpListener;
-
-    #[tokio::test]
-    async fn checked_reads_distinguish_miss_from_protocol_and_transport_failure() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let cache = Memcached::new(listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            for reply in [
-                b"END\r\n".as_slice(),
-                b"SERVER_ERROR unavailable\r\n",
-                b"VALUE other 0 1\r\nx\r\nEND\r\n",
-                b"VALUE index 1 3\r\nx",
-            ] {
-                let (socket, _) = listener.accept().await.unwrap();
-                let mut stream = BufReader::new(socket);
-                let mut command = String::new();
-                stream.read_line(&mut command).await.unwrap();
-                assert_eq!(command, "get index\r\n");
-                stream.get_mut().write_all(reply).await.unwrap();
-            }
-        });
-        assert!(cache.read_raw_checked("index").await.unwrap().is_none());
-        for _ in 0..3 {
-            assert!(cache.read_raw_checked("index").await.is_err());
-        }
-        server.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn checked_writes_distinguish_rejection_from_lost_acknowledgement() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let cache = Memcached::new(listener.local_addr().unwrap());
-        let server = tokio::spawn(async move {
-            for reply in [
-                b"STORED\r\n".as_slice(),
-                b"SERVER_ERROR object too large for cache\r\n",
-                b"",
-            ] {
-                let (socket, _) = listener.accept().await.unwrap();
-                let mut stream = BufReader::new(socket);
-                let mut command = String::new();
-                stream.read_line(&mut command).await.unwrap();
-                assert_eq!(command, "set index 1 0 3\r\n");
-                let mut payload = [0; 5];
-                stream.read_exact(&mut payload).await.unwrap();
-                assert_eq!(&payload, b"abc\r\n");
-                stream.get_mut().write_all(reply).await.unwrap();
-            }
-        });
-        assert!(
-            cache
-                .write_raw_checked("index", 1, b"abc", 0, true)
-                .await
-                .unwrap()
-        );
-        assert!(
-            !cache
-                .write_raw_checked("index", 1, b"abc", 0, true)
-                .await
-                .unwrap()
-        );
-        assert!(
-            cache
-                .write_raw_checked("index", 1, b"abc", 0, true)
-                .await
-                .is_err()
-        );
-        server.await.unwrap();
-    }
-
-    #[tokio::test]
-    async fn records_use_memcached_ascii_commands_and_keep_remaining_time() {
-        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        let key = Memcached::key("directory", "https://results.test", ("school", 1));
-        let server_key = key.clone();
-        let task = tokio::spawn(async move {
-            let (socket, _) = listener.accept().await.unwrap();
-            let mut stream = BufReader::new(socket);
-            let mut header = String::new();
-            stream.read_line(&mut header).await.unwrap();
-            assert_eq!(header, format!("set {server_key} 0 300 10\r\n"));
-            let mut body = [0; 12];
-            stream.read_exact(&mut body).await.unwrap();
-            assert_eq!(&body[8..], b"{}\r\n");
-            stream.get_mut().write_all(b"STORED\r\n").await.unwrap();
-
-            let (socket, _) = listener.accept().await.unwrap();
-            let mut stream = BufReader::new(socket);
-            header.clear();
-            stream.read_line(&mut header).await.unwrap();
-            assert_eq!(header, format!("get {server_key}\r\n"));
-            stream
-                .get_mut()
-                .write_all(format!("VALUE {server_key} 0 10\r\n").as_bytes())
-                .await
-                .unwrap();
-            stream.get_mut().write_all(&body).await.unwrap();
-            stream.get_mut().write_all(b"END\r\n").await.unwrap();
-        });
-        let cache = Memcached::new(address);
-        cache
-            .set(&key, &Bytes::from_static(b"{}"), Duration::from_secs(300))
-            .await;
-        let body = cache.get(&key).await.unwrap();
-        assert_eq!(body.bytes, "{}");
-        assert!(body.lifetime > Duration::from_secs(298));
-        assert!(body.lifetime <= Duration::from_secs(300));
-        task.await.unwrap();
-    }
-}
+mod tests;

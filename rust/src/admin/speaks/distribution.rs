@@ -448,3 +448,6 @@ fn chart(rows: &[Threshold]) -> Value {
         .collect::<Vec<_>>();
     json!({"path":path,"points":points,"x_ticks":x_ticks,"y_ticks":y_ticks})
 }
+
+#[cfg(test)]
+mod tests;

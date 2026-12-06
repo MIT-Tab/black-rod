@@ -273,6 +273,86 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     server.abort();
 }
 
+#[tokio::test]
+async fn chrome_replay_scrubs_the_timeline_and_changes_standings_tabs() {
+    if std::env::var("BLACK_ROD_BROWSER_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    let (_directory, pool) = support::sqlite_fixture().await;
+    let state = support::state(pool)
+        .with_webpack_stats(&support::root().join("webpack-stats.json"))
+        .unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server =
+        tokio::spawn(async { axum::serve(listener, black_rod::app(state)).await.unwrap() });
+    for mobile in [false, true] {
+        let driver = Driver::start(mobile).await;
+        driver
+            .visit(&format!(
+                "{base}/standings/replay/?season=2025&default=coty"
+            ))
+            .await;
+        let mut ready = false;
+        for _ in 0..80 {
+            ready = driver
+                .evaluate(
+                    "return document.querySelector('#replay-slider')?.disabled === false;",
+                    json!([]),
+                )
+                .await
+                == true;
+            if ready {
+                break;
+            }
+            sleep(Duration::from_millis(125)).await;
+        }
+        assert!(ready, "replay should load its timeline, mobile={mobile}");
+
+        let result = driver
+            .evaluate(
+                r#"
+                    const slider = document.querySelector('#replay-slider');
+                    const date = document.querySelector('#replay-date-label');
+                    const coty = document.querySelector('#replay-coty-body');
+                    const firstDate = date.textContent;
+                    const firstHasClub = !!coty.querySelector('[data-coty-toggle]');
+                    const active = document.querySelector('.tab-pane.active').id;
+                    const season = document.querySelector('#replay-coty .dropdown-item.active');
+                    const selected = new URL(season.href).searchParams;
+                    slider.value = slider.max;
+                    slider.dispatchEvent(new Event('input', {bubbles: true}));
+                    const lastDate = date.textContent;
+                    const lastHasClub = !!coty.querySelector('[data-coty-toggle]');
+                    document.querySelector('#replay-soty-tab').click();
+                    const switched = document.querySelector('.tab-pane.active').id;
+                    const hasSpeakers = !!document.querySelector('#replay-soty-body a[href]');
+                    slider.value = slider.min;
+                    slider.dispatchEvent(new Event('input', {bubbles: true}));
+                    return {
+                        active, switched, hasSpeakers, firstHasClub, lastHasClub,
+                        changedDate: firstDate !== lastDate,
+                        restoredDate: date.textContent === firstDate,
+                        season: selected.get('season'),
+                        board: selected.get('default'),
+                    };
+                "#,
+                json!([]),
+            )
+            .await;
+        assert_eq!(
+            result,
+            json!({
+                "active": "replay-coty", "switched": "replay-soty", "hasSpeakers": true,
+                "firstHasClub": false, "lastHasClub": true, "changedDate": true,
+                "restoredDate": true, "season": "2025", "board": "coty",
+            }),
+            "mobile={mobile}"
+        );
+    }
+    server.abort();
+}
+
 const PUBLIC: &[(&str, &str)] = &[
     ("/?season=2025", "#toty"),
     ("/?season=2025&default=soty", "#soty.active"),

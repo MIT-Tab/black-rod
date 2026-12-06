@@ -30,6 +30,11 @@ const MEMBERS: &str = "
     WHERE td.team_id IN ({teams}) AND NOT (d.temporary OR d.synthetic)
 ";
 const ROUNDS: &str = "
+    WITH team_rounds AS (
+        SELECT id FROM core_round WHERE gov_id = $1
+        UNION
+        SELECT id FROM core_round WHERE opp_id = $1
+    )
     SELECT CAST(r.id AS BIGINT) AS id, CAST(r.round_number AS BIGINT) AS round_number,
            CAST(r.tournament_id AS BIGINT) AS tournament_id,
            CAST(r.victor AS BIGINT) AS victor, CAST(r.gov_id AS BIGINT) AS gov_id,
@@ -37,18 +42,25 @@ const ROUNDS: &str = "
            CAST((SELECT COUNT(DISTINCT COALESCE(d.school_id, -1))
                  FROM core_team_debaters td JOIN core_debater d ON d.id = td.debater_id
                  WHERE td.team_id = o.id AND NOT d.synthetic AND NOT d.temporary) AS BIGINT) AS affiliations
-    FROM core_round r
+    FROM team_rounds tr
+    JOIN core_round r ON r.id = tr.id
     JOIN core_team o ON o.id = CASE WHEN r.gov_id = $1 THEN r.opp_id ELSE r.gov_id END
-    WHERE (r.gov_id = $1 OR r.opp_id = $1)
-        AND (CAST($2 AS BIGINT) IS NULL OR r.tournament_id = $2)
+    WHERE (CAST($2 AS BIGINT) IS NULL OR r.tournament_id = $2)
     ORDER BY r.round_number, r.id
 ";
 const STATS: &str = "
+    WITH team_rounds AS (
+        SELECT id FROM core_round WHERE gov_id = $1
+        UNION
+        SELECT id FROM core_round WHERE opp_id = $1
+    )
     SELECT CAST(rs.round_id AS BIGINT) AS round_id, CAST(rs.debater_id AS BIGINT) AS debater_id,
            CAST(rs.speaks AS DOUBLE PRECISION) AS speaks, CAST(rs.ranks AS DOUBLE PRECISION) AS ranks,
            rs.debater_role
-    FROM core_roundstats rs JOIN core_round r ON r.id = rs.round_id
-    WHERE (r.gov_id = $1 OR r.opp_id = $1) AND (rs.debater_id = $2 OR rs.debater_id = $3)
+    FROM team_rounds tr
+    JOIN core_round r ON r.id = tr.id
+    JOIN core_roundstats rs ON rs.round_id = r.id
+    WHERE (rs.debater_id = $2 OR rs.debater_id = $3)
         AND (CAST($4 AS BIGINT) IS NULL OR r.tournament_id = $4)
     ORDER BY rs.id
 ";
@@ -63,9 +75,13 @@ const AWARDS: &str = "
 const TOURNAMENTS: &str = "
     SELECT {columns}, CAST(t.num_rounds AS BIGINT) AS prelims
     FROM core_tournament t LEFT JOIN core_school s ON s.id = t.host_id
-    WHERE EXISTS (SELECT 1 FROM core_teamresult r WHERE r.tournament_id = t.id AND r.team_id = $1)
-        OR EXISTS (SELECT 1 FROM core_round r WHERE r.tournament_id = t.id
-                   AND (r.gov_id = $1 OR r.opp_id = $1))
+    WHERE t.id IN (
+        SELECT r.tournament_id FROM core_teamresult r WHERE r.team_id = $1
+        UNION
+        SELECT r.tournament_id FROM core_round r WHERE r.gov_id = $1
+        UNION
+        SELECT r.tournament_id FROM core_round r WHERE r.opp_id = $1
+    )
 ";
 const MARKERS: [&str; 5] = ["one", "two", "three", "four", "five"];
 
@@ -613,14 +629,18 @@ pub(crate) async fn render_page(
         .collect::<Vec<_>>();
     let common = web::base_context(state, &user, uri);
     let specific = context! {
-        object => &data["team"], visible_debaters => &data["team"]["debaters"],
-        totys => &data["toty_history"], buttons, results, current_season => "",
+        object => web::from_json(&data["team"]),
+        visible_debaters => web::from_json(&data["team"]["debaters"]),
+        totys => web::from_json(&data["toty_history"]),
+        buttons => web::from_json_slice(&buttons),
+        results => web::from_json_slice(&results),
+        current_season => "",
     };
-    let (template, bindings) = match editing {
-        Some(form) => ("teams/update.html", context! {..form,..common,..specific}),
-        None => ("teams/detail.html", context! {..common,..specific}),
+    let rendered = match editing {
+        Some(form) => web::render("teams/update.html", context! {..form,..common,..specific}),
+        None => web::render_direct("teams/detail.html", context! {..common,..specific}),
     };
-    match web::render(template, bindings) {
+    match rendered {
         Ok(html) => ([(header::VARY, "Cookie")], Html(html)).into_response(),
         Err(error) => {
             eprintln!("Team template failed: {error}");
@@ -630,15 +650,4 @@ pub(crate) async fn render_page(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn result_labels_keep_byes_forfeits_and_double_results_consistent() {
-        assert_eq!(round_result(true, false, 3), "WF");
-        assert_eq!(round_result(false, false, 4), "LF");
-        assert_eq!(round_result(false, false, 5), "AL");
-        assert_eq!(round_result(true, true, 6), "AW");
-        assert_eq!(round_result(false, false, 7), "LF");
-    }
-}
+mod tests;

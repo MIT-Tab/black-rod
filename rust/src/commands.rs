@@ -30,6 +30,7 @@ Commands:
   export_generated_codes          Export generated codes to CSV
   rebuild_synthetic_team_names     Restore native labels for synthetic teams
   generate_speaker_position_amendments  Derive round edits from raw backups
+  backfill_synthetic_resolution_actions  Recover missing development amendments from audit logs
   fix_novice_debaters               Restore first-season status for novice debaters
   reconstruct_historical_point_quals  Restore missing offline point qualifications
   reindex_haystack                Refresh the native debater search index
@@ -85,6 +86,25 @@ impl AppState {
             }
             "generate_speaker_position_amendments" => {
                 speaker_positions::generate(self, args).await?
+            }
+            "backfill_synthetic_resolution_actions" => {
+                let source = match args {
+                    [] => "synthetic_resolution_suggestions",
+                    [flag, source] if flag == "--source" => source,
+                    _ => return Err(
+                        "Usage: black-rod backfill_synthetic_resolution_actions [--source NAME]"
+                            .into(),
+                    ),
+                };
+                let (recorded, skipped) = crate::admin::amendment::backfill_synthetic_resolutions(
+                    &self.pool,
+                    &self.release_root,
+                    source,
+                )
+                .await?;
+                println!(
+                    "Recorded {recorded} synthetic resolution actions and skipped {skipped} duplicates."
+                );
             }
             "fix_novice_debaters" => self.fix_novices(args).await?,
             "reconstruct_historical_point_quals" => {

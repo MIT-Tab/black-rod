@@ -841,3 +841,6 @@ pub(crate) async fn dashboard(State(state): State<AppState>, request: Request) -
         _ => notice(&state, &headers, 40, "Unknown scheduling action."),
     }
 }
+
+#[cfg(test)]
+mod tests;

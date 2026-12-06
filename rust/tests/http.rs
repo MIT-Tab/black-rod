@@ -205,6 +205,10 @@ async fn private_lookup_applies_the_bound_after_deduplication() {
             "debater_ids must contain only integers.",
         ),
         (
+            json!({"debater_ids":["not-an-id"]}),
+            "debater_ids must contain only integers.",
+        ),
+        (
             json!({"debater_ids":(1..=201).collect::<Vec<_>>()}),
             "At most 200 debater ids may be requested.",
         ),
@@ -315,6 +319,88 @@ async fn reading_an_editor_upload_does_not_reserve_an_image_decoder() {
 }
 
 #[tokio::test]
+async fn llm_browsing_rejects_non_api_targets_and_escapes_error_text() {
+    let router = app(AppState::new(fixture().await, 2026));
+    for (endpoint, status, message) in [
+        (None, StatusCode::BAD_REQUEST, "Missing endpoint parameter"),
+        (
+            Some("api/standings"),
+            StatusCode::BAD_REQUEST,
+            "Endpoint must start with /",
+        ),
+        (
+            Some("http://example.invalid/api/schools/"),
+            StatusCode::BAD_REQUEST,
+            "Endpoint must start with /",
+        ),
+        (
+            Some("https://example.invalid/api/schools/"),
+            StatusCode::BAD_REQUEST,
+            "Endpoint must start with /",
+        ),
+        (
+            Some("/core/schools/"),
+            StatusCode::BAD_REQUEST,
+            "Only /api/ and whitelisted /.well-known/ endpoints are allowed",
+        ),
+        (
+            Some("/api/../admin/"),
+            StatusCode::BAD_REQUEST,
+            "Path traversal patterns are not allowed",
+        ),
+        (
+            Some("/api//schools/"),
+            StatusCode::BAD_REQUEST,
+            "Path traversal patterns are not allowed",
+        ),
+        (
+            Some("/api/schools/<em>invalid path</em>"),
+            StatusCode::NOT_FOUND,
+            "Unable to fetch endpoint",
+        ),
+    ] {
+        let mut uri = url::Url::parse("http://localhost/llm/").unwrap();
+        if let Some(endpoint) = endpoint {
+            uri.query_pairs_mut().append_pair("endpoint", endpoint);
+        }
+        let response = router
+            .clone()
+            .oneshot(
+                Request::get(uri.as_str())
+                    .header(header::HOST, "localhost")
+                    .body(Body::empty())
+                    .unwrap(),
+            )
+            .await
+            .unwrap();
+        assert_eq!(response.status(), status, "{endpoint:?}");
+        assert!(
+            response.headers()[header::CONTENT_TYPE]
+                .to_str()
+                .unwrap()
+                .starts_with("text/html")
+        );
+        let html = response.into_body().collect().await.unwrap().to_bytes();
+        let html = std::str::from_utf8(&html).unwrap();
+        assert!(!html.contains("Traceback"));
+        let doc = scraper::Html::parse_document(html);
+        let text = doc.root_element().text().collect::<String>();
+        assert!(text.contains(message), "{endpoint:?}");
+        if endpoint.is_none() {
+            assert!(text.contains("Usage: /llm?endpoint=/api/standings"));
+        }
+        if status == StatusCode::NOT_FOUND {
+            assert!(
+                doc.select(&scraper::Selector::parse("em").unwrap())
+                    .next()
+                    .is_none()
+            );
+            assert!(text.contains("<em>invalid path</em>"));
+        }
+    }
+}
+
+#[tokio::test]
 async fn llm_browsing_preserves_a_successful_large_api_response() {
     let pool = fixture().await;
     let school_name = format!("{}large-response-marker", "x".repeat(32 * 1024 * 1024));
@@ -337,6 +423,52 @@ async fn llm_browsing_preserves_a_successful_large_api_response() {
     let html = response.into_body().collect().await.unwrap().to_bytes();
     assert!(html.len() > 32 * 1024 * 1024);
     assert!(String::from_utf8_lossy(&html).contains("large-response-marker"));
+}
+
+#[tokio::test]
+async fn llm_browsing_preserves_json_as_readable_html_text() {
+    let pool = fixture().await;
+    let school_name = r#"North & <Friends> "Campus""#;
+    sqlx::query("UPDATE core_school SET name=$1 WHERE id=7")
+        .bind(school_name)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let router = app(AppState::new(pool, 2026));
+    let response = router
+        .oneshot(
+            Request::get("/llm/?endpoint=%2Fapi%2Fschools%2F%3Fformat%3Dapi")
+                .header(header::HOST, "localhost")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    assert!(
+        response.headers()[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/html")
+    );
+    let body = response.into_body().collect().await.unwrap().to_bytes();
+    let doc = scraper::Html::parse_document(std::str::from_utf8(&body).unwrap());
+    let pre = scraper::Selector::parse("pre").unwrap();
+    let formatted = doc.select(&pre).next().unwrap().text().collect::<String>();
+    assert!(formatted.contains("\n  "));
+    let data: Value = serde_json::from_str(&formatted).unwrap();
+    assert_eq!(data["schools"][0]["name"], school_name);
+    let literal_tag = scraper::Selector::parse("friends").unwrap();
+    assert!(doc.select(&literal_tag).next().is_none());
+    let title = scraper::Selector::parse("title").unwrap();
+    assert!(
+        doc.select(&title)
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>()
+            .contains("/api/schools/")
+    );
 }
 
 #[tokio::test]
@@ -389,4 +521,124 @@ async fn head_negotiates_the_same_public_api_representation_without_a_body() {
                 .is_empty()
         );
     }
+}
+
+#[tokio::test]
+async fn static_bundles_get_immutable_cache_headers_and_gzip() {
+    let sandbox = tempfile::tempdir().unwrap();
+    let root = sandbox.path();
+    let bundles_dir = root.join("apda/assets/webpack_bundles");
+    std::fs::create_dir_all(&bundles_dir).unwrap();
+    std::fs::create_dir_all(root.join("rust/static/vendor")).unwrap();
+    let sample_js = "console.log('apda standings');\n".repeat(120);
+    let sample_css = "body{color:#212529;background:#fff;}\n".repeat(40);
+    std::fs::write(bundles_dir.join("main-abc123.js"), &sample_js).unwrap();
+    std::fs::write(bundles_dir.join("main-abc123.css"), &sample_css).unwrap();
+    std::fs::write(root.join("apda/assets/favicon.ico"), b"ico").unwrap();
+    std::fs::write(
+        root.join("webpack-stats.json"),
+        r#"{"status":"done","chunks":{"main":["main-abc123.css","main-abc123.js"]},"assets":{}}"#,
+    )
+    .unwrap();
+
+    let state = AppState::new(fixture().await, 2026)
+        .with_release_root(root)
+        .with_webpack_stats(&root.join("webpack-stats.json"))
+        .unwrap();
+    let router = app(state);
+
+    let bundle_resp = router
+        .clone()
+        .oneshot(
+            Request::get("/static/webpack_bundles/main-abc123.js")
+                .header(header::HOST, "localhost")
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(bundle_resp.status(), StatusCode::OK);
+    assert_eq!(
+        bundle_resp.headers()[header::CACHE_CONTROL],
+        "public, max-age=31536000, immutable"
+    );
+    assert_eq!(bundle_resp.headers()[header::CONTENT_ENCODING], "gzip");
+    assert!(bundle_resp.headers().contains_key("server-timing"));
+    let compressed = bundle_resp.into_body().collect().await.unwrap().to_bytes();
+    assert!(compressed.len() < sample_js.len());
+
+    let static_resp = router
+        .clone()
+        .oneshot(
+            Request::get("/static/favicon.ico")
+                .header(header::HOST, "localhost")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(static_resp.status(), StatusCode::OK);
+    assert_eq!(
+        static_resp.headers()[header::CACHE_CONTROL],
+        "public, max-age=14400, stale-while-revalidate=86400"
+    );
+
+    // Public HTML page renders inline critical CSS, deferred JS, and Speculation Rules,
+    // and hits the anonymous HTML cache on repeat requests.
+    let first = router
+        .clone()
+        .oneshot(
+            Request::get("/games/")
+                .header(header::HOST, "localhost")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(first.status(), StatusCode::OK);
+    assert!(
+        first.headers()["server-timing"]
+            .to_str()
+            .unwrap()
+            .contains("cache;desc=\"miss\"")
+    );
+    assert_eq!(
+        first.headers()[header::CACHE_CONTROL],
+        "public, max-age=0, must-revalidate"
+    );
+    let html = String::from_utf8(
+        first
+            .into_body()
+            .collect()
+            .await
+            .unwrap()
+            .to_bytes()
+            .to_vec(),
+    )
+    .unwrap();
+    assert!(html.contains("<style id=\"critical-css\">"));
+    assert!(html.contains("main-abc123.js\" defer>"));
+    assert!(html.contains("type=\"speculationrules\""));
+    assert!(!html.contains("code.jquery.com"));
+
+    let second = router
+        .clone()
+        .oneshot(
+            Request::get("/games/")
+                .header(header::HOST, "localhost")
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(second.status(), StatusCode::OK);
+    assert!(
+        second.headers()["server-timing"]
+            .to_str()
+            .unwrap()
+            .contains("cache;desc=\"hit\"")
+    );
+    assert_eq!(second.headers()[header::CONTENT_ENCODING], "gzip");
 }

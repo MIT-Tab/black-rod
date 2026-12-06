@@ -12,7 +12,7 @@ use minijinja::context;
 use serde::Serialize;
 use sqlx::{AnyConnection, AssertSqlSafe, Row};
 
-use crate::{AppState, admin::amendment, login, web};
+use crate::{AppState, admin::amendment, flash, login, web};
 
 const CLEANUP: &str = "/core/admin/synthetic-cleanup/";
 
@@ -412,11 +412,16 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
     let secure = state
         .origin(request.headers())
         .is_some_and(|url| url.starts_with("https://"));
+    let messages = state
+        .secret
+        .as_deref()
+        .map(|secret| flash::alerts(request.headers(), secret))
+        .unwrap_or_default();
     let base = web::base_context(&state, &user, request.uri());
     let mut response = match web::render(
         "admin/synthetic_cleanup.html",
         context! {
-            sections, total_count=>total, csrf=>token, ..base
+            sections, total_count=>total, csrf=>token, messages=>&messages, ..base
         },
     ) {
         Ok(html) => ([(header::VARY, "Cookie")], Html(html)).into_response(),
@@ -425,6 +430,9 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
+    if !messages.is_empty() {
+        flash::clear(&mut response, secure);
+    }
     login::set_csrf_cookie(&mut response, &csrf, secure);
     response
 }

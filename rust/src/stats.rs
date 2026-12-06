@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, RwLock},
+};
 
 use axum::{
     extract::{OriginalUri, State},
@@ -9,7 +12,7 @@ use minijinja::context;
 use serde_json::{Value, json};
 use sqlx::{AnyPool, AssertSqlSafe, Row};
 
-use crate::{ApiError, AppState, schedule::season_display, session, team_profile, web};
+use crate::{ApiError, AppState, bulk, schedule::season_display, session, team_profile, web};
 
 const COUNTS: &str = "
     SELECT
@@ -28,43 +31,29 @@ const COUNTS: &str = "
         ) counted) AS BIGINT) AS recurring
 ";
 
-const SEASONS: &str = "
-    WITH seasons AS (SELECT DISTINCT season FROM core_tournament),
-    team_counts AS (
-        SELECT t.season, COUNT(DISTINCT r.team_id) AS count
-        FROM core_teamresult r JOIN core_tournament t ON t.id = r.tournament_id
-        GROUP BY t.season
-    )
-    SELECT s.season,
-           CAST((SELECT COUNT(*) FROM core_debater d WHERE NOT synthetic AND NOT temporary
-               AND d.first_season <= s.season AND d.latest_season >= s.season) AS BIGINT) AS debaters,
-           CAST(COALESCE(tc.count, 0) AS BIGINT) AS teams
-    FROM seasons s LEFT JOIN team_counts tc ON tc.season = s.season
-    ORDER BY s.season
+const SEASON_LIST: &str = "SELECT DISTINCT season FROM core_tournament ORDER BY season";
+const DEBATER_SPANS: &str = "
+    SELECT first_season, latest_season, CAST(COUNT(*) AS BIGINT) AS count
+    FROM core_debater
+    WHERE NOT synthetic AND NOT temporary
+      AND first_season IS NOT NULL AND latest_season IS NOT NULL
+    GROUP BY first_season, latest_season
 ";
+const SEASON_TEAM_COUNTS: &str = "
+    SELECT t.season, CAST(COUNT(DISTINCT r.team_id) AS BIGINT) AS count
+    FROM core_teamresult r JOIN core_tournament t ON t.id = r.tournament_id
+    GROUP BY t.season
+";
+
+type AnonHtmlEntry = (Arc<web::AssetBundles>, Arc<str>);
+
+pub(crate) struct CachedStats {
+    page: minijinja::Value,
+    anon_html: RwLock<Option<AnonHtmlEntry>>,
+}
 
 const PEOPLE_COLUMNS: &str = "CAST(d.id AS BIGINT) AS id, d.first_name, d.last_name,
     CAST(s.id AS BIGINT) AS school_id, s.name AS school_name, CAST(c.count AS BIGINT) AS count";
-
-const ATTENDANCE: &str = "
-    WITH attendance AS (
-        SELECT rs.debater_id, r.tournament_id FROM core_roundstats rs JOIN core_round r ON r.id = rs.round_id
-        UNION
-        SELECT debater_id, tournament_id FROM core_speakerresult
-        UNION
-        SELECT td.debater_id, r.tournament_id FROM core_teamresult r JOIN core_team_debaters td ON td.team_id = r.team_id
-        UNION
-        SELECT td.debater_id, r.tournament_id FROM core_round r JOIN core_team_debaters td ON td.team_id = r.gov_id
-        UNION
-        SELECT td.debater_id, r.tournament_id FROM core_round r JOIN core_team_debaters td ON td.team_id = r.opp_id
-    ), counts AS (
-        SELECT debater_id, COUNT(*) AS count FROM attendance GROUP BY debater_id
-    )
-    SELECT {people} FROM counts c
-    JOIN core_debater d ON d.id = c.debater_id LEFT JOIN core_school s ON s.id = d.school_id
-    WHERE NOT d.synthetic AND NOT d.temporary
-    ORDER BY c.count DESC, d.last_name, d.first_name LIMIT 10
-";
 
 const VIDEOS: &str = "
     WITH participations AS (
@@ -134,8 +123,131 @@ async fn school_table(pool: &AnyPool, hosted: bool) -> Result<Vec<Value>, ApiErr
     Ok(values)
 }
 
+async fn attendance_table(pool: &AnyPool) -> Result<Vec<Value>, ApiError> {
+    let mut conn = pool.acquire().await?;
+    let mut team_members: std::collections::HashMap<i64, Vec<i64>> =
+        std::collections::HashMap::with_capacity(8192);
+    bulk::int_pairs(
+        &mut conn,
+        "SELECT COALESCE(group_concat(team_id || ',' || debater_id, ';'), '') FROM core_team_debaters",
+        "SELECT COALESCE(string_agg(CAST(team_id AS TEXT) || ',' || CAST(debater_id AS TEXT), ';'), '') FROM core_team_debaters",
+        |team_id, debater_id| {
+            team_members.entry(team_id).or_default().push(debater_id);
+        },
+    )
+    .await?;
+    let mut attended: std::collections::HashMap<i64, std::collections::HashSet<i64>> =
+        std::collections::HashMap::with_capacity(6500);
+    bulk::int_pairs(
+        &mut conn,
+        "SELECT COALESCE(group_concat(debater_id || ',' || tournament_id, ';'), '') FROM (
+            SELECT rs.debater_id, r.tournament_id FROM core_roundstats rs JOIN core_round r ON r.id = rs.round_id
+            UNION ALL
+            SELECT debater_id, tournament_id FROM core_speakerresult
+        )",
+        "SELECT COALESCE(string_agg(CAST(debater_id AS TEXT) || ',' || CAST(tournament_id AS TEXT), ';'), '') FROM (
+            SELECT rs.debater_id, r.tournament_id FROM core_roundstats rs JOIN core_round r ON r.id = rs.round_id
+            UNION ALL
+            SELECT debater_id, tournament_id FROM core_speakerresult
+        ) a",
+        |debater_id, tournament_id| {
+            attended.entry(debater_id).or_default().insert(tournament_id);
+        },
+    )
+    .await?;
+    bulk::int_pairs(
+        &mut conn,
+        "SELECT COALESCE(group_concat(team_id || ',' || tournament_id, ';'), '') FROM (
+            SELECT team_id, tournament_id FROM core_teamresult
+            UNION ALL SELECT gov_id, tournament_id FROM core_round
+            UNION ALL SELECT opp_id, tournament_id FROM core_round
+        )",
+        "SELECT COALESCE(string_agg(CAST(team_id AS TEXT) || ',' || CAST(tournament_id AS TEXT), ';'), '') FROM (
+            SELECT team_id, tournament_id FROM core_teamresult
+            UNION ALL SELECT gov_id, tournament_id FROM core_round
+            UNION ALL SELECT opp_id, tournament_id FROM core_round
+        ) t",
+        |team_id, tournament_id| {
+            if let Some(members) = team_members.get(&team_id) {
+                for &debater_id in members {
+                    attended.entry(debater_id).or_default().insert(tournament_id);
+                }
+            }
+        },
+    )
+    .await?;
+    let mut ranked: Vec<(i64, usize)> = attended
+        .into_iter()
+        .map(|(id, events)| (id, events.len()))
+        .collect();
+    ranked.sort_unstable_by(|a, b| b.1.cmp(&a.1));
+    // Fetch enough top candidates to cover ties and synthetic/temporary exclusions.
+    let cutoff = ranked.get(30).map_or(0, |(_, count)| *count);
+    let candidate_ids: Vec<i64> = ranked
+        .iter()
+        .take_while(|(_, count)| *count >= cutoff)
+        .map(|(id, _)| *id)
+        .collect();
+    if candidate_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let counts: std::collections::HashMap<i64, usize> = ranked.into_iter().collect();
+    let mut candidates = Vec::new();
+    for chunk in candidate_ids.chunks(200) {
+        let placeholders = (1..=chunk.len())
+            .map(|i| format!("${i}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sql = format!(
+            "SELECT CAST(d.id AS BIGINT) AS id, d.first_name, d.last_name,
+             CAST(s.id AS BIGINT) AS school_id, s.name AS school_name
+             FROM core_debater d LEFT JOIN core_school s ON s.id = d.school_id
+             WHERE NOT d.synthetic AND NOT d.temporary AND d.id IN ({placeholders})"
+        );
+        let mut stmt = sqlx::query(AssertSqlSafe(sql));
+        for id in chunk {
+            stmt = stmt.bind(id);
+        }
+        for row in stmt.fetch_all(&mut *conn).await? {
+            let id: i64 = row.try_get("id")?;
+            let first: String = row.try_get("first_name")?;
+            let last: String = row.try_get("last_name")?;
+            let school = match row.try_get::<Option<i64>, _>("school_id")? {
+                Some(sid) => {
+                    json!({"name": row.try_get::<&str, _>("school_name")?, "url": format!("/core/schools/{sid}")})
+                }
+                None => Value::Null,
+            };
+            let count = counts.get(&id).copied().unwrap_or_default() as i64;
+            candidates.push((count, last, first, id, school));
+        }
+    }
+    candidates.sort_by(|a, b| {
+        b.0.cmp(&a.0)
+            .then_with(|| a.1.cmp(&b.1))
+            .then_with(|| a.2.cmp(&b.2))
+    });
+    candidates.truncate(10);
+    Ok(candidates
+        .into_iter()
+        .map(|(count, last, first, id, school)| {
+            json!({
+                "name": format!("{first} {last}").trim(),
+                "url": format!("/core/debaters/{id}"),
+                "school": school,
+                "tournament_count": count,
+                "round_count": 0,
+                "debater_list": [],
+            })
+        })
+        .collect())
+}
+
 async fn people_table(pool: &AnyPool, rounds: bool) -> Result<Vec<Value>, ApiError> {
-    let query = (if rounds { VIDEOS } else { ATTENDANCE }).replace("{people}", PEOPLE_COLUMNS);
+    if !rounds {
+        return attendance_table(pool).await;
+    }
+    let query = VIDEOS.replace("{people}", PEOPLE_COLUMNS);
     let rows = sqlx::query(AssertSqlSafe(query)).fetch_all(pool).await?;
     let mut values = Vec::new();
     for row in rows {
@@ -148,9 +260,11 @@ async fn people_table(pool: &AnyPool, rounds: bool) -> Result<Vec<Value>, ApiErr
             }
             None => Value::Null,
         };
-        values.push(json!({"name":format!("{first} {last}").trim(), "url":format!("/core/debaters/{id}"),
+        values.push(
+            json!({"name":format!("{first} {last}").trim(), "url":format!("/core/debaters/{id}"),
             "school":school, "tournament_count":row.try_get::<i64,_>("count")?,
-            "round_count": if rounds { row.try_get::<i64,_>("count")? } else { 0 }, "debater_list":[]}));
+            "round_count": row.try_get::<i64,_>("count")?, "debater_list":[]}),
+        );
     }
     Ok(values)
 }
@@ -161,14 +275,19 @@ async fn team_table(pool: &AnyPool) -> Result<Vec<Value>, ApiError> {
         FROM core_team t JOIN core_teamresult r ON r.team_id = t.id
         GROUP BY t.id, t.name ORDER BY COUNT(DISTINCT r.tournament_id) DESC, t.id LIMIT 10
     ").fetch_all(pool).await?;
+    let ids: Vec<i64> = rows
+        .iter()
+        .map(|row| row.try_get("id"))
+        .collect::<Result<_, _>>()?;
     let mut conn = pool.acquire().await?;
-    let mut values = Vec::new();
+    let mut members_map = team_profile::members_for(&mut conn, &ids, "").await?;
+    let mut values = Vec::with_capacity(rows.len());
     for row in rows {
         let id: i64 = row.try_get("id")?;
         values.push(
             json!({"name":row.try_get::<&str,_>("name")?, "url":format!("/core/teams/{id}"),
             "tournament_count":row.try_get::<i64,_>("count")?, "round_count":0, "school":null,
-            "debater_list":team_profile::members(&mut conn, id, "").await?}),
+            "debater_list":members_map.remove(&id).unwrap_or_default()}),
         );
     }
     Ok(values)
@@ -214,8 +333,44 @@ async fn season_sizes(pool: &AnyPool) -> Result<(Vec<Value>, Vec<Value>), ApiErr
     Ok((averages, medians))
 }
 
-async fn data(pool: &AnyPool, season: i32) -> Result<Arc<Value>, ApiError> {
-    let totals = sqlx::query(COUNTS).fetch_one(pool).await?;
+async fn data(pool: &AnyPool, season: i32) -> Result<Arc<CachedStats>, ApiError> {
+    let (
+        totals,
+        season_list,
+        debater_spans,
+        team_counts_rows,
+        toty_rows,
+        (tournaments, medians),
+        schools_by_tournament_count,
+        schools_by_coty_points,
+        debaters_by_tournament_count,
+        debaters_by_round_count,
+        teams_by_tournament_count,
+    ) = tokio::try_join!(
+        async { Ok::<_, ApiError>(sqlx::query(COUNTS).fetch_one(pool).await?) },
+        async {
+            Ok::<_, ApiError>(
+                sqlx::query_scalar::<_, String>(SEASON_LIST)
+                    .fetch_all(pool)
+                    .await?,
+            )
+        },
+        async { Ok::<_, ApiError>(sqlx::query(DEBATER_SPANS).fetch_all(pool).await?) },
+        async { Ok::<_, ApiError>(sqlx::query(SEASON_TEAM_COUNTS).fetch_all(pool).await?) },
+        async {
+            Ok::<_, ApiError>(
+                sqlx::query("SELECT season, CAST(SUM(points) AS DOUBLE PRECISION) AS total FROM core_toty GROUP BY season ORDER BY season")
+                    .fetch_all(pool)
+                    .await?,
+            )
+        },
+        season_sizes(pool),
+        school_table(pool, true),
+        school_table(pool, false),
+        people_table(pool, false),
+        people_table(pool, true),
+        team_table(pool),
+    )?;
     let total_debaters = totals.try_get::<i64, _>("debaters")?;
     let multi = totals.try_get::<i64, _>("multi")?;
     let percent = if total_debaters > 0 {
@@ -226,20 +381,49 @@ async fn data(pool: &AnyPool, season: i32) -> Result<Arc<Value>, ApiError> {
     let average = totals
         .try_get::<Option<f64>, _>("average")?
         .map_or_else(|| "0".into(), |avg| format!("{avg:.1}"));
-    let seasons = sqlx::query(SEASONS).fetch_all(pool).await?;
-    let mut debaters_by_season = Vec::new();
-    let mut teams_by_season = Vec::new();
-    for row in seasons {
-        let season: &str = row.try_get("season")?;
-        debaters_by_season.push(json!({"season":season,"count":row.try_get::<i64,_>("debaters")?}));
-        teams_by_season.push(json!({"season":season,"count":row.try_get::<i64,_>("teams")?}));
+    let spans: Vec<(String, String, i64)> = debater_spans
+        .iter()
+        .map(|row| {
+            Ok((
+                row.try_get::<String, _>("first_season")?,
+                row.try_get::<String, _>("latest_season")?,
+                row.try_get::<i64, _>("count")?,
+            ))
+        })
+        .collect::<Result<_, sqlx::Error>>()?;
+    let team_counts: std::collections::HashMap<String, i64> = team_counts_rows
+        .iter()
+        .map(|row| {
+            Ok((
+                row.try_get::<String, _>("season")?,
+                row.try_get::<i64, _>("count")?,
+            ))
+        })
+        .collect::<Result<_, sqlx::Error>>()?;
+    let mut debaters_by_season = Vec::with_capacity(season_list.len());
+    let mut teams_by_season = Vec::with_capacity(season_list.len());
+    for season in &season_list {
+        let debaters: i64 = spans
+            .iter()
+            .filter(|(first, latest, _)| {
+                first.as_str() <= season.as_str() && latest.as_str() >= season.as_str()
+            })
+            .map(|(_, _, count)| *count)
+            .sum();
+        let teams = team_counts.get(season).copied().unwrap_or_default();
+        debaters_by_season.push(json!({"season": season, "count": debaters}));
+        teams_by_season.push(json!({"season": season, "count": teams}));
     }
-    let toty = sqlx::query("SELECT season, CAST(SUM(points) AS DOUBLE PRECISION) AS total FROM core_toty GROUP BY season ORDER BY season")
-        .fetch_all(pool).await?.iter().map(|row| {
-            Ok(json!({"season":row.try_get::<&str,_>("season")?, "total_points":row.try_get::<f64,_>("total")?}))
-        }).collect::<Result<Vec<_>, sqlx::Error>>()?;
-    let (tournaments, medians) = season_sizes(pool).await?;
-    Ok(Arc::new(json!({
+    let toty = toty_rows
+        .iter()
+        .map(|row| {
+            Ok(json!({
+                "season": row.try_get::<&str, _>("season")?,
+                "total_points": row.try_get::<f64, _>("total")?,
+            }))
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    let payload = json!({
         "total_tournaments":totals.try_get::<i64,_>("tournaments")?,
         "total_debaters":total_debaters,"total_schools":totals.try_get::<i64,_>("schools")?,
         "total_teams":totals.try_get::<i64,_>("teams")?,
@@ -253,12 +437,16 @@ async fn data(pool: &AnyPool, season: i32) -> Result<Arc<Value>, ApiError> {
         "toty_points_by_season":script_json(&toty, &["season", "total_points"]),
         "tournaments_by_season":script_json(&tournaments, &["season", "tournament_count", "avg_size", "median_size"]),
         "median_stats_by_season":script_json(&medians, &["season", "median_size", "median_novices"]),
-        "schools_by_tournament_count":school_table(pool,true).await?,
-        "schools_by_coty_points":school_table(pool,false).await?,
-        "debaters_by_tournament_count":people_table(pool,false).await?,
-        "debaters_by_round_count":people_table(pool,true).await?,
-        "teams_by_tournament_count":team_table(pool).await?,
-    })))
+        "schools_by_tournament_count":schools_by_tournament_count,
+        "schools_by_coty_points":schools_by_coty_points,
+        "debaters_by_tournament_count":debaters_by_tournament_count,
+        "debaters_by_round_count":debaters_by_round_count,
+        "teams_by_tournament_count":teams_by_tournament_count,
+    });
+    Ok(Arc::new(CachedStats {
+        page: web::from_json(&payload),
+        anon_html: RwLock::new(None),
+    }))
 }
 
 pub(crate) async fn page(
@@ -276,10 +464,27 @@ pub(crate) async fn page(
     let Ok(user) = session::user(&state.pool, &headers, state.secret.as_deref()).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
+    let can_cache_html = !user.is_authenticated
+        && uri.path() == "/stats/"
+        && uri.query().is_none()
+        && !state.cache_lifetime.is_zero();
+    let bundles = state.bundles();
+    if can_cache_html
+        && let Ok(guard) = data.anon_html.read()
+        && let Some((cached_bundles, html)) = guard.as_ref()
+        && *cached_bundles == bundles
+    {
+        return ([(header::VARY, "Cookie")], Html(html.as_ref().to_owned())).into_response();
+    }
     let common = web::base_context(&state, &user, &uri);
-    let page = minijinja::Value::from_serialize(data.as_ref());
-    match web::render("core/stats.html", context! {..common, ..page}) {
-        Ok(html) => ([(header::VARY, "Cookie")], Html(html)).into_response(),
+    let page = data.page.clone();
+    match web::render_direct("core/stats.html", context! {..common, ..page}) {
+        Ok(html) => {
+            if can_cache_html && let Ok(mut guard) = data.anon_html.write() {
+                *guard = Some((bundles, Arc::from(html.as_str())));
+            }
+            ([(header::VARY, "Cookie")], Html(html)).into_response()
+        }
         Err(error) => {
             eprintln!("Statistics template failed: {error}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()

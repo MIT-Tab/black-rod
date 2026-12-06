@@ -1,7 +1,11 @@
-name: PR Checks
+name: Frontend and shell checks
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review]
+  push:
+    branches: [master]
+  workflow_dispatch: {}
 
 jobs:
   frontend:
@@ -18,11 +22,12 @@ jobs:
       - run: npm run build
 
   deployment_scripts:
-    name: Shell syntax
+    name: Shell and workflow checks
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       - run: |
-          for script in bin/dev-server deploy/*.sh; do
+          for script in bin/dev-server deploy/*.sh .agents/skills/black-rod-task/scripts/{preview,pr-images,start-task}; do
             bash -n "$script"
           done
+      - run: python3 -B -m unittest discover -s .agents/skills/black-rod-task/tests

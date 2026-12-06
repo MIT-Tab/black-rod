@@ -30,7 +30,10 @@ pub(crate) async fn generation(state: &AppState) -> Option<uuid::Uuid> {
 
 pub(crate) async fn invalidate_native(state: &AppState) {
     state.home.invalidate_all();
+    state.home_html.invalidate_all();
+    state.invalidate_page_html();
     state.standings.invalidate_all();
+    state.standings_json.invalidate_all();
     state.replay.invalidate_all();
     state.snapshots.invalidate_all();
     if let Some(cache) = &state.memcached {
@@ -69,6 +72,56 @@ pub(crate) async fn invalidate(state: &AppState, season: &str, boards: &[&str]) 
 
 pub(crate) const STORED_BOARDS: &[&str] = &["toty", "soty", "coty", "noty", "online_quals"];
 const MARKER_NAMES: [&str; 6] = ["one", "two", "three", "four", "five", "six"];
+const MARKER_COLS: [(&str, &str, &str, &str, &str, &str); 6] = [
+    (
+        "points_one",
+        "id_one",
+        "name_one",
+        "date_one",
+        "marker_one",
+        "tournament_one",
+    ),
+    (
+        "points_two",
+        "id_two",
+        "name_two",
+        "date_two",
+        "marker_two",
+        "tournament_two",
+    ),
+    (
+        "points_three",
+        "id_three",
+        "name_three",
+        "date_three",
+        "marker_three",
+        "tournament_three",
+    ),
+    (
+        "points_four",
+        "id_four",
+        "name_four",
+        "date_four",
+        "marker_four",
+        "tournament_four",
+    ),
+    (
+        "points_five",
+        "id_five",
+        "name_five",
+        "date_five",
+        "marker_five",
+        "tournament_five",
+    ),
+    (
+        "points_six",
+        "id_six",
+        "name_six",
+        "date_six",
+        "marker_six",
+        "tournament_six",
+    ),
+];
 const ONLINE_QUAL_BAR: f64 = 10.0;
 
 #[derive(Serialize)]
@@ -401,30 +454,31 @@ impl Board {
                 entity["place"] = json!(row.try_get::<i64, _>("place")?);
                 entity["tied"] = json!(row.try_get::<i64, _>("tied")? != 0);
             }
-            let mut tournament_markers = Vec::new();
-            for (index, marker) in markers.iter().enumerate() {
-                let points: f64 = row.try_get(format!("points_{marker}").as_str())?;
+            let mut tournament_markers = Vec::with_capacity(markers.len());
+            for (index, &(points_col, id_col, name_col, date_col, marker_key, tournament_key)) in
+                MARKER_COLS[..markers.len()].iter().enumerate()
+            {
+                let points: f64 = row.try_get(points_col)?;
                 if view == View::Home {
-                    entity[format!("marker_{marker}")] = json!(points);
-                    entity[format!("tournament_{marker}")] = json!({"display": "", "url": ""});
+                    entity[marker_key] = json!(points);
+                    entity[tournament_key] = json!({"display": "", "url": ""});
                 }
                 if points == 0.0 {
                     continue;
                 }
-                let Some(id) = row.try_get::<Option<i64>, _>(format!("id_{marker}").as_str())?
-                else {
+                let Some(id) = row.try_get::<Option<i64>, _>(id_col)? else {
                     continue;
                 };
-                let name = row.try_get::<&str, _>(format!("name_{marker}").as_str())?;
+                let name = row.try_get::<&str, _>(name_col)?;
                 let tournament = json!({
                         "id": id,
                         "name": name,
                         "display": name.split(" (").next().unwrap_or_default(),
-                        "date": row.try_get::<Option<&str>, _>(format!("date_{marker}").as_str())?,
+                        "date": row.try_get::<Option<&str>, _>(date_col)?,
                         "url": format!("{origin}/core/tournaments/{id}"),
                 });
                 if view == View::Home {
-                    entity[format!("tournament_{marker}")] = tournament.clone();
+                    entity[tournament_key] = tournament.clone();
                 }
                 tournament_markers.push(Marker {
                     slot: index + 1,
@@ -490,11 +544,22 @@ pub(crate) async fn boards(
             },
         ));
     }
-    let mut result = Vec::with_capacity(boards.len());
-    for (name, board) in boards {
-        result.push((name, board.rows(pool, season, origin, view).await?));
+    let count = boards.len();
+    let mut set = tokio::task::JoinSet::new();
+    for (index, (name, board)) in boards.into_iter().enumerate() {
+        let pool = pool.clone();
+        let origin = origin.to_owned();
+        set.spawn(async move {
+            let rows = board.rows(&pool, season, &origin, view).await?;
+            Ok::<_, ApiError>((index, name, rows))
+        });
     }
-    Ok(Arc::new(result))
+    let mut ordered: Vec<Option<(&'static str, Vec<Value>)>> = (0..count).map(|_| None).collect();
+    while let Some(joined) = set.join_next().await {
+        let (index, name, rows) = joined.map_err(|_| ApiError::Database)??;
+        ordered[index] = Some((name, rows));
+    }
+    Ok(Arc::new(ordered.into_iter().flatten().collect()))
 }
 
 pub(crate) fn filter_boards<'a>(
@@ -554,15 +619,30 @@ pub(crate) async fn standings(
     let Some(origin) = state.origin(&headers) else {
         return StatusCode::BAD_REQUEST.into_response();
     };
+    let endpoint = uri
+        .path_and_query()
+        .map(|path| path.as_str())
+        .unwrap_or_default();
+    let cache_key = if !state.cache_lifetime.is_zero() {
+        generation(&state)
+            .await
+            .map(|generation| (generation, origin.clone(), endpoint.to_owned()))
+    } else {
+        None
+    };
+    if let Some(key) = &cache_key
+        && let Some(bytes) = state.standings_json.get(key).await
+    {
+        return api_response((
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            bytes,
+        ));
+    }
     let season = requested_season(uri.query().unwrap_or_default(), state.current_season);
     let boards = cached_boards(&state, season, &origin, View::Api).await;
     let Ok(boards) = boards else {
         return json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error.");
     };
-    let endpoint = uri
-        .path_and_query()
-        .map(|path| path.as_str())
-        .unwrap_or_default();
     let available_seasons = available_seasons(state.current_season);
     #[derive(Serialize)]
     struct Standings<'a> {
@@ -575,7 +655,7 @@ pub(crate) async fn standings(
         standings: BTreeMap<&'static str, &'a [Value]>,
         links: Value,
     }
-    api_response(Json(Standings {
+    let payload = Standings {
         season: season.to_string(),
         season_display: season_display(season),
         available_seasons,
@@ -584,7 +664,18 @@ pub(crate) async fn standings(
         online_qual_bar: ONLINE_QUAL_BAR as u8,
         standings: filter_boards(&boards, &uri),
         links: json!({"self": proxy_url(&origin, endpoint)}),
-    }))
+    };
+    if let Some(key) = cache_key
+        && let Ok(bytes) = serde_json::to_vec(&payload)
+    {
+        let bytes = axum::body::Bytes::from(bytes);
+        state.standings_json.insert(key, bytes.clone()).await;
+        return api_response((
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            bytes,
+        ));
+    }
+    api_response(Json(payload))
 }
 
 pub(crate) fn available_seasons(current_season: i32) -> Vec<Value> {
@@ -600,3 +691,6 @@ pub(crate) async fn standings_options() -> Response {
         "Return TOTY/COTY/SOTY/NOTY/Online standings in a machine-friendly format.\nRequires a season query parameter (defaults to CURRENT_SEASON).",
     )
 }
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,499 @@
+use axum::{Router, http::StatusCode};
+use scraper::{Html, Selector};
+use serde_json::{Value, json};
+use sqlx::AnyPool;
+
+use crate::support::{self, Browser, profile, school, tournament};
+
+const ENTRY: &str = "/core/tournaments/data_entry";
+const BP_TYPES: [(i64, &str); 6] = [
+    (1, "Brandeis IV"),
+    (2, "Yale IV"),
+    (3, "NorthAms"),
+    (5, "Worlds"),
+    (6, "NAUDC"),
+    (16, "USUDC"),
+];
+
+pub(super) async fn event(
+    pool: &AnyPool,
+    campus: i64,
+    name: &str,
+    kind: i64,
+    season: i32,
+    month: u32,
+) -> i64 {
+    let id = tournament(pool, name, campus).await;
+    sqlx::query("UPDATE core_tournament SET qual_type=$1,qual=$2,season=$3,date=$4,autoqual_bar=$5 WHERE id=$6")
+        .bind(kind)
+        .bind(kind == 0)
+        .bind(season.to_string())
+        .bind(format!("{season}-{month:02}-01"))
+        .bind(i64::from(kind != 0))
+        .bind(id)
+        .execute(pool)
+        .await
+        .unwrap();
+    id
+}
+
+async fn admin(pool: &AnyPool, season: i32) -> (Router, Browser) {
+    support::create_staff(pool).await;
+    let app = black_rod::app(
+        black_rod::AppState::new(pool.clone(), season)
+            .with_release_root(&support::root())
+            .with_session_secret(support::SECRET.to_owned()),
+    );
+    let (browser, _) = Browser::signin(&app, false, "/").await;
+    (app, browser)
+}
+
+pub(super) async fn club_points(pool: &AnyPool, campus: i64, season: &str) -> f64 {
+    sqlx::query_scalar(
+        "SELECT CAST(COALESCE(SUM(points),0) AS DOUBLE PRECISION) FROM core_coty
+         WHERE school_id=$1 AND season=$2",
+    )
+    .bind(campus)
+    .bind(season)
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+pub(super) async fn qualifications(
+    pool: &AnyPool,
+    person: i64,
+    season: &str,
+) -> Vec<(i64, Option<i64>)> {
+    sqlx::query_as(
+        "SELECT CAST(qual_type AS BIGINT),CAST(tournament_id AS BIGINT) FROM core_qual
+         WHERE debater_id=$1 AND season=$2 ORDER BY qual_type",
+    )
+    .bind(person)
+    .bind(season)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn enter(
+    app: &Router,
+    browser: &Browser,
+    tournament: i64,
+    recipients: &[i64],
+    result: Option<(i64, i64, i64)>,
+) -> (StatusCode, String) {
+    let tournament = tournament.to_string();
+    let recipient_ids: Vec<_> = recipients.iter().map(i64::to_string).collect();
+    let mut fields = vec![
+        ("tournament", tournament.as_str()),
+        (
+            "varsity_teams-TOTAL_FORMS",
+            if result.is_some() { "1" } else { "0" },
+        ),
+        ("varsity_teams-INITIAL_FORMS", "0"),
+        ("varsity_speakers-TOTAL_FORMS", "0"),
+        ("varsity_speakers-INITIAL_FORMS", "0"),
+        ("novice_teams-TOTAL_FORMS", "0"),
+        ("novice_teams-INITIAL_FORMS", "0"),
+        ("novice_speakers-TOTAL_FORMS", "0"),
+        ("novice_speakers-INITIAL_FORMS", "0"),
+        ("unplaced_teams-TOTAL_FORMS", "0"),
+        ("unplaced_teams-INITIAL_FORMS", "0"),
+    ];
+    fields.extend(
+        recipient_ids
+            .iter()
+            .map(|id| ("autoqual_debaters", id.as_str())),
+    );
+    let result_fields = result
+        .map(|(first, second, place)| [first.to_string(), second.to_string(), place.to_string()]);
+    if let Some([first, second, place]) = result_fields.as_ref() {
+        fields.extend([
+            ("varsity_teams-0-debater_one", first.as_str()),
+            ("varsity_teams-0-debater_two", second.as_str()),
+            ("varsity_teams-0-ORDER", place.as_str()),
+            ("varsity_teams-0-counts_for_points", "on"),
+        ]);
+    }
+    let (status, _, body) = browser.submit(app, ENTRY, &fields).await;
+    (status, body)
+}
+
+pub(super) async fn save(
+    app: &Router,
+    browser: &Browser,
+    event: i64,
+    recipients: &[i64],
+    result: Option<(i64, i64, i64)>,
+) {
+    let (status, body) = enter(app, browser, event, recipients, result).await;
+    assert_eq!(
+        status,
+        StatusCode::FOUND,
+        "Could not save tournament {event}: {body}"
+    );
+}
+
+pub(super) async fn rebuild(app: &Router, browser: &Browser, season: &str, award: &str) {
+    let (status, _, body) = browser
+        .submit(
+            app,
+            "/core/rankings-recompute/",
+            &[("season", season), ("ranking_type", award)],
+        )
+        .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        serde_json::from_str::<Value>(&body).unwrap()["success"],
+        true
+    );
+}
+
+async fn get_json(app: &Router, path: &str) -> Value {
+    let (status, _, body) =
+        support::send(app, "GET", path, &[("accept", "application/json")], "").await;
+    assert_eq!(status, StatusCode::OK, "{path}: {body}");
+    serde_json::from_str(&body).unwrap()
+}
+
+pub(super) async fn manual_sources(pool: &AnyPool, person: i64) -> Vec<i64> {
+    sqlx::query_scalar(
+        "SELECT CAST(tournament_id AS BIGINT) FROM core_tournamentautoqual WHERE debater_id=$1 ORDER BY tournament_id",
+    )
+    .bind(person)
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+async fn assert_no_team_placements(pool: &AnyPool) {
+    assert_eq!(
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT (SELECT COUNT(*) FROM core_team),(SELECT COUNT(*) FROM core_teamresult)"
+        )
+        .fetch_one(pool)
+        .await
+        .unwrap(),
+        (0, 0)
+    );
+}
+
+#[tokio::test]
+async fn individual_bp_qualifications_use_the_season_bonus_rule_on_save_and_rebuild() {
+    for (year, expected_points) in [(2025, 6.0), (2026, 0.0), (2027, 0.0)] {
+        let (_directory, pool) = support::empty_sqlite().await;
+        let (app, browser) = admin(&pool, year).await;
+        let season = year.to_string();
+        for (kind, name) in BP_TYPES {
+            let campus = school(&pool, &format!("{name} University")).await;
+            let person = profile(&pool, "Individual Recipient", campus, Some(&season)).await;
+            let event = event(&pool, campus, name, kind, year, 9).await;
+            let verify = async || {
+                assert_eq!(
+                    qualifications(&pool, person, &season).await,
+                    [(kind, Some(event))]
+                );
+                assert_eq!(manual_sources(&pool, person).await, [event]);
+                assert_eq!(
+                    club_points(&pool, campus, &season).await,
+                    expected_points,
+                    "{name} {season}"
+                );
+                let detail = get_json(
+                    &app,
+                    &format!("/api/schools/{campus}/detail/?season={year}"),
+                )
+                .await;
+                let rows = detail["season_summary"]["coty_breakdown"]
+                    .as_array()
+                    .unwrap();
+                assert_eq!(rows.len(), 1);
+                assert_eq!(rows[0]["debater"]["id"], person);
+                assert_eq!(rows[0]["qualled"], true);
+                assert_eq!(rows[0]["contribution"].as_f64(), Some(expected_points));
+            };
+            for _ in 0..2 {
+                save(&app, &browser, event, &[person], None).await;
+                verify().await;
+            }
+            for _ in 0..2 {
+                rebuild(&app, &browser, &season, "coty").await;
+                verify().await;
+            }
+            let path = format!("/core/tournaments/?season={year}");
+            let (status, _, list) = support::send(&app, "GET", &path, &[], "").await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            let directory = Html::parse_document(&list);
+            let links = Selector::parse("table tbody a").unwrap();
+            let detail_url = format!("/core/tournaments/{event}");
+            assert!(
+                directory.select(&links).any(|link| {
+                    link.attr("href") == Some(detail_url.as_str())
+                        && link.text().collect::<String>().trim() == name
+                }),
+                "{name} {season}"
+            );
+        }
+        assert_no_team_placements(&pool).await;
+    }
+}
+
+#[tokio::test]
+async fn bp_team_placements_qualify_without_a_current_season_club_bonus() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Placement University").await;
+    let away = school(&pool, "Partner University").await;
+    let (app, browser) = admin(&pool, 2026).await;
+    for (kind, name) in BP_TYPES.into_iter().filter(|(kind, _)| *kind != 16) {
+        let person = profile(&pool, "Winning Debater", campus, Some("2026")).await;
+        let partner = profile(&pool, "Winning Partner", away, Some("2026")).await;
+        let event = event(&pool, campus, name, kind, 2026, 9).await;
+        save(&app, &browser, event, &[], Some((person, partner, 1))).await;
+        assert_eq!(
+            qualifications(&pool, person, "2026").await,
+            [(kind, Some(event))]
+        );
+        assert!(manual_sources(&pool, person).await.is_empty());
+        assert_eq!(club_points(&pool, campus, "2026").await, 0.0, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn regular_qualification_adds_one_bonus_and_can_leave_a_bp_qualification_behind() {
+    for bp_first in [true, false] {
+        for rebuild_after_save in [true, false] {
+            let (_directory, pool) = support::empty_sqlite().await;
+            let campus = school(&pool, "Autoqual University").await;
+            let away = school(&pool, "Partner University").await;
+            let person = profile(&pool, "Individual Recipient", campus, Some("2026")).await;
+            let partner = profile(&pool, "Regular Partner", away, Some("2026")).await;
+            let bp = event(&pool, campus, "Yale IV", 2, 2026, 9).await;
+            let regular = event(&pool, campus, "Regular Invitational", 0, 2026, 10).await;
+            let (app, browser) = admin(&pool, 2026).await;
+            let save_regular = async |place| {
+                save(&app, &browser, regular, &[], Some((person, partner, place))).await;
+                if rebuild_after_save {
+                    rebuild(&app, &browser, "2026", "coty").await;
+                }
+            };
+            if bp_first {
+                save(&app, &browser, bp, &[person], None).await;
+            }
+            save_regular(4).await;
+            assert_eq!(club_points(&pool, campus, "2026").await, 4.5);
+            save_regular(1).await;
+            if !bp_first {
+                save(&app, &browser, bp, &[person], None).await;
+            }
+            if rebuild_after_save {
+                rebuild(&app, &browser, "2026", "coty").await;
+            }
+            assert_eq!(
+                qualifications(&pool, person, "2026").await,
+                [(0, None), (2, Some(bp))]
+            );
+            assert_eq!(club_points(&pool, campus, "2026").await, 20.0);
+            save_regular(4).await;
+            assert_eq!(qualifications(&pool, person, "2026").await, [(2, Some(bp))]);
+            assert_eq!(club_points(&pool, campus, "2026").await, 4.5);
+        }
+    }
+}
+
+#[tokio::test]
+async fn result_entry_keeps_the_remaining_source_of_an_individual_qualification() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Autoqual University").await;
+    let person = profile(&pool, "Individual Recipient", campus, Some("2026")).await;
+    let first = event(
+        &pool,
+        campus,
+        "First Gender Minority Invitational",
+        10,
+        2026,
+        9,
+    )
+    .await;
+    let second = event(
+        &pool,
+        campus,
+        "Second Gender Minority Invitational",
+        10,
+        2026,
+        10,
+    )
+    .await;
+    let (app, browser) = admin(&pool, 2026).await;
+    for event in [first, second] {
+        save(&app, &browser, event, &[person], None).await;
+    }
+    assert_eq!(manual_sources(&pool, person).await, [first, second]);
+    assert_eq!(
+        qualifications(&pool, person, "2026").await,
+        [(10, Some(first))]
+    );
+    assert_eq!(club_points(&pool, campus, "2026").await, 6.0);
+    save(&app, &browser, first, &[], None).await;
+    assert_eq!(manual_sources(&pool, person).await, [second]);
+    assert_eq!(
+        qualifications(&pool, person, "2026").await,
+        [(10, Some(second))]
+    );
+    assert_eq!(club_points(&pool, campus, "2026").await, 6.0);
+    save(&app, &browser, second, &[], None).await;
+    assert!(manual_sources(&pool, person).await.is_empty());
+    assert!(qualifications(&pool, person, "2026").await.is_empty());
+    assert_eq!(club_points(&pool, campus, "2026").await, 0.0);
+    assert_no_team_placements(&pool).await;
+}
+
+#[tokio::test]
+async fn result_entry_displays_individual_recipients_and_rejects_invalid_entries() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Autoqual University").await;
+    let person = profile(&pool, "Individual Recipient", campus, Some("2026")).await;
+    let regular = event(&pool, campus, "Regular Invitational", 0, 2026, 9).await;
+    let bp = event(&pool, campus, "USUDC", 16, 2026, 10).await;
+    let (app, browser) = admin(&pool, 2026).await;
+
+    for (event, recipient, error) in [
+        (
+            regular,
+            person,
+            "Choose an autoqual tournament type before entering recipients.",
+        ),
+        (bp, 99999, "Select a valid choice."),
+    ] {
+        let (status, markup) = enter(&app, &browser, event, &[recipient], None).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(markup.contains(error));
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_tournamentautoqual")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            0
+        );
+        assert!(qualifications(&pool, person, "2026").await.is_empty());
+    }
+    save(&app, &browser, bp, &[person], None).await;
+    assert_eq!(manual_sources(&pool, person).await, [bp]);
+    assert_eq!(
+        qualifications(&pool, person, "2026").await,
+        [(16, Some(bp))]
+    );
+    assert_eq!(club_points(&pool, campus, "2026").await, 0.0);
+    let entry = format!("{ENTRY}?tournament={bp}");
+    let (status, _, markup) = browser.get(&app, &entry).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(markup.contains("Individual autoqual recipients"));
+    assert!(markup.contains("No team or placement is recorded"));
+    let html = Html::parse_document(&markup);
+    let selected = Selector::parse("select[name=autoqual_debaters] option[selected]").unwrap();
+    let option = html.select(&selected).next().unwrap();
+    assert_eq!(
+        option.attr("value").unwrap().parse::<i64>().unwrap(),
+        person
+    );
+    assert!(
+        option
+            .text()
+            .collect::<String>()
+            .contains("Individual Recipient")
+    );
+    let (status, _, detail) =
+        support::send(&app, "GET", &format!("/core/tournaments/{bp}"), &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(detail.contains("Individual Autoqual Recipients"));
+    assert!(detail.contains("Individual Recipient"));
+
+    save(&app, &browser, bp, &[], None).await;
+    assert!(manual_sources(&pool, person).await.is_empty());
+    assert!(qualifications(&pool, person, "2026").await.is_empty());
+    assert_no_team_placements(&pool).await;
+}
+
+#[tokio::test]
+async fn club_replay_places_the_bonus_on_the_later_regular_qualification() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Replay University").await;
+    let away = school(&pool, "Partner University").await;
+    let person = profile(&pool, "Individual Recipient", campus, Some("2026")).await;
+    let partner = profile(&pool, "Regular Partner", away, Some("2026")).await;
+    let bp = event(&pool, campus, "Yale IV", 2, 2026, 9).await;
+    let regular = event(&pool, campus, "Regular Invitational", 0, 2026, 10).await;
+    let (app, browser) = admin(&pool, 2026).await;
+    save(&app, &browser, bp, &[person], None).await;
+    save(&app, &browser, regular, &[], Some((person, partner, 1))).await;
+
+    let replay = get_json(&app, "/api/standings/replay/?season=2026&board=coty").await;
+    assert_eq!(
+        replay["timeline_dates"],
+        json!(["2026-09-01", "2026-10-01"])
+    );
+    let row = replay["standings"]["coty"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["school"]["id"] == campus)
+        .unwrap();
+    assert_eq!(row["points"].as_f64(), Some(20.0));
+    let markers = row["all_markers"].as_array().unwrap();
+    assert_eq!(markers.len(), 3);
+    let manual = &markers[0];
+    assert_eq!(manual["marker_type"], "autoqual");
+    assert_eq!(manual["points"].as_f64(), Some(0.0));
+    assert_eq!(manual["qualification"]["type"], 2);
+    assert_eq!(manual["earned_on"], "2026-09-01");
+    assert_eq!(manual["tournament"]["id"], bp);
+    assert!(manual.get("place").unwrap().is_null());
+    assert!(manual.get("result_id").unwrap().is_null());
+    let bonus = markers
+        .iter()
+        .find(|marker| marker["marker_type"] == "qual_bonus")
+        .unwrap();
+    assert_eq!(bonus["points"].as_f64(), Some(6.0));
+    assert_eq!(bonus["earned_on"], "2026-10-01");
+    assert_eq!(bonus["tournament"]["id"], regular);
+    assert_eq!(bonus["qualification"]["type"], 0);
+}
+
+#[tokio::test]
+async fn rebuilding_the_current_club_board_corrects_an_old_bp_bonus_without_changing_previous_seasons()
+ {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Autoqual University").await;
+    let away = school(&pool, "Partner University").await;
+    let person = profile(&pool, "Individual Recipient", campus, Some("2026")).await;
+    let partner = profile(&pool, "Regular Partner", away, Some("2026")).await;
+    let bp = event(&pool, campus, "Yale IV", 2, 2026, 9).await;
+    let regular = event(&pool, campus, "Regular Invitational", 0, 2026, 10).await;
+    let (app, browser) = admin(&pool, 2026).await;
+    save(&app, &browser, bp, &[person], None).await;
+    save(&app, &browser, regular, &[], Some((person, partner, 2))).await;
+    sqlx::query("UPDATE core_coty SET points=16 WHERE school_id=$1 AND season='2026'")
+        .bind(campus)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core_coty (school_id,season,points,place,tied) VALUES ($1,'2025',16,1,FALSE)",
+    )
+    .bind(campus)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_qualpoints (debater_id,season,points) VALUES ($1,'2025',10)")
+        .bind(person)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_qual (debater_id,season,qual_type,points,place,tied) VALUES ($1,'2025',2,-1,-1,FALSE)").bind(person).execute(&pool).await.unwrap();
+
+    rebuild(&app, &browser, "2026", "coty").await;
+    assert_eq!(club_points(&pool, campus, "2025").await, 16.0);
+    assert_eq!(club_points(&pool, campus, "2026").await, 10.0);
+    assert_eq!(qualifications(&pool, person, "2025").await, [(2, None)]);
+    assert_eq!(qualifications(&pool, person, "2026").await, [(2, Some(bp))]);
+}

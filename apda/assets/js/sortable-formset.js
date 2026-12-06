@@ -1,3 +1,8 @@
+import $ from "jquery";
+import "jquery-ui/ui/widgets/sortable";
+import "jquery-ui/ui/widgets/mouse";
+import "jquery-ui/ui/widget";
+
 class SortableFormset {
   constructor(container, options = {}) {
     this.container = $(container);

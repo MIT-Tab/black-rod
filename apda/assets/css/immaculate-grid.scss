@@ -191,6 +191,69 @@
   overflow-y: auto;
 }
 
+.immaculate-answer-item {
+  padding: 0;
+
+  summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    padding: 0.65rem 0.85rem;
+    cursor: pointer;
+
+    &::-webkit-details-marker {
+      display: none;
+    }
+
+    &:focus-visible {
+      outline: 2px solid currentColor;
+      outline-offset: -2px;
+    }
+  }
+
+  .immaculate-answer-score {
+    margin-left: auto;
+  }
+
+  details[open] .immaculate-answer-chevron {
+    transform: rotate(135deg);
+  }
+}
+
+.immaculate-answer-chevron {
+  flex: 0 0 auto;
+  width: 0.45rem;
+  height: 0.45rem;
+  border: solid currentColor;
+  border-width: 1px 1px 0 0;
+  transform: rotate(45deg);
+}
+
+.immaculate-score-explanation {
+  padding: 0.25rem 0.85rem 0.75rem;
+}
+
+.immaculate-score-breakdown {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 0.25rem 0.75rem;
+
+  dt {
+    font-weight: 400;
+    overflow-wrap: anywhere;
+  }
+
+  dd {
+    margin-bottom: 0;
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+  }
+
+  :nth-last-child(-n + 2) {
+    font-weight: 700;
+  }
+}
+
 .immaculate-square .immaculate-miss-count {
   font-size: 0.7rem;
 }

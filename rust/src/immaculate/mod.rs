@@ -12,7 +12,7 @@ use axum::{
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header},
     response::{Html, IntoResponse, Response},
 };
-use chrono::{Datelike, Days, FixedOffset, NaiveDate, Utc};
+use chrono::{DateTime, Datelike, Days, FixedOffset, NaiveDate, Utc};
 use minijinja::context;
 use scoring::{Board, CELLS, Guess, breakdown, person_key, solved};
 use serde_json::{Value, json};
@@ -26,7 +26,8 @@ use crate::{ApiError, AppState, flash, login, session, web};
 const BOARD: &str = "
     SELECT CAST(id AS BIGINT) AS id, CAST(date AS TEXT) AS day, CAST(rows AS TEXT) AS rows,
         CAST(columns AS TEXT) AS columns, CAST(answers AS TEXT) AS answers,
-        CAST(aliases AS TEXT) AS aliases, CAST(clue_memberships AS TEXT) AS memberships
+        CAST(aliases AS TEXT) AS aliases, CAST(clue_memberships AS TEXT) AS memberships,
+        CAST(score_explanations AS TEXT) AS explanations
     FROM core_immaculategridboard WHERE CAST(date AS TEXT) = $1 AND replaced_at IS NULL
 ";
 const PLAY: &str = "
@@ -52,8 +53,11 @@ const PERSON: &str = "
 ";
 
 pub(super) fn game_day() -> NaiveDate {
-    Utc::now()
-        .with_timezone(&FixedOffset::west_opt(5 * 3600).unwrap())
+    game_day_at(Utc::now())
+}
+
+fn game_day_at(now: DateTime<Utc>) -> NaiveDate {
+    now.with_timezone(&FixedOffset::west_opt(5 * 3600).unwrap())
         .date_naive()
 }
 
@@ -104,6 +108,7 @@ async fn board<'a>(
         rows: serde_json::from_str(row.try_get("rows")?)?,
         columns: serde_json::from_str(row.try_get("columns")?)?,
         answers: serde_json::from_str(row.try_get("answers")?)?,
+        explanations: serde_json::from_str(row.try_get("explanations")?)?,
         aliases: serde_json::from_str(row.try_get("aliases")?)?,
         clue_memberships: serde_json::from_str(row.try_get("memberships")?)?,
     };
@@ -365,7 +370,6 @@ async fn generate_daily(state: &AppState, day: NaiveDate) -> Result<Option<Board
     if let Some(existing) = current_board(state, day).await? {
         return Ok(Some(existing));
     }
-    let sqlite = state.pool.connect_options().database_url.scheme() == "sqlite";
     let mut tx = state.pool.begin().await?;
     let date = day.to_string();
     sqlx::query(
@@ -404,27 +408,35 @@ async fn generate_daily(state: &AppState, day: NaiveDate) -> Result<Option<Board
     let built = tokio::task::spawn_blocking(move || generate::build(day, catalog, &history, None))
         .await
         .map_err(|_| ApiError::Serialization)?;
-    let Some(mut next) = built else {
+    let Some(next) = built else {
         return Ok(None);
     };
     if !visible_on(&mut tx, &next).await? {
         return Ok(None);
     }
+    let next = save_daily_board(&mut tx, next).await?;
+    tx.commit().await?;
+    Ok(Some(next))
+}
+
+async fn save_daily_board(conn: &mut AnyConnection, mut next: Board) -> Result<Board, ApiError> {
+    let date = next.date.to_string();
     sqlx::query(
         "UPDATE core_immaculategridboard SET replaced_at = CURRENT_TIMESTAMP
         WHERE CAST(date AS TEXT) = $1 AND replaced_at IS NULL",
     )
     .bind(&date)
-    .execute(&mut *tx)
+    .execute(&mut *conn)
     .await?;
-    let json_sql = if sqlite {
-        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships)
-         VALUES ($1,$2,$3,$4,$5,$6) RETURNING CAST(id AS BIGINT)"
+    let json_sql = if conn.backend_name() == "SQLite" {
+        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships, score_explanations)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING CAST(id AS BIGINT)"
     } else {
-        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships)
+        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships, score_explanations)
          VALUES (CAST(CAST($1 AS TEXT) AS DATE), CAST(CAST($2 AS TEXT) AS JSONB),
             CAST(CAST($3 AS TEXT) AS JSONB), CAST(CAST($4 AS TEXT) AS JSONB), CAST(CAST($5 AS TEXT) AS JSONB),
-            CAST(CAST($6 AS TEXT) AS JSONB)) RETURNING CAST(id AS BIGINT)"
+            CAST(CAST($6 AS TEXT) AS JSONB),
+            CAST(CAST($7 AS TEXT) AS JSONB)) RETURNING CAST(id AS BIGINT)"
     };
     let memberships = next
         .clue_memberships
@@ -442,11 +454,72 @@ async fn generate_daily(state: &AppState, day: NaiveDate) -> Result<Option<Board
         .bind(serde_json::to_string(&next.answers)?)
         .bind(serde_json::to_string(&next.aliases)?)
         .bind(serde_json::to_string(&memberships)?)
-        .fetch_one(&mut *tx)
+        .bind(serde_json::to_string(&next.explanations)?)
+        .fetch_one(conn)
         .await?;
     next.id = id as u128;
-    tx.commit().await?;
-    Ok(Some(next))
+    Ok(next)
+}
+
+async fn stored_daily_view(
+    pool: &AnyPool,
+    day: NaiveDate,
+    user: i64,
+) -> Result<Option<(Board, Vec<Guess>)>, ApiError> {
+    let mut conn = pool.acquire().await?;
+    let answer_shape = if conn.backend_name() == "SQLite" {
+        "json_array_length(b.answers) = 9"
+    } else {
+        "CASE WHEN jsonb_typeof(b.answers) = 'array' THEN jsonb_array_length(b.answers) = 9 ELSE FALSE END"
+    };
+    let query = format!(
+        "SELECT CAST(b.id AS BIGINT) AS id, CAST(b.rows AS TEXT) AS rows,
+         CAST(b.columns AS TEXT) AS columns, CAST(p.guesses AS TEXT) AS guesses
+         FROM core_immaculategridboard b
+         LEFT JOIN core_immaculategridplay p ON p.board_id=b.id AND p.user_id=$2
+         WHERE CAST(b.date AS TEXT)=$1 AND b.replaced_at IS NULL AND ({answer_shape})"
+    );
+    let Some(row) = sqlx::query(AssertSqlSafe(query))
+        .bind(day.to_string())
+        .bind(user)
+        .fetch_optional(&mut *conn)
+        .await?
+    else {
+        return Ok(None);
+    };
+    let id: i64 = row.try_get("id")?;
+    let mut board = Board {
+        id: id as u128,
+        date: day,
+        rows: serde_json::from_str(row.try_get("rows")?)?,
+        columns: serde_json::from_str(row.try_get("columns")?)?,
+        answers: vec![Default::default(); CELLS],
+        explanations: Vec::new(),
+        aliases: Default::default(),
+        clue_memberships: Default::default(),
+    };
+    if !board.valid_shape() || !visible_on(&mut conn, &board).await? {
+        return Ok(None);
+    }
+    let guesses: Vec<Guess> = row
+        .try_get::<Option<&str>, _>("guesses")?
+        .map(serde_json::from_str)
+        .transpose()?
+        .unwrap_or_default();
+    if guesses.iter().any(|guess| guess.score.is_some()) {
+        // The saved scores determine progress. Only rarity display needs the published answer maps.
+        let Some(answers) = sqlx::query_scalar::<_, String>(
+            "SELECT CAST(answers AS TEXT) FROM core_immaculategridboard WHERE id=$1 AND replaced_at IS NULL",
+        )
+        .bind(id)
+        .fetch_optional(&mut *conn)
+        .await?
+        else {
+            return Ok(None);
+        };
+        board.answers = serde_json::from_str(&answers)?;
+    }
+    Ok(board.valid_shape().then_some((board, guesses)))
 }
 
 async fn daily_data(
@@ -454,10 +527,16 @@ async fn daily_data(
     day: NaiveDate,
     user: i64,
 ) -> Result<Option<Value>, ApiError> {
-    let Some(board) = generate_daily(state, day).await? else {
-        return Ok(None);
+    let (board, guesses) = match stored_daily_view(&state.pool, day, user).await? {
+        Some(view) => view,
+        None => {
+            let Some(board) = generate_daily(state, day).await? else {
+                return Ok(None);
+            };
+            let guesses = guesses(&state.pool, board.id, user).await?;
+            (board, guesses)
+        }
     };
-    let guesses = guesses(&state.pool, board.id, user).await?;
     let ranks = rankings(&state.pool, day, user, false).await?;
     let mut result = scoring::grid(&board, &guesses, false);
     result["today_leaders"] = json!(ranks.today.into_iter().take(3).collect::<Vec<_>>());
@@ -619,13 +698,22 @@ pub(crate) async fn player_board(
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
 ) -> Response {
-    let Ok(user) = session::user(&state.pool, &headers, state.secret.as_deref()).await else {
+    player_board_on(&state, &player_key, &uri, &headers, game_day()).await
+}
+
+async fn player_board_on(
+    state: &AppState,
+    player_key: &str,
+    uri: &Uri,
+    headers: &HeaderMap,
+    today: NaiveDate,
+) -> Response {
+    let Ok(user) = session::user(&state.pool, headers, state.secret.as_deref()).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let Some(viewer) = user.id else {
-        return uncached(login::redirect_to_login(&uri));
+        return uncached(login::redirect_to_login(uri));
     };
-    let today = game_day();
     let filter = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
         .filter(|(key, _)| key == "day")
         .last();
@@ -636,7 +724,7 @@ pub(crate) async fn player_board(
     if !(week_start(today)..=today).contains(&day) {
         return StatusCode::NOT_FOUND.into_response();
     }
-    let board = match current_board(&state, day).await {
+    let board = match current_board(state, day).await {
         Ok(Some(board)) => board,
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -692,9 +780,9 @@ pub(crate) async fn player_board(
         data["miss_names"] = Value::Null;
     }
     render(
-        &state,
+        state,
         &user,
-        &uri,
+        uri,
         "immaculate_grid/player_board.html",
         data,
         StatusCode::OK,
@@ -1072,20 +1160,6 @@ async fn reveal(
     cell: usize,
 ) -> Result<Value, ApiError> {
     let best = board.answers[cell].values().copied().max();
-    let mut viewed = HashSet::new();
-    let mut options: Vec<_> = answer_profiles(pool, board, cell).await?
-        .into_iter().filter(|profile| viewed.insert(profile.current_identity.clone())).map(|profile| {
-            json!({"name":profile.name, "school":profile.school, "score":profile.score, "tier":scoring::tier(profile.score, best)})
-        }).collect();
-    options.sort_by(|a, b| {
-        b["score"].as_i64().cmp(&a["score"].as_i64()).then_with(|| {
-            a["name"]
-                .as_str()
-                .unwrap_or_default()
-                .to_lowercase()
-                .cmp(&b["name"].as_str().unwrap_or_default().to_lowercase())
-        })
-    });
     let clues = [
         &board.rows[cell / scoring::WIDTH],
         &board.columns[cell % scoring::WIDTH],
@@ -1111,12 +1185,56 @@ async fn reveal(
             .then_some((*topic).to_owned())
         })
         .collect();
-    let catalog = if approximate || !needed.is_empty() {
+    let profiles = answer_profiles(pool, board, cell).await?;
+    let published = board.explanations.get(cell);
+    let reconstruct = published.is_none() && !profiles.is_empty();
+    let catalog = if approximate || !needed.is_empty() || reconstruct {
         let mut conn = pool.acquire().await?;
         Some(catalog::load(&mut conn, board.date, &needed).await?)
     } else {
         None
     };
+    let reconstructed = if reconstruct {
+        catalog.as_ref().and_then(|catalog| {
+            Some(generate::answer_explanations(
+                catalog,
+                catalog.clues.get(&clues[0].key)?,
+                catalog.clues.get(&clues[1].key)?,
+            ))
+        })
+    } else {
+        None
+    };
+    let mut viewed = HashSet::new();
+    let mut options: Vec<_> = profiles
+        .into_iter()
+        .filter(|profile| viewed.insert(profile.current_identity.clone()))
+        .map(|profile| {
+            let saved = published.and_then(|cell| cell.get(&profile.person));
+            let estimate = reconstructed.as_ref().and_then(|cell| {
+                let person = catalog.as_ref()?.aliases.get(&profile.id)?;
+                cell.get(person)
+            });
+            let explanation = saved.or(estimate);
+            json!({
+                "name": profile.name,
+                "school": profile.school,
+                "score": profile.score,
+                "tier": scoring::tier(profile.score, best),
+                "explanation": explanation,
+                "recalculated_score": estimate.map(generate::ScoreExplanation::score),
+            })
+        })
+        .collect();
+    options.sort_by(|a, b| {
+        b["score"].as_i64().cmp(&a["score"].as_i64()).then_with(|| {
+            a["name"]
+                .as_str()
+                .unwrap_or_default()
+                .to_lowercase()
+                .cmp(&b["name"].as_str().unwrap_or_default().to_lowercase())
+        })
+    });
     let misses: Vec<_> = guesses
         .iter()
         .map(|guess| {
@@ -1232,126 +1350,4 @@ pub(crate) async fn answers(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[tokio::test]
-    async fn giving_up_uses_a_frozen_lowest_score_without_adding_a_guess_or_penalty() {
-        sqlx::any::install_default_drivers();
-        let pool = sqlx::any::AnyPoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        for sql in [
-            "CREATE TABLE core_school (id BIGINT, name TEXT)",
-            "CREATE TABLE core_debater (id BIGINT, alias_group_id BIGINT, school_id BIGINT, first_name TEXT, last_name TEXT, temporary BOOLEAN, synthetic BOOLEAN)",
-            "INSERT INTO core_debater VALUES (1, NULL, NULL, 'Rare', 'Answer', FALSE, FALSE), (2, NULL, NULL, 'Common', 'Answer', FALSE, FALSE), (3, NULL, NULL, 'Unavailable', 'Answer', TRUE, FALSE)",
-        ] {
-            sqlx::query(sql).execute(&pool).await.unwrap();
-        }
-        let board = Board {
-            id: 1,
-            date: game_day(),
-            rows: Vec::new(),
-            columns: Vec::new(),
-            answers: vec![
-                [("d1".into(), 60), ("d2".into(), 20), ("d3".into(), 1)]
-                    .into_iter()
-                    .collect(),
-            ],
-            aliases: [(1, "d1".into()), (2, "d2".into()), (3, "d3".into())]
-                .into_iter()
-                .collect(),
-            clue_memberships: Default::default(),
-        };
-        let item = pick_guess(&pool, &board, &[], None, 0, 0)
-            .await
-            .unwrap()
-            .unwrap();
-        assert_eq!(item.name, "Common Answer");
-        assert_eq!(item.score, Some(0));
-        let guesses = [item];
-        assert_eq!(breakdown(&guesses).attempts, 0);
-        assert_eq!(breakdown(&guesses).score, 0);
-        assert!(solved(&guesses).contains_key(&0));
-        assert!(
-            pick_guess(&pool, &board, &guesses, None, 0, 1)
-                .await
-                .unwrap()
-                .is_err()
-        );
-    }
-
-    #[tokio::test]
-    async fn career_scores_span_daily_history_and_exclude_incognito_and_replacements() {
-        sqlx::any::install_default_drivers();
-        let pool = sqlx::any::AnyPoolOptions::new()
-            .max_connections(1)
-            .connect("sqlite::memory:")
-            .await
-            .unwrap();
-        for sql in [
-            "CREATE TABLE core_user (id BIGINT, username TEXT, first_name TEXT, last_name TEXT, grid_incognito_key TEXT)",
-            "INSERT INTO core_user VALUES (1, 'One', '', '', NULL), (2, 'Two', '', '', NULL), (3, 'Hidden', '', '', 'secret')",
-            "CREATE TABLE core_immaculategridboard (id BIGINT, date TEXT, replaced_at TEXT)",
-            "INSERT INTO core_immaculategridboard VALUES (1, '2026-10-01', NULL), (2, '2026-11-18', NULL), (3, '2026-11-19', NULL), (4, '2026-11-17', 'replaced')",
-            "CREATE TABLE core_immaculategridplay (board_id BIGINT, user_id BIGINT, guesses TEXT)",
-        ] {
-            sqlx::query(sql).execute(&pool).await.unwrap();
-        }
-        for (board, user, score) in [
-            (1, 1, 70),
-            (2, 1, 81),
-            (2, 2, 80),
-            (2, 3, 900),
-            (3, 2, 900),
-            (4, 2, 900),
-        ] {
-            let guesses =
-                json!([{"cell":0,"person":"d1","name":"Answer","score":score}]).to_string();
-            sqlx::query("INSERT INTO core_immaculategridplay VALUES ($1,$2,$3)")
-                .bind(board)
-                .bind(user)
-                .bind(guesses)
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
-        let scores = rankings(&pool, "2026-11-18".parse().unwrap(), 1, true)
-            .await
-            .unwrap();
-        assert_eq!(scores.career_total.len(), 2);
-        assert_eq!(scores.career_total[0]["score"], 151);
-        assert_eq!(scores.career_total[0]["games"], 2);
-        assert_eq!(scores.career_average[0]["id"], 2);
-        assert_eq!(scores.career_average[1]["score"], 75.5);
-        let response = render(
-            &AppState::new(pool, 2026),
-            &session::User::default(),
-            &"/immaculate-grid/leaderboard/".parse().unwrap(),
-            "immaculate_grid/leaderboard.html",
-            json!({"career_total_leaders":scores.career_total, "career_average_leaders":scores.career_average,
-                "today_leaders": [], "week_leaders": [], "week_days": [], "infinite_leaders": [], "all_time_leaders": []}),
-            StatusCode::OK,
-        );
-        assert_eq!(response.status(), StatusCode::OK);
-        let bytes = axum::body::to_bytes(response.into_body(), 1024 * 1024)
-            .await
-            .unwrap();
-        let html = String::from_utf8(bytes.to_vec()).unwrap();
-        assert!(html.contains("75.50"));
-    }
-
-    #[test]
-    fn leaderboard_ties_follow_unicode_case_folding() {
-        let mut rows = [
-            json!({"name":"Gross","id":2,"score":50}),
-            json!({"name":"Groß","id":1,"score":50}),
-        ];
-        rank(&mut rows, 2);
-        assert_eq!(rows[0]["id"], 1);
-        assert_eq!(rows[1]["id"], 2);
-        assert_eq!(rows[0]["rank"], rows[1]["rank"]);
-    }
-}
+mod tests;

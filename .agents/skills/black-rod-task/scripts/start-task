@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 1 || ! $1 =~ ^[a-z0-9]+(-[a-z0-9]+)*$ ]]; then
+  echo "Usage: start-task <kebab-case-slug>" >&2
+  exit 2
+fi
+
+root=$(git rev-parse --show-toplevel)
+slug=$1
+branch="codex/$slug"
+worktree="$root-$slug"
+
+git -C "$root" fetch origin master
+git -C "$root" worktree add --no-track -b "$branch" "$worktree" origin/master
+printf 'Worktree: %s\nBranch: %s\n' "$worktree" "$branch"

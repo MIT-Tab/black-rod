@@ -28,6 +28,7 @@ percent-encoding = "2"
 regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum"] }
 tokio-stream = "0.1"
 tower = { version = "0.5", features = ["util"] }
 tower-http = { version = "0.6", features = ["fs"] }
@@ -44,7 +45,7 @@ sqlx = { version = "0.9", default-features = false, features = [
     "postgres",
     "runtime-tokio",
     "sqlite",
-    "tls-rustls-ring-webpki",
+    "tls-rustls-aws-lc-rs",
 ] }
 url = "2"
 unicode-normalization = "0.1"
@@ -64,3 +65,7 @@ adotenv = { version = "1.8.0", default-features = false }
 
 [dev-dependencies]
 http-body-util = "0.1"
+tracing = "0.1"
+
+[profile.release]
+lto = "thin"

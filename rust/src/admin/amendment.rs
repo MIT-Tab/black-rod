@@ -1,6 +1,7 @@
 mod imports;
 pub(super) mod record;
 pub(super) mod round;
+pub(crate) use record::backfill as backfill_synthetic_resolutions;
 
 use axum::{
     extract::{FromRequest, Multipart, Request, State},

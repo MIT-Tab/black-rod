@@ -1,6 +1,10 @@
 {% extends "base/base.html" %}
 {% load ui_forms %}
 
+{% block jquery %}
+    <script src="/static/admin/js/vendor/jquery/jquery.min.js"></script>
+{% endblock jquery %}
+
 {% block extra_head %}
     {{ block.super }}
     <link rel="stylesheet"

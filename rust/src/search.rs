@@ -11,10 +11,9 @@ use axum::{
 use minijinja::context;
 use regex::Regex;
 use serde::Serialize;
-use sqlx::{AnyPool, Row};
-use tokio_stream::StreamExt;
+use sqlx::AnyPool;
 
-use crate::{ApiError, AppState, session, web};
+use crate::{ApiError, AppState, bulk, session, web};
 
 static TOKENS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"[\p{L}\p{N}_]+(\.?[\p{L}\p{N}_]+)*").expect("valid search tokenizer")
@@ -27,25 +26,97 @@ const STOP_WORDS: &[&str] = &[
     "when", "will", "with", "yet", "you", "your",
 ];
 const PAGE_SIZE: usize = 20;
-const SOURCE: &str = "
-    SELECT CAST(d.id AS BIGINT) AS id, TRIM(d.first_name || ' ' || d.last_name) AS name,
-        CAST(s.id AS BIGINT) AS school_id, s.name AS school
+const SOURCE_SQLITE: &str = "
+    SELECT COALESCE(json_group_array(json_array(
+        CAST(d.id AS BIGINT), TRIM(d.first_name || ' ' || d.last_name),
+        CAST(s.id AS BIGINT), s.name
+    )), '[]')
     FROM core_debater d LEFT JOIN core_school s ON s.id = d.school_id
-    WHERE NOT d.temporary AND NOT d.synthetic ORDER BY d.id
+    WHERE NOT d.temporary AND NOT d.synthetic
+";
+const SOURCE_POSTGRES: &str = "
+    SELECT CAST(COALESCE(json_agg(json_build_array(
+        CAST(d.id AS BIGINT), TRIM(d.first_name || ' ' || d.last_name),
+        CAST(s.id AS BIGINT), s.name
+    )), '[]'::json) AS TEXT)
+    FROM core_debater d LEFT JOIN core_school s ON s.id = d.school_id
+    WHERE NOT d.temporary AND NOT d.synthetic
 ";
 
-fn terms(input: &str) -> Vec<String> {
-    TOKENS
-        .find_iter(input)
-        .filter_map(|word| {
-            let term = word.as_str().to_lowercase();
-            if term.chars().count() < 2 || STOP_WORDS.contains(&term.as_str()) {
-                None
-            } else {
-                Some(porter_stemmer::stem(&term))
+#[inline]
+fn is_ascii_word(byte: u8) -> bool {
+    byte.is_ascii_alphanumeric() || byte == b'_'
+}
+
+fn push_terms_cached(
+    input: &str,
+    out: &mut Vec<String>,
+    stems: &mut HashMap<String, String>,
+    scratch: &mut String,
+) {
+    if input.is_ascii() {
+        let bytes = input.as_bytes();
+        let len = bytes.len();
+        let mut i = 0;
+        while i < len {
+            while i < len && !is_ascii_word(bytes[i]) {
+                i += 1;
             }
-        })
-        .collect()
+            if i >= len {
+                break;
+            }
+            let start = i;
+            loop {
+                while i < len && is_ascii_word(bytes[i]) {
+                    i += 1;
+                }
+                if i + 1 < len && bytes[i] == b'.' && is_ascii_word(bytes[i + 1]) {
+                    i += 1;
+                } else {
+                    break;
+                }
+            }
+            let word = &input[start..i];
+            if word.len() < 2 {
+                continue;
+            }
+            scratch.clear();
+            scratch.push_str(word);
+            scratch.make_ascii_lowercase();
+            if STOP_WORDS.binary_search(&scratch.as_str()).is_ok() {
+                continue;
+            }
+            if let Some(stemmed) = stems.get(scratch.as_str()) {
+                out.push(stemmed.clone());
+            } else {
+                let stemmed = porter_stemmer::stem(scratch);
+                stems.insert(scratch.clone(), stemmed.clone());
+                out.push(stemmed);
+            }
+        }
+        return;
+    }
+    for word in TOKENS.find_iter(input) {
+        let term = word.as_str().to_lowercase();
+        if term.chars().count() < 2 || STOP_WORDS.binary_search(&term.as_str()).is_ok() {
+            continue;
+        }
+        if let Some(stemmed) = stems.get(term.as_str()) {
+            out.push(stemmed.clone());
+        } else {
+            let stemmed = porter_stemmer::stem(&term);
+            stems.insert(term, stemmed.clone());
+            out.push(stemmed);
+        }
+    }
+}
+
+fn terms(input: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut stems = HashMap::new();
+    let mut scratch = String::new();
+    push_terms_cached(input, &mut out, &mut stems, &mut scratch);
+    out
 }
 
 #[derive(PartialEq, Eq, Hash)]
@@ -114,33 +185,54 @@ pub(crate) struct SearchIndex {
 
 impl SearchIndex {
     async fn load(pool: &AnyPool) -> Result<Self, ApiError> {
-        let mut result = Self::default();
-        let mut cursor = sqlx::query(SOURCE).fetch(pool);
+        let mut conn = pool.acquire().await?;
+        let mut rows: Vec<(i64, String, Option<i64>, Option<String>)> =
+            bulk::json_rows(&mut conn, SOURCE_SQLITE, SOURCE_POSTGRES).await?;
+        drop(conn);
+        rows.sort_unstable_by_key(|row| row.0);
+        let mut result = Self {
+            records: Vec::with_capacity(rows.len()),
+            postings: HashMap::with_capacity(rows.len()),
+            average_length: 0.0,
+        };
+        let mut stems: HashMap<String, String> = HashMap::with_capacity(4096);
+        let mut school_terms: HashMap<i64, Vec<String>> = HashMap::with_capacity(256);
+        let mut school_urls: HashMap<i64, String> = HashMap::with_capacity(256);
+        let mut scratch = String::with_capacity(32);
         let mut total = 0_usize;
-        while let Some(row) = cursor.next().await {
-            let row = row?;
-            let id = row.try_get::<i64, _>("id")?;
-            let name = row.try_get::<String, _>("name")?;
-            let school = row
-                .try_get::<Option<i64>, _>("school_id")?
-                .map(|school_id| -> Result<School, sqlx::Error> {
-                    Ok(School {
-                        name: row.try_get("school")?,
-                        url: format!("/core/schools/{school_id}"),
+        for (id, name, school_id, school_name) in rows {
+            let school = match (school_id, school_name) {
+                (Some(school_id), Some(school_name)) => {
+                    let url = school_urls
+                        .entry(school_id)
+                        .or_insert_with(|| format!("/core/schools/{school_id}"))
+                        .clone();
+                    Some(School {
+                        name: school_name,
+                        url,
                     })
-                })
-                .transpose()?;
-            let mut document = terms(&name);
-            if let Some(school) = &school {
-                document.extend(terms(&school.name));
+                }
+                _ => None,
+            };
+            let mut document = Vec::with_capacity(6);
+            push_terms_cached(&name, &mut document, &mut stems, &mut scratch);
+            if let (Some(school_id), Some(school)) = (school_id, &school) {
+                let cached = school_terms.entry(school_id).or_insert_with(|| {
+                    let mut out = Vec::with_capacity(4);
+                    push_terms_cached(&school.name, &mut out, &mut stems, &mut scratch);
+                    out
+                });
+                document.extend(cached.iter().cloned());
             }
             let position = result.records.len();
-            for token in document.iter().collect::<HashSet<_>>() {
-                result
-                    .postings
-                    .entry(token.clone())
-                    .or_default()
-                    .push(position);
+            for token in &document {
+                if let Some(list) = result.postings.get_mut(token.as_str()) {
+                    if list.last() != Some(&position) {
+                        list.push(position);
+                    }
+                } else {
+                    result.postings.insert(token.clone(), vec![position]);
+                }
             }
             total += document.len();
             result.records.push(Record {
@@ -300,6 +392,7 @@ async fn local_generation(state: &AppState) -> Option<uuid::Uuid> {
 
 pub(crate) async fn invalidate(state: &AppState) -> bool {
     state.search.invalidate_all();
+    state.invalidate_page_html();
     if let Some(cache) = &state.memcached {
         if !cache.advance_generation(GENERATION).await {
             eprintln!("Could not invalidate the shared search index");
@@ -351,6 +444,24 @@ pub(crate) async fn matching_debaters(state: &AppState, query: &str) -> Result<V
     Ok(index.matching(&clauses).map(|record| record.id).collect())
 }
 
+async fn public_result_ids(pool: &AnyPool, matches: &[&Record]) -> Result<HashSet<i64>, ApiError> {
+    let ids: Vec<_> = matches.iter().map(|record| record.id).collect();
+    let query = if pool.connect_options().database_url.scheme() == "sqlite" {
+        "SELECT CAST(d.id AS BIGINT) FROM json_each($1) AS matches
+         JOIN core_debater d ON d.id=CAST(matches.value AS BIGINT)
+         WHERE NOT d.temporary AND NOT d.synthetic"
+    } else {
+        "SELECT CAST(d.id AS BIGINT) FROM json_array_elements_text(CAST($1 AS JSON)) AS matches(value)
+         JOIN core_debater d ON d.id=CAST(matches.value AS BIGINT)
+         WHERE NOT d.temporary AND NOT d.synthetic"
+    };
+    let visible = sqlx::query_scalar::<_, i64>(query)
+        .bind(serde_json::to_string(&ids)?)
+        .fetch_all(pool)
+        .await?;
+    Ok(visible.into_iter().collect())
+}
+
 pub(crate) async fn page(
     State(state): State<AppState>,
     OriginalUri(uri): OriginalUri,
@@ -386,7 +497,17 @@ pub(crate) async fn page(
             }
         }
     };
-    let results = index.results(query);
+    let mut results = index.results(query);
+    if !results.is_empty() {
+        let visible = match public_result_ids(&state.pool, &results).await {
+            Ok(visible) => visible,
+            Err(error) => {
+                eprintln!("Could not verify search results: {error:?}");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        };
+        results.retain(|record| visible.contains(&record.id));
+    }
     let Some(offset) = (page_number - 1).checked_mul(PAGE_SIZE) else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -401,7 +522,7 @@ pub(crate) async fn page(
         next_page_number => page_number + 1,
     };
     let common = web::base_context(&state, &user, &uri);
-    match web::render("search/search.html", context! {page,query,..common}) {
+    match web::render_direct("search/search.html", context! {page,query,..common}) {
         Ok(html) => ([(header::VARY, "Cookie")], Html(html)).into_response(),
         Err(error) => {
             eprintln!("Search template failed: {error}");

@@ -694,8 +694,14 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
             "load" | "get_menu" | "cache" | "endcache" => String::new(),
             "endblock" => "{% endblock %}".into(),
             "render_bundle" => {
-                "{% for bundle in bundles %}<script src=\"{{ bundle }}\"></script>{% endfor %}"
-                    .into()
+                let chunk = arguments.trim_matches(['\'', '"']);
+                if chunk.is_empty() || chunk == "main" {
+                    "{% if inline_css %}<style id=\"critical-css\">{{ inline_css|safe }}</style>{% else %}{% for style in style_bundles %}<link rel=\"stylesheet\" href=\"{{ style }}\">{% endfor %}{% endif %}{% for bundle in bundles %}<script src=\"{{ bundle }}\" defer></script>{% endfor %}".into()
+                } else {
+                    format!(
+                        "{{% for style in chunk_styles[{chunk:?}]|default([]) %}}<link rel=\"stylesheet\" href=\"{{{{ style }}}}\">{{% endfor %}}"
+                    )
+                }
             }
             "static" => format!("/static/{}", arguments.trim_matches('\'')),
             "url" => {

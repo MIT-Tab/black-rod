@@ -7,7 +7,8 @@
     <title>{{ head_title|default(title) }}</title>
     {% for pass in [1,2] %}
         {% include "base/_theme_head.html" %}
-        {% for bundle in bundles %}<script src="{{ bundle }}"></script>{% endfor %}
+        {% if inline_css %}<style>{{ inline_css|safe }}</style>{% else %}{% for style in style_bundles %}<link rel="stylesheet" href="{{ style }}">{% endfor %}{% endif %}
+        {% for bundle in bundles %}<script src="{{ bundle }}" defer></script>{% endfor %}
     {% endfor %}
 </head>
 <body>

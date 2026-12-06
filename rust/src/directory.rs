@@ -884,6 +884,50 @@ async fn rows(
     } else {
         HashMap::new()
     };
+    let standing_team_members = if matches!(kind, Kind::Standing(legacy::Standing::Team)) {
+        let mut teams = result
+            .iter()
+            .map(|row| row.try_get::<i64, _>("entity_id"))
+            .collect::<Result<Vec<_>, _>>()?;
+        teams.sort_unstable();
+        teams.dedup();
+        team_profile::members_for(&mut connection, &teams, "").await?
+    } else {
+        HashMap::new()
+    };
+    let mut listed_team_members: HashMap<i64, Vec<(String, String)>> = HashMap::new();
+    if matches!(kind, Kind::Teams) && !result.is_empty() {
+        let team_ids = result
+            .iter()
+            .map(|row| row.try_get::<i64, _>("id"))
+            .collect::<Result<Vec<_>, _>>()?;
+        for chunk in team_ids.chunks(200) {
+            let placeholders = (1..=chunk.len())
+                .map(|i| format!("${i}"))
+                .collect::<Vec<_>>()
+                .join(",");
+            let sql = format!(
+                "SELECT CAST(m.team_id AS BIGINT) AS team_id, CAST(d.id AS BIGINT) AS id,
+                 d.first_name, d.last_name
+                 FROM core_debater d JOIN core_team_debaters m ON m.debater_id = d.id
+                 WHERE NOT d.synthetic AND NOT d.temporary AND m.team_id IN ({placeholders})"
+            );
+            let mut stmt = sqlx::query(AssertSqlSafe(sql));
+            for id in chunk {
+                stmt = stmt.bind(id);
+            }
+            for person in stmt.fetch_all(&mut *connection).await? {
+                let team_id: i64 = person.try_get("team_id")?;
+                let debater_id: i64 = person.try_get("id")?;
+                let first: &str = person.try_get("first_name")?;
+                let last: &str = person.try_get("last_name")?;
+                listed_team_members.entry(team_id).or_default().push((
+                    format!("{first} {last}").trim().to_owned(),
+                    format!("/core/debaters/{debater_id}"),
+                ));
+            }
+        }
+    }
     for row in result {
         let id: i64 = row.try_get("id")?;
         let url = format!("/core/{}/{id}", kind.title().to_ascii_lowercase());
@@ -891,7 +935,7 @@ async fn rows(
         let mut cells = vec![vec![(id.to_string(), url.clone())]];
         match kind {
             Kind::Standing(standing) => {
-                cells = standing.cells(&row, &mut connection).await?;
+                cells = standing.cells(&row, &standing_team_members)?;
             }
             Kind::Schools => {
                 cells.push(vec![(row.try_get("name")?, url)]);
@@ -904,26 +948,7 @@ async fn rows(
             }
             Kind::Teams => {
                 cells.push(vec![(row.try_get("name")?, url)]);
-                let members = sqlx::query(
-                    "SELECT CAST(d.id AS BIGINT) AS id, d.first_name, d.last_name
-                     FROM core_debater d JOIN core_team_debaters m ON m.debater_id = d.id
-                     WHERE NOT d.synthetic AND NOT d.temporary AND m.team_id = $1",
-                )
-                .bind(id)
-                .fetch_all(&mut *connection)
-                .await?
-                .into_iter()
-                .map(|person| {
-                    let id: i64 = person.try_get("id")?;
-                    let first: &str = person.try_get("first_name")?;
-                    let last: &str = person.try_get("last_name")?;
-                    Ok((
-                        format!("{first} {last}").trim().to_owned(),
-                        format!("/core/debaters/{id}"),
-                    ))
-                })
-                .collect::<Result<Vec<_>, sqlx::Error>>()?;
-                cells.push(members);
+                cells.push(listed_team_members.remove(&id).unwrap_or_default());
             }
             Kind::Resources { .. } => {
                 cells.clear();
@@ -1589,7 +1614,7 @@ pub(crate) async fn page(
         previous => (page > 1).then(|| page_link(page - 1)),
         next => (page < total).then(|| page_link(page + 1)),
     };
-    match web::render("core/directory.html", context! {..common, ..page_values}) {
+    match web::render_direct("core/directory.html", context! {..common, ..page_values}) {
         Ok(html) => {
             let mut response = ([(header::VARY, "Cookie")], Html(html)).into_response();
             if !messages.is_empty() {

@@ -51,8 +51,10 @@ async fn commands_load_release_configuration_from_another_working_directory() {
     sqlx::raw_sql(
         "CREATE TABLE core_user (id INTEGER, username TEXT, email TEXT);
          CREATE TABLE core_generatedcode (code TEXT, user_id INTEGER);
-         INSERT INTO core_user VALUES (1, 'example', 'sample@example.test');
-         INSERT INTO core_generatedcode VALUES ('fixture', 1);",
+         INSERT INTO core_user VALUES (1, 'example', 'sample@example.test'),
+                                      (2, 'another', 'another@example.test');
+         INSERT INTO core_generatedcode VALUES ('ZZZZ0000ZZZZ', 1),
+                                               ('AAAA1111AAAA', 2);",
     )
     .execute(&pool)
     .await
@@ -90,9 +92,10 @@ async fn commands_load_release_configuration_from_another_working_directory() {
             "{}",
             String::from_utf8_lossy(&result.stderr)
         );
+        assert!(String::from_utf8_lossy(&result.stdout).contains("Exported 2 generated codes"));
         assert_eq!(
             fs::read(caller.join(filename)).unwrap(),
-            b"code,username,email\r\nfixture,example,sample@example.test\r\n"
+            b"code,username,email\r\nAAAA1111AAAA,another,another@example.test\r\nZZZZ0000ZZZZ,example,sample@example.test\r\n"
         );
     };
     export("from-release.csv", None);
