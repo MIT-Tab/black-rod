@@ -1,4 +1,8 @@
 {% extends "base/base.html" %}
+{% block extra_head %}
+    {{ block.super }}
+    {% render_bundle 'immaculate-grid' %}
+{% endblock extra_head %}
 {% block title %}
     {{ player_name }} · Immaculate Grid
 {% endblock title %}

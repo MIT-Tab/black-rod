@@ -238,6 +238,14 @@ impl AdminRequest<'_> {
     }
 
     fn view(&self, name: &str, bindings: Value) -> Result<Response, ApiError> {
+        self.render_view(name, bindings, false)
+    }
+
+    fn view_direct(&self, name: &str, bindings: Value) -> Result<Response, ApiError> {
+        self.render_view(name, bindings, true)
+    }
+
+    fn render_view(&self, name: &str, bindings: Value, direct: bool) -> Result<Response, ApiError> {
         let schema = schema();
         let apps = self.viewer.applications();
         let notices = self
@@ -251,13 +259,19 @@ impl AdminRequest<'_> {
         let current_path = self.uri.path();
         let is_popup = login::form_values(self.uri.query().unwrap_or_default().as_bytes())
             .contains_key("_popup");
-        let source = web::render(name, context! {
+        let context = context! {
             user=>&self.viewer.user, has_permission=>self.viewer.staff(), short_name=>&self.viewer.short_name,
             username=>&self.viewer.username, has_password=>self.viewer.usable, csrf=>token,
             site_title=>&schema.title, site_header=>&schema.header, view_site_url=>"/",
             available_apps=>&apps, current_path, is_popup,
             is_nav_sidebar_enabled=>true, messages=>&notices, ..bindings,
-        }).map_err(|reason|{
+        };
+        let rendered = if direct {
+            web::render_direct(name, context)
+        } else {
+            web::render(name, context)
+        };
+        let source = rendered.map_err(|reason| {
             eprintln!("Django admin template {name} failed: {reason}");
             ApiError::Serialization
         })?;

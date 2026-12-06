@@ -246,12 +246,16 @@ async fn page(state: &AppState, headers: &HeaderMap, https: bool, page: LoginPag
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let path = "/auth/login/";
+    let assets = state.bundles();
     let html = web::render(
         "auth/login.html",
         context! {
             request => context! { path, user, GET => context! { q => "" } },
             left_menu => web::menu(&user, path),
-            bundles => state.bundles().as_ref(),
+            bundles => &assets.scripts,
+            style_bundles => &assets.styles,
+            inline_css => assets.inline_css.as_deref(),
+            chunk_styles => &assets.chunk_styles,
             csrf => token,
             next => page.next,
             username => page.username,

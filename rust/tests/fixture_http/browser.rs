@@ -318,7 +318,7 @@ async fn chrome_replay_scrubs_the_timeline_and_changes_standings_tabs() {
                     const firstDate = date.textContent;
                     const firstHasClub = !!coty.querySelector('[data-coty-toggle]');
                     const active = document.querySelector('.tab-pane.active').id;
-                    const season = document.querySelector('#replay-coty .dropdown-item.active');
+                    const season = document.querySelector('.dropdown-item[data-replay-board-link].active');
                     const selected = new URL(season.href).searchParams;
                     slider.value = slider.max;
                     slider.dispatchEvent(new Event('input', {bubbles: true}));
@@ -327,6 +327,8 @@ async fn chrome_replay_scrubs_the_timeline_and_changes_standings_tabs() {
                     document.querySelector('#replay-soty-tab').click();
                     const switched = document.querySelector('.tab-pane.active').id;
                     const hasSpeakers = !!document.querySelector('#replay-soty-body a[href]');
+                    const switchedBoard = new URL(season.href).searchParams.get('default');
+                    const ticks = document.querySelectorAll('#replay-ticks .replay-tick-month').length;
                     slider.value = slider.min;
                     slider.dispatchEvent(new Event('input', {bubbles: true}));
                     return {
@@ -334,7 +336,7 @@ async fn chrome_replay_scrubs_the_timeline_and_changes_standings_tabs() {
                         changedDate: firstDate !== lastDate,
                         restoredDate: date.textContent === firstDate,
                         season: selected.get('season'),
-                        board: selected.get('default'),
+                        board: selected.get('default'), switchedBoard, hasTicks: ticks > 0,
                     };
                 "#,
                 json!([]),
@@ -346,6 +348,7 @@ async fn chrome_replay_scrubs_the_timeline_and_changes_standings_tabs() {
                 "active": "replay-coty", "switched": "replay-soty", "hasSpeakers": true,
                 "firstHasClub": false, "lastHasClub": true, "changedDate": true,
                 "restoredDate": true, "season": "2025", "board": "coty",
+                "switchedBoard": "soty", "hasTicks": true,
             }),
             "mobile={mobile}"
         );

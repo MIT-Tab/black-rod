@@ -16,6 +16,7 @@ const WIDGET_KEY: &str = ":1:recent_results_widget_html";
 const WIDGET_TTL: u32 = 24 * 60 * 60;
 
 pub(crate) async fn invalidate(state: &AppState) {
+    state.invalidate_page_html();
     if let Some(cache) = &state.memcached {
         cache.invalidate_raw(WIDGET_KEY).await;
     } else {
@@ -174,7 +175,7 @@ async fn render(state: &AppState) -> Result<String, ApiError> {
             speakers,
         });
     }
-    web::render(
+    web::render_direct(
         "tournaments/recent_results_widget.html",
         context! {
             has_results => !tournaments.is_empty(), tournaments,

@@ -2,6 +2,7 @@ mod account;
 mod admin;
 mod agent;
 mod autocomplete;
+mod bulk;
 mod cache;
 mod commands;
 pub use commands::HELP as COMMAND_HELP;
@@ -66,7 +67,16 @@ mod upload_file;
 mod video;
 mod web;
 
-use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use std::{
+    io::Write,
+    net::SocketAddr,
+    path::Path,
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
+};
 
 use axum::{
     Json,
@@ -82,6 +92,7 @@ use sqlx::AnyPool;
 
 const OTY_GUIDE: &str = include_str!("../assets/oty_guide.txt");
 const OTY_GUIDE_PATH: &str = "rust/assets/oty_guide.txt";
+pub(crate) const PUBLIC_HTML_CACHE_CONTROL: &str = "public, max-age=0, must-revalidate";
 const API_HEADERS: [(header::HeaderName, &str); 2] = [
     (header::VARY, "Accept, Cookie"),
     (header::ALLOW, "GET, HEAD, OPTIONS"),
@@ -109,7 +120,10 @@ pub fn verify_release(root: &Path) -> Result<(), Box<dyn std::error::Error>> {
     {
         return Err("The release webpack manifest names missing or invalid bundles.".into());
     }
-    if web::bundles(&root.join("webpack-stats.json"), true)?.is_empty() {
+    if web::bundles(&root.join("webpack-stats.json"), true)?
+        .scripts
+        .is_empty()
+    {
         return Err("The release contains no main JavaScript bundles.".into());
     }
     if !root.join(OTY_GUIDE_PATH).is_file() {
@@ -126,8 +140,77 @@ enum Endpoint {
 
 struct WatchedWebpack {
     path: std::path::PathBuf,
-    bundles: std::sync::RwLock<Arc<Vec<String>>>,
+    bundles: std::sync::RwLock<Arc<web::AssetBundles>>,
 }
+
+#[derive(Clone, Copy)]
+pub(crate) enum CacheStatus {
+    Hit,
+    Miss,
+}
+
+pub(crate) struct CachedHtml {
+    pub(crate) html: Bytes,
+    pub(crate) gzip: Option<Bytes>,
+}
+
+impl CachedHtml {
+    pub(crate) fn new(html: Bytes) -> Self {
+        let gzip = (html.len() >= 1024).then(|| gzip_bytes(&html)).flatten();
+        Self { html, gzip }
+    }
+
+    pub(crate) fn byte_weight(&self) -> u32 {
+        let total = self.html.len() + self.gzip.as_ref().map_or(0, Bytes::len);
+        u32::try_from(total).unwrap_or(u32::MAX)
+    }
+
+    pub(crate) fn to_response(&self, accepts_gzip: bool, status: CacheStatus) -> Response {
+        let (body, compressed) = if accepts_gzip && let Some(gzip) = &self.gzip {
+            (gzip.clone(), true)
+        } else {
+            (self.html.clone(), false)
+        };
+        let mut response = axum::response::Response::builder()
+            .status(StatusCode::OK)
+            .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
+            .header(header::CACHE_CONTROL, PUBLIC_HTML_CACHE_CONTROL)
+            .header(
+                header::VARY,
+                if compressed {
+                    "Cookie, Accept-Encoding"
+                } else {
+                    "Cookie"
+                },
+            )
+            .body(axum::body::Body::from(body))
+            .expect("valid cached HTML response");
+        if compressed {
+            response.headers_mut().insert(
+                header::CONTENT_ENCODING,
+                header::HeaderValue::from_static("gzip"),
+            );
+        }
+        response.extensions_mut().insert(status);
+        response
+    }
+}
+
+pub(crate) fn gzip_bytes(input: &[u8]) -> Option<Bytes> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    encoder.write_all(input).ok()?;
+    let compressed = encoder.finish().ok()?;
+    (compressed.len() < input.len()).then(|| Bytes::from(compressed))
+}
+
+type HomeHtmlKey = (
+    uuid::Uuid,
+    i32,
+    String,
+    &'static str,
+    Arc<web::AssetBundles>,
+);
+type PageHtmlKey = (u64, String, Arc<web::AssetBundles>);
 
 #[derive(Clone)]
 pub struct AppState {
@@ -137,7 +220,7 @@ pub struct AppState {
     oauth: Option<Arc<OAuth>>,
     live: Option<Arc<Live>>,
     forum_publication: Option<Arc<ForumPublication>>,
-    bundles: Arc<Vec<String>>,
+    bundles: Arc<web::AssetBundles>,
     watched_webpack: Option<Arc<WatchedWebpack>>,
     current_season: i32,
     debater_tab_cards: bool,
@@ -156,9 +239,13 @@ pub struct AppState {
     cache_lifetime: Duration,
     import_cache: tournament_import::source::Cache,
     standings: Cache<(uuid::Uuid, String, i32), Arc<standings::Boards>>,
+    standings_json: Cache<(uuid::Uuid, String, String), Bytes>,
     replay: Cache<(uuid::Uuid, String, i32), Arc<replay::Replay>>,
     home: Cache<(uuid::Uuid, i32), Arc<standings::Boards>>,
-    stats: Cache<(), Arc<serde_json::Value>>,
+    home_html: Cache<HomeHtmlKey, Arc<CachedHtml>>,
+    page_html: Cache<PageHtmlKey, Arc<CachedHtml>>,
+    page_html_generation: Arc<AtomicU64>,
+    stats: Cache<(), Arc<stats::CachedStats>>,
     recent_results: Cache<(), Arc<String>>,
     search_marker: Option<Arc<str>>,
     search: Cache<search::SearchGeneration, Arc<search::SearchIndex>>,
@@ -223,6 +310,17 @@ impl AppState {
                 .time_to_live(lifetime)
                 .max_capacity(24)
                 .build(),
+            home_html: Cache::builder()
+                .time_to_live(lifetime)
+                .weigher(|_, html: &Arc<CachedHtml>| html.byte_weight())
+                .max_capacity(16 * 1024 * 1024)
+                .build(),
+            page_html: Cache::builder()
+                .time_to_live(lifetime)
+                .weigher(|_, html: &Arc<CachedHtml>| html.byte_weight())
+                .max_capacity(32 * 1024 * 1024)
+                .build(),
+            page_html_generation: Arc::new(AtomicU64::new(1)),
             replay: Cache::builder()
                 .time_to_live(lifetime)
                 .max_capacity(12)
@@ -230,6 +328,11 @@ impl AppState {
             standings: Cache::builder()
                 .time_to_live(lifetime)
                 .max_capacity(24)
+                .build(),
+            standings_json: Cache::builder()
+                .time_to_live(lifetime)
+                .weigher(|_, body: &Bytes| u32::try_from(body.len()).unwrap_or(u32::MAX))
+                .max_capacity(32 * 1024 * 1024)
                 .build(),
             public_json: Cache::builder()
                 .expire_after(cache::BodyExpiry)
@@ -316,7 +419,7 @@ impl AppState {
     ) -> Result<Self, Box<dyn std::error::Error>> {
         let bundles = web::bundles(path, true)
             .map_err(|error| format!("Could not load production webpack stats: {error}"))?;
-        if bundles.is_empty() {
+        if bundles.scripts.is_empty() {
             return Err("Production webpack stats has no main JavaScript assets.".into());
         }
         self.bundles = Arc::new(bundles);
@@ -333,7 +436,7 @@ impl AppState {
         self
     }
 
-    fn bundles(&self) -> Arc<Vec<String>> {
+    pub(crate) fn bundles(&self) -> Arc<web::AssetBundles> {
         if let Some(watch) = &self.watched_webpack {
             if let Ok(bundles) = web::bundles(&watch.path, false)
                 && let Ok(mut current) = watch.bundles.write()
@@ -348,6 +451,15 @@ impl AppState {
             }
         }
         self.bundles.clone()
+    }
+
+    pub(crate) fn page_html_generation(&self) -> u64 {
+        self.page_html_generation.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn invalidate_page_html(&self) {
+        self.page_html_generation.fetch_add(1, Ordering::AcqRel);
+        self.page_html.invalidate_all();
     }
 
     pub async fn refresh_tournament_sources(&self) -> Result<usize, &'static str> {

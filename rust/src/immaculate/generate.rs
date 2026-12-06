@@ -1,4 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    sync::atomic::{AtomicUsize, Ordering},
+};
 
 use chrono::NaiveDate;
 use ring::digest::{SHA512, digest};
@@ -183,18 +186,6 @@ fn partner(clue: &Category) -> bool {
     matches!(clue.kind().0, "partner" | "partner_school")
 }
 
-fn partner_from_school(catalog: &Catalog, named: &Category, school: &Category) -> bool {
-    if let Some(person) = named.display.key.strip_prefix("partner:")
-        && let Some(school) = school.display.key.strip_prefix("partner_school:")
-    {
-        return catalog
-            .clues
-            .get(&format!("school:{school}"))
-            .is_some_and(|affiliation| affiliation.people.contains(person));
-    }
-    false
-}
-
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 struct ClueFrequency {
     matches: usize,
@@ -218,16 +209,6 @@ fn adjusted_rarity(career: CareerRarity, [row, column]: [ClueFrequency; 2]) -> f
     career.total() - (row.discount + column.discount)
 }
 
-fn answer_rarity(catalog: &Catalog, first: &Category, second: &Category, person: &str) -> f64 {
-    adjusted_rarity(
-        catalog.rarity[person],
-        [
-            clue_frequency(first, person),
-            clue_frequency(second, person),
-        ],
-    )
-}
-
 fn top_two(scores: impl Iterator<Item = f64>) -> (f64, f64, f64) {
     let (mut best, mut second, mut minimum) = (f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY);
     for score in scores {
@@ -240,39 +221,6 @@ fn top_two(scores: impl Iterator<Item = f64>) -> (f64, f64, f64) {
         minimum = minimum.min(score);
     }
     (best, second, minimum)
-}
-
-fn compatible(catalog: &Catalog, first: &Category, second: &Category) -> bool {
-    if first.topic == second.topic
-        || partner_from_school(catalog, first, second)
-        || partner_from_school(catalog, second, first)
-    {
-        return false;
-    }
-    let partnered = partner(first) || partner(second);
-    let (minimum, recent) = minimums(partnered);
-    let overlap: Vec<_> = first
-        .people
-        .intersection(&second.people)
-        .take(101)
-        .collect();
-    if !(minimum..=100).contains(&overlap.len())
-        || overlap
-            .iter()
-            .filter(|person| catalog.recent.contains(person.as_str()))
-            .count()
-            < recent
-        || (!partnered
-            && (overlap.len() == first.people.len() || overlap.len() == second.people.len()))
-    {
-        return false;
-    }
-    let (best, second_best, minimum) = top_two(
-        overlap
-            .iter()
-            .map(|person| answer_rarity(catalog, first, second, person)),
-    );
-    best >= 20.0 && second_best >= 15.0 && minimum < best
 }
 
 fn curve(raw: f64) -> f64 {
@@ -346,43 +294,88 @@ pub(super) fn answer_explanations(
 
 type Triple<'a> = [&'a str; WIDTH];
 
-fn columns<'a>(
-    catalog: &'a Catalog,
-    shared: impl Iterator<Item = &'a str>,
-    order: &HashMap<&str, usize>,
-    rows: Triple<'a>,
-) -> Option<Triple<'a>> {
-    let row_topics: HashSet<_> = rows
-        .iter()
-        .map(|key| catalog.clues[*key].topic.as_str())
-        .collect();
-    let row_kinds: HashSet<_> = rows.iter().map(|key| catalog.clues[*key].kind()).collect();
-    let mut candidates: Vec<_> = shared
-        .filter(|key| {
-            let item = &catalog.clues[*key];
-            !row_topics.contains(item.topic.as_str())
-        })
-        .collect();
-    candidates.sort_by_key(|key| (row_kinds.contains(&catalog.clues[*key].kind()), order[key]));
-    for (i, first) in candidates.iter().enumerate() {
-        let a = &catalog.clues[*first];
-        for (j, second) in candidates.iter().enumerate().skip(i + 1) {
-            let b = &catalog.clues[*second];
-            if a.topic == b.topic || (partner(a) && partner(b)) {
+struct ChooseItem<'a> {
+    key: &'a str,
+    topic_id: u32,
+    kind_id: u32,
+    is_partner: bool,
+    is_placement: bool,
+}
+
+fn distinct_kinds(kinds: [u32; 6]) -> usize {
+    let mut unique = [0_u32; 6];
+    let mut count = 0;
+    for kind in kinds {
+        if !unique[..count].contains(&kind) {
+            unique[count] = kind;
+            count += 1;
+        }
+    }
+    count
+}
+
+fn columns_fast(
+    items: &[ChooseItem<'_>],
+    common_bits: &[u64],
+    rows: [usize; WIDTH],
+    scratch_primary: &mut Vec<usize>,
+    scratch_secondary: &mut Vec<usize>,
+) -> Option<[usize; WIDTH]> {
+    let rt0 = items[rows[0]].topic_id;
+    let rt1 = items[rows[1]].topic_id;
+    let rt2 = items[rows[2]].topic_id;
+    let rk0 = items[rows[0]].kind_id;
+    let rk1 = items[rows[1]].kind_id;
+    let rk2 = items[rows[2]].kind_id;
+    let row_has_non_placement = !items[rows[0]].is_placement
+        || !items[rows[1]].is_placement
+        || !items[rows[2]].is_placement;
+    scratch_primary.clear();
+    scratch_secondary.clear();
+    for (word_idx, &word) in common_bits.iter().enumerate() {
+        let mut w = word;
+        while w != 0 {
+            let bit = w.trailing_zeros() as usize;
+            w &= w - 1;
+            let idx = (word_idx << 6) | bit;
+            let item = &items[idx];
+            if item.topic_id == rt0 || item.topic_id == rt1 || item.topic_id == rt2 {
                 continue;
             }
-            for third in candidates.iter().skip(j + 1) {
-                let c = &catalog.clues[*third];
-                if c.topic == a.topic
-                    || c.topic == b.topic
-                    || (partner(c) && (partner(a) || partner(b)))
-                    || (a.kind() == b.kind() && a.kind() == c.kind())
+            if item.kind_id == rk0 || item.kind_id == rk1 || item.kind_id == rk2 {
+                scratch_secondary.push(idx);
+            } else {
+                scratch_primary.push(idx);
+            }
+        }
+    }
+    scratch_primary.extend_from_slice(scratch_secondary);
+    let candidates = scratch_primary.as_slice();
+    if candidates.len() < WIDTH {
+        return None;
+    }
+    for (i, &first) in candidates.iter().enumerate() {
+        let a = &items[first];
+        for (j, &second) in candidates.iter().enumerate().skip(i + 1) {
+            let b = &items[second];
+            if a.topic_id == b.topic_id || (a.is_partner && b.is_partner) {
+                continue;
+            }
+            let ab_partner = a.is_partner || b.is_partner;
+            let ab_same_kind = a.kind_id == b.kind_id;
+            let ab_non_placement = row_has_non_placement || !a.is_placement || !b.is_placement;
+            for &third in candidates.iter().skip(j + 1) {
+                let c = &items[third];
+                if c.topic_id == a.topic_id
+                    || c.topic_id == b.topic_id
+                    || (c.is_partner && ab_partner)
+                    || (ab_same_kind && a.kind_id == c.kind_id)
                 {
                     continue;
                 }
-                let mut kinds = row_kinds.clone();
-                kinds.extend([a.kind(), b.kind(), c.kind()]);
-                if kinds.len() >= 4 && kinds.iter().any(|(kind, _)| *kind != "placement") {
+                if (ab_non_placement || !c.is_placement)
+                    && distinct_kinds([rk0, rk1, rk2, a.kind_id, b.kind_id, c.kind_id]) >= 4
+                {
                     return Some([first, second, third]);
                 }
             }
@@ -403,53 +396,192 @@ fn choose<'a>(
         .collect();
     keys.sort_unstable();
     rng.shuffle(&mut keys);
-    let order: HashMap<_, _> = keys
+    let n = keys.len();
+    let order: HashMap<&str, usize> = keys
         .iter()
         .enumerate()
-        .map(|(index, key)| (*key, index))
+        .map(|(index, &key)| (key, index))
         .collect();
-    let (partners, others): (Vec<_>, Vec<_>) = keys
-        .into_iter()
-        .partition(|key| partner(&catalog.clues[*key]));
-    for first in partners
-        .into_iter()
-        .filter(|key| key.starts_with("partner:"))
-    {
-        let a = &catalog.clues[first];
-        for (index, second) in others.iter().enumerate() {
-            let b = &catalog.clues[*second];
-            if a.topic == b.topic {
+    let mut topic_ids: HashMap<&str, u32> = HashMap::new();
+    let mut kind_ids: HashMap<(&str, &str), u32> = HashMap::new();
+    let items: Vec<ChooseItem<'a>> = keys
+        .iter()
+        .map(|&key| {
+            let clue = &catalog.clues[key];
+            let next_topic = topic_ids.len() as u32;
+            let topic_id = *topic_ids.entry(clue.topic.as_str()).or_insert(next_topic);
+            let kind = clue.kind();
+            let next_kind = kind_ids.len() as u32;
+            let kind_id = *kind_ids.entry(kind).or_insert(next_kind);
+            ChooseItem {
+                key,
+                topic_id,
+                kind_id,
+                is_partner: partner(clue),
+                is_placement: kind.0 == "placement",
+            }
+        })
+        .collect();
+    let words = n.div_ceil(64);
+    let mut adj_bits = vec![vec![0_u64; words]; n];
+    for (idx, &key) in keys.iter().enumerate() {
+        let bits = &mut adj_bits[idx];
+        for &neighbor in &neighbors[key] {
+            if let Some(&n_idx) = order.get(neighbor) {
+                bits[n_idx >> 6] |= 1_u64 << (n_idx & 63);
+            }
+        }
+    }
+    let mut partners = Vec::new();
+    let mut others = Vec::new();
+    for (idx, item) in items.iter().enumerate() {
+        if item.is_partner {
+            if item.key.starts_with("partner:") {
+                partners.push(idx);
+            }
+        } else {
+            others.push(idx);
+        }
+    }
+    let mut shared_bits = vec![0_u64; words];
+    let mut common_bits = vec![0_u64; words];
+    let mut scratch_primary = Vec::new();
+    let mut scratch_secondary = Vec::new();
+    for &first in &partners {
+        let a = &items[first];
+        let a_bits = &adj_bits[first];
+        for (index, &second) in others.iter().enumerate() {
+            let b = &items[second];
+            if a.topic_id == b.topic_id {
                 continue;
             }
-            let shared: Vec<_> = neighbors[first]
-                .intersection(&neighbors[second])
-                .copied()
-                .filter(|key| order.contains_key(key))
-                .collect();
-            if shared.len() < WIDTH {
+            let b_bits = &adj_bits[second];
+            let mut shared_count = 0_usize;
+            for w in 0..words {
+                let v = a_bits[w] & b_bits[w];
+                shared_bits[w] = v;
+                shared_count += v.count_ones() as usize;
+            }
+            if shared_count < WIDTH {
                 continue;
             }
-            for third in &others[index + 1..] {
-                let c = &catalog.clues[*third];
-                if c.topic == a.topic || c.topic == b.topic || c.kind() == a.kind() {
+            for &third in &others[index + 1..] {
+                let c = &items[third];
+                if c.topic_id == a.topic_id || c.topic_id == b.topic_id || c.kind_id == a.kind_id {
                     continue;
                 }
-                let rows = [first, second, third];
-                let common = shared
-                    .iter()
-                    .copied()
-                    .filter(|key| neighbors[third].contains(key));
-                if let Some(columns) = columns(catalog, common, &order, rows) {
+                let c_bits = &adj_bits[third];
+                let mut common_count = 0_usize;
+                for w in 0..words {
+                    let v = shared_bits[w] & c_bits[w];
+                    common_bits[w] = v;
+                    common_count += v.count_ones() as usize;
+                }
+                if common_count < WIDTH {
+                    continue;
+                }
+                if let Some(cols) = columns_fast(
+                    &items,
+                    &common_bits,
+                    [first, second, third],
+                    &mut scratch_primary,
+                    &mut scratch_secondary,
+                ) {
+                    let row_keys = [a.key, b.key, c.key];
+                    let col_keys = [items[cols[0]].key, items[cols[1]].key, items[cols[2]].key];
                     return Some(if rng.next() >> 31 != 0 {
-                        (columns, rows)
+                        (col_keys, row_keys)
                     } else {
-                        (rows, columns)
+                        (row_keys, col_keys)
                     });
                 }
             }
         }
     }
     None
+}
+
+struct FastCandidate<'a> {
+    key: &'a str,
+    topic_id: u32,
+    is_partner: bool,
+    people_count: usize,
+    bits: Vec<u64>,
+    partner_subject_pid: Option<usize>,
+    partner_school_bits: Option<Vec<u64>>,
+    discounts: HashMap<usize, f64>,
+}
+
+fn fast_compatible(
+    first: &FastCandidate<'_>,
+    second: &FastCandidate<'_>,
+    recent_bits: &[u64],
+    career_total: &[f64],
+) -> bool {
+    if first.topic_id == second.topic_id {
+        return false;
+    }
+    if let (Some(pid), Some(school_bits)) = (first.partner_subject_pid, &second.partner_school_bits)
+        && ((school_bits[pid >> 6] >> (pid & 63)) & 1) != 0
+    {
+        return false;
+    }
+    if let (Some(pid), Some(school_bits)) = (second.partner_subject_pid, &first.partner_school_bits)
+        && ((school_bits[pid >> 6] >> (pid & 63)) & 1) != 0
+    {
+        return false;
+    }
+    let partnered = first.is_partner || second.is_partner;
+    let (minimum, recent) = minimums(partnered);
+    let mut overlap = 0_usize;
+    let mut recent_count = 0_usize;
+    for ((&a, &b), &r) in first.bits.iter().zip(&second.bits).zip(recent_bits) {
+        let both = a & b;
+        if both != 0 {
+            overlap += both.count_ones() as usize;
+            if overlap > 100 {
+                return false;
+            }
+            recent_count += (both & r).count_ones() as usize;
+        }
+    }
+    if overlap < minimum
+        || recent_count < recent
+        || (!partnered && (overlap == first.people_count || overlap == second.people_count))
+    {
+        return false;
+    }
+    let (mut best, mut second_best, mut min_score) =
+        (f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY);
+    let has_da = !first.discounts.is_empty();
+    let has_db = !second.discounts.is_empty();
+    for (word_index, (&a, &b)) in first.bits.iter().zip(&second.bits).enumerate() {
+        let mut both = a & b;
+        while both != 0 {
+            let bit = both.trailing_zeros() as usize;
+            both &= both - 1;
+            let pid = (word_index << 6) | bit;
+            let da = if has_da {
+                first.discounts.get(&pid).copied().unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            let db = if has_db {
+                second.discounts.get(&pid).copied().unwrap_or(0.0)
+            } else {
+                0.0
+            };
+            let score = career_total[pid] - (da + db);
+            if score > best {
+                second_best = best;
+                best = score;
+            } else if score > second_best {
+                second_best = score;
+            }
+            min_score = min_score.min(score);
+        }
+    }
+    best >= 20.0 && second_best >= 15.0 && min_score < best
 }
 
 pub(super) fn build(
@@ -474,11 +606,155 @@ pub(super) fn build(
                     >= recent
         })
         .collect();
-    let mut links = HashMap::<_, HashSet<_>>::new();
-    for (index, first) in candidates.iter().enumerate() {
-        for second in &candidates[index + 1..] {
-            let (a, b) = (first.display.key.as_str(), second.display.key.as_str());
-            if !blocked_pairs.contains(&pair(a, b)) && compatible(&catalog, first, second) {
+    let mut person_ids: HashMap<&str, usize> = HashMap::with_capacity(catalog.rarity.len());
+    let mut career_total: Vec<f64> = Vec::with_capacity(catalog.rarity.len());
+    for clue in &candidates {
+        for person in &clue.people {
+            if !person_ids.contains_key(person.as_str()) {
+                let id = career_total.len();
+                person_ids.insert(person.as_str(), id);
+                career_total.push(catalog.rarity[person].total());
+            }
+        }
+        if let Some(subject) = clue.display.key.strip_prefix("partner:")
+            && !person_ids.contains_key(subject)
+        {
+            let id = career_total.len();
+            person_ids.insert(subject, id);
+            career_total.push(0.0);
+        }
+    }
+    let words = career_total.len().div_ceil(64);
+    let mut recent_bits = vec![0_u64; words];
+    for person in &catalog.recent {
+        if let Some(&pid) = person_ids.get(person.as_str()) {
+            recent_bits[pid >> 6] |= 1_u64 << (pid & 63);
+        }
+    }
+    let mut topic_map: HashMap<&str, u32> = HashMap::new();
+    let fast: Vec<FastCandidate<'_>> = candidates
+        .iter()
+        .map(|clue| {
+            let key = clue.display.key.as_str();
+            let is_partner = partner(clue);
+            let scale = if is_partner { 8.0 } else { 2.0 };
+            let mut bits = vec![0_u64; words];
+            let mut discounts = HashMap::new();
+            for person in &clue.people {
+                let pid = person_ids[person.as_str()];
+                bits[pid >> 6] |= 1_u64 << (pid & 63);
+                let frequency = clue.frequency(person);
+                if frequency > 1.0 {
+                    discounts.insert(pid, scale * frequency.log2());
+                }
+            }
+            let next_topic = topic_map.len() as u32;
+            let topic_id = *topic_map.entry(clue.topic.as_str()).or_insert(next_topic);
+            let partner_subject_pid = key
+                .strip_prefix("partner:")
+                .and_then(|person| person_ids.get(person).copied());
+            let partner_school_bits = key
+                .strip_prefix("partner_school:")
+                .and_then(|school| catalog.clues.get(&format!("school:{school}")))
+                .map(|affiliation| {
+                    let mut sbits = vec![0_u64; words];
+                    for person in &affiliation.people {
+                        if let Some(&pid) = person_ids.get(person.as_str()) {
+                            sbits[pid >> 6] |= 1_u64 << (pid & 63);
+                        }
+                    }
+                    sbits
+                });
+            FastCandidate {
+                key,
+                topic_id,
+                is_partner,
+                people_count: clue.people.len(),
+                bits,
+                partner_subject_pid,
+                partner_school_bits,
+                discounts,
+            }
+        })
+        .collect();
+    let has_blocked = !blocked_pairs.is_empty();
+    let mut blocked_indices: HashSet<(usize, usize)> = HashSet::new();
+    if has_blocked {
+        let key_to_idx: HashMap<&str, usize> = fast
+            .iter()
+            .enumerate()
+            .map(|(i, item)| (item.key, i))
+            .collect();
+        for &(a, b) in &blocked_pairs {
+            if let (Some(&ia), Some(&ib)) = (key_to_idx.get(a), key_to_idx.get(b)) {
+                let (lo, hi) = if ia < ib { (ia, ib) } else { (ib, ia) };
+                blocked_indices.insert((lo, hi));
+            }
+        }
+    }
+    let mut links = HashMap::<&str, HashSet<&str>>::new();
+    let total = fast.len();
+    let workers = if total >= 64 {
+        std::thread::available_parallelism()
+            .map(|n| n.get().min(16))
+            .unwrap_or(1)
+    } else {
+        1
+    };
+    if workers <= 1 {
+        for (index, first) in fast.iter().enumerate() {
+            for (offset, second) in fast[index + 1..].iter().enumerate() {
+                let other = index + 1 + offset;
+                if (blocked_indices.is_empty() || !blocked_indices.contains(&(index, other)))
+                    && fast_compatible(first, second, &recent_bits, &career_total)
+                {
+                    links.entry(first.key).or_default().insert(second.key);
+                    links.entry(second.key).or_default().insert(first.key);
+                }
+            }
+        }
+    } else {
+        let next_index = AtomicUsize::new(0);
+        let matches: Vec<Vec<(&str, &str)>> = std::thread::scope(|scope| {
+            let handles: Vec<_> = (0..workers)
+                .map(|_| {
+                    let next_index = &next_index;
+                    let fast = &fast;
+                    let blocked_indices = &blocked_indices;
+                    let recent_bits = &recent_bits;
+                    let career_total = &career_total;
+                    scope.spawn(move || {
+                        let mut local = Vec::new();
+                        loop {
+                            let start = next_index.fetch_add(4, Ordering::Relaxed);
+                            if start >= total {
+                                break;
+                            }
+                            let end = (start + 4).min(total);
+                            for index in start..end {
+                                let first = &fast[index];
+                                for (offset, second) in fast[index + 1..].iter().enumerate() {
+                                    let other = index + 1 + offset;
+                                    if (blocked_indices.is_empty()
+                                        || !blocked_indices.contains(&(index, other)))
+                                        && fast_compatible(first, second, recent_bits, career_total)
+                                    {
+                                        local.push((first.key, second.key));
+                                    }
+                                }
+                            }
+                        }
+                        local
+                    })
+                })
+                .collect();
+            handles
+                .into_iter()
+                .map(|handle| handle.join().expect("grid compatibility worker"))
+                .collect()
+        });
+        for chunk in matches {
+            for (a, b) in chunk {
                 links.entry(a).or_default().insert(b);
                 links.entry(b).or_default().insert(a);
             }

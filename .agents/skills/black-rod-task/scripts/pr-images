@@ -1,0 +1,44 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=$(git rev-parse --show-toplevel)
+branch=$(git branch --show-current)
+slug=${branch#codex/}
+slug=${slug//\//-}
+if [[ $# == 0 || $branch == master || $branch == main || ! $slug =~ ^[A-Za-z0-9][A-Za-z0-9._-]*$ ]]; then
+  echo "Usage from a task branch: pr-images IMAGE.png [IMAGE.png ...]" >&2
+  exit 2
+fi
+
+dir="docs/img/$slug"
+sources=("$@")
+paths=()
+declare -A seen=()
+for image in "${sources[@]}"; do
+  name=$(basename -- "$image")
+  if [[ ! -f $image || ! $name =~ ^[A-Za-z0-9][A-Za-z0-9._-]*\.png$ || ${seen[$name]+present} ]]; then
+    echo "Expected an existing PNG with a unique, URL-safe filename: $image" >&2
+    exit 2
+  fi
+  seen[$name]=1
+  paths+=("$dir/$name")
+done
+
+mkdir -p "$root/$dir"
+for index in "${!paths[@]}"; do
+  source="${sources[$index]}"
+  target="$root/${paths[$index]}"
+  if [[ ! $source -ef $target ]]; then
+    cp -- "$source" "$target"
+  fi
+done
+git -C "$root" add -- "${paths[@]}"
+if ! git -C "$root" diff --cached --quiet -- "${paths[@]}"; then
+  git -C "$root" commit -qm "Add PR screenshots" -- "${paths[@]}"
+fi
+git -C "$root" push -qu origin HEAD
+sha=$(git -C "$root" rev-parse HEAD)
+for path in "${paths[@]}"; do
+  name=$(basename -- "$path" .png)
+  printf '![%s](https://raw.githubusercontent.com/MIT-Tab/black-rod/%s/%s)\n' "${name//-/ }" "$sha" "$path"
+done

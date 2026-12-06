@@ -10,66 +10,82 @@
              id="standings-replay-root"
              data-api-url="{{ replay_api_url }}"
              data-season="{{ current_season }}">
-            <div class="d-flex justify-content-between align-items-center flex-wrap mb-3">
-                <div class="mb-2">
-                    <ul class="nav nav-pills nav-fill standings-tabs" role="tablist">
-                        <li class="nav-item pr-2">
-                            <a class="nav-link {% if default == 'toty' %}active{% endif %}"
-                               data-ui-tab
-                               id="replay-toty-tab"
-                               href="#replay-toty"
-                               role="tab">
-                                Team of the Year
-                            </a>
-                        </li>
-                        <li class="nav-item pr-2">
-                            <a class="nav-link {% if default == 'soty' %}active{% endif %}"
-                               data-ui-tab
-                               id="replay-soty-tab"
-                               href="#replay-soty"
-                               role="tab">
-                                Speaker of the Year
-                            </a>
-                        </li>
-                        <li class="nav-item pr-2">
-                            <a class="nav-link {% if default == 'coty' %}active{% endif %}"
-                               data-ui-tab
-                               id="replay-coty-tab"
-                               href="#replay-coty"
-                               role="tab">
-                                Club of the Year
-                            </a>
-                        </li>
-                    </ul>
+            <ul class="nav nav-pills nav-fill standings-tabs replay-tabs" role="tablist">
+                <li class="nav-item">
+                    <a class="nav-link {% if default == 'toty' %}active{% endif %}"
+                       data-ui-tab
+                       id="replay-toty-tab"
+                       href="#replay-toty"
+                       role="tab">Team of the Year</a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if default == 'soty' %}active{% endif %}"
+                       data-ui-tab
+                       id="replay-soty-tab"
+                       href="#replay-soty"
+                       role="tab">Speaker of the Year</a>
+                </li>
+                <li class="nav-item">
+                    <a class="nav-link {% if default == 'coty' %}active{% endif %}"
+                       data-ui-tab
+                       id="replay-coty-tab"
+                       href="#replay-coty"
+                       role="tab">Club of the Year</a>
+                </li>
+            </ul>
+            <div class="replay-panel">
+                <div class="replay-status">
+                    <div class="replay-date-label" id="replay-date-label" aria-live="polite">Loading timeline...</div>
+                    <a class="replay-back-link" data-replay-board-link href="{% url 'core:index' %}?season={{ current_season }}&amp;default={{ default }}">&larr; Back to standings</a>
                 </div>
-                <a class="btn btn-outline-light btn-sm"
-                   href="{% url 'core:index' %}?season={{ current_season }}">
-                    Back to standings
-                </a>
-            </div>
-            <div class="replay-controls mb-4">
-                <div class="replay-controls-left d-flex align-items-center">
-                    <button class="btn btn-light btn-lg replay-play-button"
+                <div class="replay-controls">
+                    <button class="btn btn-primary replay-play-button"
                             id="replay-play"
                             aria-label="Play standings replay"
                             type="button"
-                            style="font-family: Arial, Helvetica, sans-serif; font-size: 1.1rem; line-height: 1;"
                             disabled>
                         ▶
                     </button>
-                    <input type="range"
-                           id="replay-slider"
-                           class="replay-slider"
-                           aria-label="Replay position"
-                           min="0"
-                           max="0"
-                           value="0"
-                           step="1"
-                           disabled>
+                    <div class="replay-track">
+                        <input type="range"
+                               id="replay-slider"
+                               class="replay-slider"
+                               aria-label="Replay position"
+                               min="0"
+                               max="0"
+                               value="0"
+                               step="1"
+                               disabled>
+                        <div class="replay-ticks" id="replay-ticks" aria-hidden="true"></div>
+                    </div>
                 </div>
-                <div class="replay-date-label text-white"
-                     id="replay-date-label">
-                    Loading timeline...
+                <div class="replay-options">
+                    <label class="replay-speed-control" for="replay-speed">
+                        <span>Speed</span>
+                        <select id="replay-speed"
+                                class="custom-select custom-select-sm replay-speed-select"
+                                disabled>
+                            <option value="slow">Slow</option>
+                            <option value="medium">Normal</option>
+                            <option value="fast" selected>Fast</option>
+                            <option value="turbo">Turbo</option>
+                        </select>
+                    </label>
+                    <div class="nav nav-pills dropdown replay-season-dropdown">
+                        <a class="nav-link dropdown-toggle active"
+                           data-ui-dropdown
+                           href="#"
+                           role="button"
+                           aria-haspopup="true"
+                           aria-expanded="false">{{ season_display }}</a>
+                        <div class="dropdown-menu dropdown-menu-right">
+                            {% for season in seasons %}
+                                <a class="dropdown-item {% if season.0 == current_season %}active{% endif %}"
+                                   data-replay-board-link
+                                   href="{% url 'core:standings_replay' %}?season={{ season.0 }}&default={{ default }}">{{ season.1 }}</a>
+                            {% endfor %}
+                        </div>
+                    </div>
                 </div>
             </div>
             <div id="replay-error" class="alert alert-danger d-none" role="alert"></div>
@@ -77,54 +93,20 @@
                 <div class="tab-pane fade {% if default == 'toty' %}active show{% endif %}"
                      id="replay-toty"
                      role="tabpanel">
-                    <div>
-                        <div class="replay-season-controls">
-                            <div class="replay-speed-control text-white text-right">
-                                <label for="replay-speed-toty" class="mb-1 d-block">
-                                    Speed
-                                </label>
-                                <select id="replay-speed-toty"
-                                        class="custom-select custom-select-sm replay-speed-select"
-                                        disabled>
-                                    <option value="slow">Slow</option>
-                                    <option value="medium">Normal</option>
-                                    <option value="fast" selected>Fast</option>
-                                    <option value="turbo">Turbo</option>
-                                </select>
-                            </div>
-                            <ul class="nav nav-pills replay-season-dropdown" role="tablist">
-                                <li class="nav-item dropdown">
-                                    <a class="nav-link dropdown-toggle active"
-                                       data-ui-dropdown
-                                       href="#"
-                                       role="button"
-                                   aria-haspopup="true"
-                                   aria-expanded="false">
-                                    {{ season_display }}
-                                </a>
-                                <div class="dropdown-menu dropdown-menu-right">
-                                    {% for season in seasons %}
-                                        <a class="dropdown-item {% if season.0 == current_season %}active{% endif %}"
-                                           href="{% url 'core:standings_replay' %}?season={{ season.0 }}&default=toty">{{ season.1 }}</a>
-                                    {% endfor %}
-                                </div>
-                            </li>
-                        </ul>
-                        </div>
-                    </div>
-                    <div class="table-responsive standings-scroll replay-toty-scroll" tabindex="0" role="region" aria-label="Team of the Year standings">
+                    <div class="table-responsive standings-scroll" tabindex="0" role="region" aria-label="Team of the Year standings">
                     <table class="table table-hover">
                         <thead>
                             <tr>
                                 <th scope="col" width="5%">#</th>
-                                <th scope="col">School</th>
-                                <th scope="col">Debaters</th>
+                                <th scope="col">School<span class="replay-narrow-label"> / Debaters</span></th>
+                                <th scope="col" class="replay-secondary-cell">Debaters</th>
                                 <th scope="col">Points</th>
-                                <th scope="col">1</th>
-                                <th scope="col">2</th>
-                                <th scope="col">3</th>
-                                <th scope="col">4</th>
-                                <th scope="col">5</th>
+                                <th scope="col" class="replay-marker-cell">1</th>
+                                <th scope="col" class="replay-marker-cell">2</th>
+                                <th scope="col" class="replay-marker-cell">3</th>
+                                <th scope="col" class="replay-marker-cell">4</th>
+                                <th scope="col" class="replay-marker-cell">5</th>
+                                <th scope="col" class="replay-results-cell">Results</th>
                             </tr>
                         </thead>
                         <tbody id="replay-toty-body">
@@ -140,55 +122,21 @@
                 <div class="tab-pane fade {% if default == 'soty' %}active show{% endif %}"
                      id="replay-soty"
                      role="tabpanel">
-                    <div>
-                        <div class="replay-season-controls">
-                            <div class="replay-speed-control text-white text-right">
-                                <label for="replay-speed-soty" class="mb-1 d-block">
-                                    Speed
-                                </label>
-                                <select id="replay-speed-soty"
-                                        class="custom-select custom-select-sm replay-speed-select"
-                                        disabled>
-                                    <option value="slow">Slow</option>
-                                    <option value="medium">Normal</option>
-                                    <option value="fast" selected>Fast</option>
-                                    <option value="turbo">Turbo</option>
-                                </select>
-                            </div>
-                            <ul class="nav nav-pills replay-season-dropdown" role="tablist">
-                                <li class="nav-item dropdown">
-                                    <a class="nav-link dropdown-toggle active"
-                                       data-ui-dropdown
-                                       href="#"
-                                       role="button"
-                                   aria-haspopup="true"
-                                   aria-expanded="false">
-                                    {{ season_display }}
-                                </a>
-                                <div class="dropdown-menu dropdown-menu-right">
-                                    {% for season in seasons %}
-                                        <a class="dropdown-item {% if season.0 == current_season %}active{% endif %}"
-                                           href="{% url 'core:standings_replay' %}?season={{ season.0 }}&default=soty">{{ season.1 }}</a>
-                                    {% endfor %}
-                                </div>
-                            </li>
-                        </ul>
-                        </div>
-                    </div>
                     <div class="table-responsive standings-scroll">
                     <table class="table table-hover">
                         <thead>
                             <tr>
                                 <th scope="col">#</th>
-                                <th scope="col">Debater</th>
-                                <th scope="col">School / Debater</th>
-                                <th scope="col">Points (Contribution)</th>
-                                <th scope="col">1</th>
-                                <th scope="col">2</th>
-                                <th scope="col">3</th>
-                                <th scope="col">4</th>
-                                <th scope="col">5</th>
-                                <th scope="col">6</th>
+                                <th scope="col">Debater<span class="replay-narrow-label"> / School</span></th>
+                                <th scope="col" class="replay-secondary-cell">School / Debater</th>
+                                <th scope="col">Points<span class="replay-wide-label"> (Contribution)</span></th>
+                                <th scope="col" class="replay-marker-cell">1</th>
+                                <th scope="col" class="replay-marker-cell">2</th>
+                                <th scope="col" class="replay-marker-cell">3</th>
+                                <th scope="col" class="replay-marker-cell">4</th>
+                                <th scope="col" class="replay-marker-cell">5</th>
+                                <th scope="col" class="replay-marker-cell">6</th>
+                                <th scope="col" class="replay-results-cell">Results</th>
                             </tr>
                         </thead>
                         <tbody id="replay-soty-body">
@@ -204,45 +152,10 @@
                 <div class="tab-pane fade {% if default == 'coty' %}active show{% endif %}"
                      id="replay-coty"
                      role="tabpanel">
-                    <div>
-                        <div class="d-flex justify-content-between align-items-start flex-wrap">
-                            <a class="btn btn-primary"
-                               href="#"
-                               id="replay-coty-expand-all">Expand / Collapse All</a>
-                        <div class="replay-season-controls">
-                            <div class="replay-speed-control text-white text-right">
-                                <label for="replay-speed-coty" class="mb-1 d-block">
-                                    Speed
-                                </label>
-                                <select id="replay-speed-coty"
-                                        class="custom-select custom-select-sm replay-speed-select"
-                                        disabled>
-                                    <option value="slow">Slow</option>
-                                    <option value="medium">Normal</option>
-                                    <option value="fast" selected>Fast</option>
-                                    <option value="turbo">Turbo</option>
-                                </select>
-                            </div>
-                            <ul class="nav nav-pills replay-season-dropdown" role="tablist">
-                                <li class="nav-item dropdown">
-                                    <a class="nav-link dropdown-toggle active"
-                                       data-ui-dropdown
-                                       href="#"
-                                       role="button"
-                                   aria-haspopup="true"
-                                   aria-expanded="false">
-                                    {{ season_display }}
-                                </a>
-                                <div class="dropdown-menu dropdown-menu-right">
-                                    {% for season in seasons %}
-                                        <a class="dropdown-item {% if season.0 == current_season %}active{% endif %}"
-                                           href="{% url 'core:standings_replay' %}?season={{ season.0 }}&default=coty">{{ season.1 }}</a>
-                                    {% endfor %}
-                                </div>
-                            </li>
-                        </ul>
-                        </div>
-                        </div>
+                    <div class="replay-pane-actions">
+                        <a class="btn btn-primary btn-sm"
+                           href="#"
+                           id="replay-coty-expand-all">Expand / Collapse All</a>
                     </div>
                     <div class="table-responsive standings-scroll">
                     <table class="table table-hover">

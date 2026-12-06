@@ -6,7 +6,7 @@
         {% include "base/_theme_head.html" %}
         {% load render_bundle from webpack_loader %}
         {% render_bundle 'main' %}
-        <script src="https://code.jquery.com/jquery-3.7.1.min.js" integrity="sha256-/JqT3SQfawRcv/BIHPThkBvs0OEvtFFmqPF/lYI/Cxo=" crossorigin="anonymous"></script>
+        {% block jquery %}{% endblock jquery %}
         {% block font_awesome %}{% endblock font_awesome %}
         {% load static %}
         <link rel="shortcut icon" href="{% static 'favicon.ico' %}" type="image/x-icon">
@@ -14,6 +14,53 @@
         <meta name="llm:manifest" content="{% url 'core:ai_plugin_manifest' %}">
         <meta name="llm:openapi" content="{% url 'core:openapi_schema' %}">
         {% block extra_head %}{% endblock extra_head %}
+        <script type="speculationrules">
+            {
+                "prerender": [
+                    {
+                        "source": "document",
+                        "where": {
+                            "and": [
+                                {
+                                    "or": [
+                                        { "href_matches": "/" },
+                                        { "href_matches": "/\\?*" },
+                                        { "href_matches": "/core/debaters/*" },
+                                        { "href_matches": "/core/schools/*" },
+                                        { "href_matches": "/core/teams/*" },
+                                        { "href_matches": "/core/tournaments/*" },
+                                        { "href_matches": "/core/videos/*" },
+                                        { "href_matches": "/core/motions/*" },
+                                        { "href_matches": "/core/resources/*" },
+                                        { "href_matches": "/DOTY*" },
+                                        { "href_matches": "/stats/*" },
+                                        { "href_matches": "/games/*" }
+                                    ]
+                                },
+                                { "not": { "href_matches": "/auth/*" } },
+                                { "not": { "href_matches": "/accounts/*" } },
+                                { "not": { "href_matches": "/admin/*" } },
+                                { "not": { "href_matches": "/*/create*" } },
+                                { "not": { "href_matches": "/*/edit*" } },
+                                { "not": { "href_matches": "/*/delete*" } },
+                                { "not": { "href_matches": "/*/random*" } },
+                                { "not": { "href_matches": "/*/my-resources*" } },
+                                { "not": { "href_matches": "/*/autocomplete*" } },
+                                { "not": { "href_matches": "/*/tab-cards*" } },
+                                { "not": { "href_matches": "/*/partnership-paths*" } },
+                                { "not": { "href_matches": "/*/import*" } },
+                                { "not": { "href_matches": "/*/data-entry*" } },
+                                { "not": { "href_matches": "/*/merge*" } },
+                                { "not": { "href_matches": "/*/claim*" } },
+                                { "not": { "href_matches": "/*/school-admin*" } },
+                                { "not": { "href_matches": "/*/admin-tools*" } }
+                            ]
+                        },
+                        "eagerness": "moderate"
+                    }
+                ]
+            }
+        </script>
         <title>
             {% block title %}
                 APDA Results

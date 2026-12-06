@@ -68,7 +68,7 @@ pub(crate) enum Directory {
     Debaters(i64),
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Serialize)]
 pub(crate) struct School {
     pub(crate) id: i64,
     pub(crate) name: String,
