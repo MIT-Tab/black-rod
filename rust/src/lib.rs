@@ -92,8 +92,7 @@ use sqlx::AnyPool;
 
 const OTY_GUIDE: &str = include_str!("../assets/oty_guide.txt");
 const OTY_GUIDE_PATH: &str = "rust/assets/oty_guide.txt";
-pub(crate) const PUBLIC_HTML_CACHE_CONTROL: &str =
-    "public, max-age=30, s-maxage=300, stale-while-revalidate=600";
+pub(crate) const PUBLIC_HTML_CACHE_CONTROL: &str = "public, max-age=0, must-revalidate";
 const API_HEADERS: [(header::HeaderName, &str); 2] = [
     (header::VARY, "Accept, Cookie"),
     (header::ALLOW, "GET, HEAD, OPTIONS"),

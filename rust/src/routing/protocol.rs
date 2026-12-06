@@ -603,7 +603,7 @@ pub(super) async fn static_cache_headers(
         let value = if immutable {
             HeaderValue::from_static("public, max-age=31536000, immutable")
         } else {
-            HeaderValue::from_static("public, max-age=86400, stale-while-revalidate=604800")
+            HeaderValue::from_static("public, max-age=14400, stale-while-revalidate=86400")
         };
         response.headers_mut().insert(header::CACHE_CONTROL, value);
     }

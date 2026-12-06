@@ -581,7 +581,7 @@ async fn static_bundles_get_immutable_cache_headers_and_gzip() {
     assert_eq!(static_resp.status(), StatusCode::OK);
     assert_eq!(
         static_resp.headers()[header::CACHE_CONTROL],
-        "public, max-age=86400, stale-while-revalidate=604800"
+        "public, max-age=14400, stale-while-revalidate=86400"
     );
 
     // Public HTML page renders inline critical CSS, deferred JS, and Speculation Rules,
@@ -605,7 +605,7 @@ async fn static_bundles_get_immutable_cache_headers_and_gzip() {
     );
     assert_eq!(
         first.headers()[header::CACHE_CONTROL],
-        "public, max-age=30, s-maxage=300, stale-while-revalidate=600"
+        "public, max-age=0, must-revalidate"
     );
     let html = String::from_utf8(
         first
