@@ -49,6 +49,70 @@ const formatDateLabel = (isoDate) => {
   });
 };
 
+const MONTH_NAMES = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
+
+// Month labels and tournament-date dots positioned along the slider range.
+const renderTimelineTicks = (container, range, timelineMs) => {
+  if (!container) {
+    return;
+  }
+  container.replaceChildren();
+  const span = range.max - range.min;
+  if (span <= 0) {
+    return;
+  }
+  const percent = (value) => ((value - range.min) / span) * 100;
+  const seen = new Set();
+  timelineMs.forEach((value) => {
+    const key = Math.round(percent(value) * 4);
+    if (seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    const dot = document.createElement("span");
+    dot.className = "replay-tick-dot";
+    dot.style.left = `${percent(value)}%`;
+    container.appendChild(dot);
+  });
+
+  const start = new Date(range.min);
+  const months = [];
+  let cursor = Date.UTC(start.getUTCFullYear(), start.getUTCMonth() + 1, 1);
+  while (cursor <= range.max) {
+    months.push(cursor);
+    const date = new Date(cursor);
+    cursor = Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + 1, 1);
+  }
+  const every = Math.max(1, Math.ceil(months.length / 5));
+  months.forEach((value, index) => {
+    const date = new Date(value);
+    const label = document.createElement("span");
+    label.className = "replay-tick-month";
+    if (index % every !== 0) {
+      label.classList.add("replay-tick-minor");
+    }
+    label.style.left = `${percent(value)}%`;
+    label.textContent =
+      date.getUTCMonth() === 0
+        ? `${MONTH_NAMES[0]} \u2019${String(date.getUTCFullYear()).slice(2)}`
+        : MONTH_NAMES[date.getUTCMonth()];
+    container.appendChild(label);
+  });
+};
+
 const shouldIncludeMarker = (marker, isoDate) => {
   if (!marker || !isoDate) {
     return false;
@@ -143,6 +207,7 @@ const buildMarkerCellContent = (marker) => {
   if (!marker) {
     return "";
   }
+  // Points sit in their own span so stacked layouts can style them.
   const { tournament } = marker;
   const tournamentName = tournament
     ? escapeHtml(tournament.display || tournament.name || "")
@@ -151,7 +216,7 @@ const buildMarkerCellContent = (marker) => {
     tournament && tournament.url
       ? `<a href="${tournament.url}">${tournamentName}</a>`
       : tournamentName;
-  return `${formatPoints(marker.points)}${
+  return `<span class="replay-marker-points">${formatPoints(marker.points)}</span>${
     tournamentName ? ` ${tournamentLink}` : ""
   }`;
 };
@@ -415,19 +480,39 @@ const renderRows = (
         marker &&
         marker.earned_on &&
         marker.earned_on === highlightDate;
-      const cellClass = highlight ? ' class="replay-marker-highlight"' : "";
-      return `<td${cellClass}>${buildMarkerCellContent(marker)}</td>`;
+      const cellClass = highlight
+        ? "replay-marker-cell replay-marker-highlight"
+        : "replay-marker-cell";
+      return `<td class="${cellClass}">${buildMarkerCellContent(marker)}</td>`;
     });
+    // Narrow screens show every counted result in one stacked column.
+    const summaryItems = markers
+      .slice(0, markerSlots)
+      .map((marker) => {
+        const highlight =
+          highlightDate &&
+          marker.earned_on &&
+          marker.earned_on === highlightDate;
+        return `<li${highlight ? ' class="replay-marker-highlight"' : ""}>${buildMarkerCellContent(marker)}</li>`;
+      })
+      .join("");
+    const summaryCell = `<td class="replay-results-cell"><ul>${summaryItems}</ul></td>`;
+    const primaryCell =
+      row.type === "team"
+        ? buildTeamCell(row.team)
+        : buildDebaterCell(row.debater);
+    // Narrow screens fold this column under the primary name.
+    const secondaryCell =
+      row.type === "team"
+        ? buildDebaterList(debaterListSource)
+        : buildSchoolCell(row.school);
     tr.innerHTML = [
       `<td>${placePrefix}${row.displayPlace}</td>`,
-      row.type === "team"
-        ? `<td>${buildTeamCell(row.team)}</td>`
-        : `<td>${buildDebaterCell(row.debater)}</td>`,
-      row.type === "team"
-        ? `<td>${buildDebaterList(debaterListSource)}</td>`
-        : `<td>${buildSchoolCell(row.school)}</td>`,
+      `<td>${primaryCell}<div class="replay-subline">${secondaryCell}</div></td>`,
+      `<td class="replay-secondary-cell">${secondaryCell}</td>`,
       `<td>${formatPoints(row.points)}</td>`,
       ...markerCells,
+      summaryCell,
     ].join("");
     target.appendChild(tr);
   });
@@ -570,6 +655,7 @@ const initReplayPage = () => {
 
   const slider = document.getElementById("replay-slider");
   const dateLabel = document.getElementById("replay-date-label");
+  const ticks = document.getElementById("replay-ticks");
   const playButton = document.getElementById("replay-play");
   const errorAlert = document.getElementById("replay-error");
   const totyBody = document.getElementById("replay-toty-body");
@@ -609,17 +695,11 @@ const initReplayPage = () => {
   };
 
   const setPlayIcon = (isPlaying) => {
-    const icon = playButton.querySelector("i");
-    if (!icon) {
-      return;
-    }
-    if (isPlaying) {
-      icon.classList.remove("fa-play");
-      icon.classList.add("fa-pause");
-    } else {
-      icon.classList.remove("fa-pause");
-      icon.classList.add("fa-play");
-    }
+    playButton.textContent = isPlaying ? "\u275a\u275a" : "\u25b6";
+    playButton.setAttribute(
+      "aria-label",
+      isPlaying ? "Pause standings replay" : "Play standings replay",
+    );
   };
 
   const stopPlayback = () => {
@@ -727,9 +807,9 @@ const initReplayPage = () => {
       dateLabel.textContent = "No tournaments recorded yet.";
       return;
     }
-    dateLabel.textContent = `Showing standings through ${formatDateLabel(
-      sliderIso,
-    )}`;
+    dateLabel.innerHTML = `<span class="replay-date-prefix">Through</span> <strong>${escapeHtml(
+      formatDateLabel(sliderIso),
+    )}</strong>`;
   };
 
   const findActiveTimelineDate = (value) => {
@@ -876,6 +956,17 @@ const initReplayPage = () => {
     });
   }
 
+  root.querySelectorAll("[data-ui-tab]").forEach((tab) => {
+    tab.addEventListener("click", () => {
+      const board = tab.hash.replace("#replay-", "");
+      root.querySelectorAll("[data-replay-board-link]").forEach((link) => {
+        const url = new URL(link.href, window.location.href);
+        url.searchParams.set("default", board);
+        link.setAttribute("href", `${url.pathname}${url.search}`);
+      });
+    });
+  });
+
   const expandAllBtn = document.getElementById("replay-coty-expand-all");
   if (expandAllBtn && cotyBody) {
     expandAllBtn.addEventListener("click", (event) => {
@@ -943,6 +1034,7 @@ const initReplayPage = () => {
       slider.min = sliderMin;
       slider.max = sliderMax;
       slider.step = DAY_MS;
+      renderTimelineTicks(ticks, state.sliderRange, state.timelineMs);
       playButton.disabled = sliderMin === sliderMax;
       speedSelects.forEach((select) => {
         select.disabled = false;
