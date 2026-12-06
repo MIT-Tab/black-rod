@@ -6,6 +6,8 @@
 
 import $ from "jquery";
 import "jquery-ui/ui/widgets/sortable";
+import "jquery-ui/ui/widgets/mouse";
+import "jquery-ui/ui/widget";
 import initTagFilters from "./rust_tag_filters";
 
 /**

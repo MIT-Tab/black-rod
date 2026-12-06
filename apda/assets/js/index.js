@@ -1,25 +1,9 @@
 import "./ui";
 import "../css/app.scss";
 import "../css/navigation.scss";
-import "../css/immaculate-grid.scss";
-import "../css/tab-cards.scss";
 import "../css/dark-mode.scss";
-import "../css/editor-theme.css";
 
-import "jquery-ui/ui/widgets/sortable";
-import "jquery-ui/ui/widgets/mouse";
-import "jquery-ui/ui/widget";
-
-import "./sortable-formset";
-import "./school_admin_management";
-import "./data-entry";
-import "./replay";
-import initPartnershipNetwork from "./partnership_network";
-import "./immaculate_grid";
-import initPartnershipStats from "./partnership_stats";
-import initTagFilters from "./rust_tag_filters";
-import settleSummernoteLayout from "./summernote_layout";
-import initSchedulingBrowserRunner from "./scheduling_browser_runner";
+import initHoverPrefetch from "./prefetch";
 
 function getCookie(name) {
   let cookieValue = null;
@@ -27,7 +11,6 @@ function getCookie(name) {
     const cookies = document.cookie.split(";");
     for (let i = 0; i < cookies.length; i += 1) {
       const cookie = cookies[i].trim();
-      // Does this cookie string begin with the name we want?
       if (cookie.substring(0, name.length + 1) === `${name}=`) {
         cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
         break;
@@ -37,63 +20,156 @@ function getCookie(name) {
   return cookieValue;
 }
 
-function updateDeleteListeners() {
-  $(".delete_button").click((event) => {
-    event.preventDefault();
-
-    $.post($(event.target).attr("href"), {
-      csrfmiddlewaretoken: getCookie("csrftoken"),
-    }).done(() => {
-      $(event.target).parent().remove();
-    });
-  });
-}
-
 function teamSearch() {
   const input = document.getElementById("teams");
-  const filter = input.value.toUpperCase();
   const ul = document.getElementById("team_list");
-  const li = ul.getElementsByTagName("td");
+  if (!input || !ul) return;
+  const filter = input.value.toUpperCase();
+  const cells = ul.getElementsByTagName("td");
 
-  // Loop through all list items, and hide those who don't match the search query
-  for (let i = 0; i < li.length; i += 1) {
-    const [a] = li[i].getElementsByTagName("button");
-    const txtValue = a.textContent || a.innerText;
-    if (txtValue.toUpperCase().indexOf(filter) > -1) {
-      li[i].style.display = "";
-    } else {
-      li[i].style.display = "none";
+  for (let i = 0; i < cells.length; i += 1) {
+    const [button] = cells[i].getElementsByTagName("button");
+    if (button) {
+      const txtValue = button.textContent || button.innerText;
+      cells[i].style.display =
+        txtValue.toUpperCase().indexOf(filter) > -1 ? "" : "none";
     }
   }
 }
 
-$(document).ready(() => {
-  $("#create_debater").click((event) => {
-    event.preventDefault();
+function initCreateDebaterWidget() {
+  const button = document.getElementById("create_debater");
+  if (!button) return;
 
-    let toSerialize = $("#debater_create_form").serialize();
-    toSerialize = `${toSerialize}&first_name=${$("#id_name").val().split(" ")[0]}`;
-    toSerialize = `${toSerialize}&last_name=${$("#id_name").val().split(" ")[1]}`;
-
-    $.post("/core/debaters/create", toSerialize).done((data) => {
-      $("#new_debaters").append(
-        `<li>${$("#id_name").val().split(" ")[0]} ${
-          $("#id_name").val().split(" ")[1]
-        } (${
-          $("#select2-id_school-container").html().split("; ")[1]
-        }) <a href="/core/debaters/${data}/delete" class="delete_button">Delete</a>`,
-      );
-      $("#id_name").val("");
-      $("#id_school").empty().trigger("change");
-      updateDeleteListeners();
+  const bindDeleteButtons = () => {
+    document.querySelectorAll(".delete_button").forEach((el) => {
+      if (el.getAttribute("data-bound-delete")) return;
+      el.setAttribute("data-bound-delete", "1");
+      el.addEventListener("click", async (event) => {
+        event.preventDefault();
+        const body = new URLSearchParams({
+          csrfmiddlewaretoken: getCookie("csrftoken") || "",
+        });
+        const response = await fetch(el.getAttribute("href"), {
+          method: "POST",
+          body,
+        });
+        if (response.ok) {
+          el.parentElement?.remove();
+        }
+      });
     });
+  };
+
+  button.addEventListener("click", async (event) => {
+    event.preventDefault();
+    const form = document.getElementById("debater_create_form");
+    const nameInput = document.getElementById("id_name");
+    if (!form || !nameInput) return;
+    const parts = nameInput.value.split(" ");
+    const params = new URLSearchParams(new FormData(form));
+    params.set("first_name", parts[0] || "");
+    params.set("last_name", parts[1] || "");
+
+    const response = await fetch("/core/debaters/create", {
+      method: "POST",
+      body: params,
+    });
+    if (!response.ok) return;
+    const data = await response.text();
+    const schoolContainer = document.getElementById(
+      "select2-id_school-container",
+    );
+    const schoolLabel = schoolContainer?.innerHTML?.split("; ")[1] || "";
+    const list = document.getElementById("new_debaters");
+    if (list) {
+      const item = document.createElement("li");
+      const label = `${parts[0] || ""} ${parts[1] || ""} (${schoolLabel})`;
+      const href = `/core/debaters/${data}/delete`;
+      item.innerHTML = `${label} <a href="${href}" class="delete_button">Delete</a>`;
+      list.append(item);
+    }
+    nameInput.value = "";
+    if (window.jQuery) {
+      window.jQuery("#id_school").empty().trigger("change");
+    }
+    bindDeleteButtons();
   });
+}
 
-  $("#teams").on("keyup", teamSearch);
-  initSchedulingBrowserRunner();
-  initPartnershipNetwork();
-  initPartnershipStats();
-});
+function initPageModules() {
+  initHoverPrefetch();
+  initCreateDebaterWidget();
 
-$(() => initTagFilters());
-$(settleSummernoteLayout);
+  const teamsInput = document.getElementById("teams");
+  if (teamsInput) {
+    teamsInput.addEventListener("keyup", teamSearch);
+  }
+
+  if (document.getElementById("standings-replay-root")) {
+    import(/* webpackChunkName: "replay" */ "./replay");
+  }
+
+  if (document.querySelector("[data-immaculate-grid]")) {
+    import(/* webpackChunkName: "immaculate-grid-app" */ "./immaculate_grid");
+  }
+
+  if (document.getElementById("data-entry-form")) {
+    import(/* webpackChunkName: "data-entry" */ "./data-entry");
+  }
+
+  if (document.querySelector("[data-form-type]")) {
+    import(/* webpackChunkName: "sortable-formset" */ "./sortable-formset");
+  }
+
+  if (document.getElementById("school-admin-management")) {
+    import(
+      /* webpackChunkName: "school-admin-management" */ "./school_admin_management"
+    );
+  }
+
+  if (document.getElementById("scheduling-browser-app")) {
+    import(
+      /* webpackChunkName: "scheduling-browser-runner" */ "./scheduling_browser_runner"
+    ).then(({ default: initSchedulingBrowserRunner }) =>
+      initSchedulingBrowserRunner(),
+    );
+  }
+
+  if (document.getElementById("partnership-network")) {
+    import(
+      /* webpackChunkName: "partnership-network" */ "./partnership_network"
+    ).then(({ default: initPartnershipNetwork }) => initPartnershipNetwork());
+  }
+
+  if (document.querySelector("[data-partnership-stats-url]")) {
+    import(
+      /* webpackChunkName: "partnership-stats" */ "./partnership_stats"
+    ).then(({ default: initPartnershipStats }) => initPartnershipStats());
+  }
+
+  if (
+    document.querySelector(
+      "select[data-rust-tag-url], select[data-rust-select-url]",
+    )
+  ) {
+    import(
+      /* webpackChunkName: "rust-tag-filters" */ "./rust_tag_filters"
+    ).then(({ default: initTagFilters }) => initTagFilters());
+  }
+
+  if (document.querySelector("textarea.summernoteinplacewidget")) {
+    import(/* webpackChunkName: "editor-theme" */ "../css/editor-theme.css");
+    import(
+      /* webpackChunkName: "summernote-layout" */ "./summernote_layout"
+    ).then(({ default: settleSummernoteLayout }) => settleSummernoteLayout());
+  }
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initPageModules, {
+    once: true,
+  });
+} else {
+  initPageModules();
+}

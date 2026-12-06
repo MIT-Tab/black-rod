@@ -476,5 +476,268 @@ pub(crate) fn limit(raw: &str) -> Option<i64> {
     (previous_digit && digits <= 4300 && limit > 0).then_some(limit)
 }
 
+pub(crate) fn accepts_gzip(headers: &HeaderMap) -> bool {
+    headers
+        .get_all(header::ACCEPT_ENCODING)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .flat_map(|value| value.split(','))
+        .any(|token| {
+            let mut parts = token.split(';').map(str::trim);
+            let Some(encoding) = parts.next() else {
+                return false;
+            };
+            if !encoding.eq_ignore_ascii_case("gzip") {
+                return false;
+            }
+            !parts.any(|param| {
+                param
+                    .strip_prefix("q=")
+                    .or_else(|| param.strip_prefix("Q="))
+                    .and_then(|q| q.trim().parse::<f32>().ok())
+                    .is_some_and(|q| q <= 0.0)
+            })
+        })
+}
+
+fn cacheable_public_html_path(path: &str) -> bool {
+    if matches!(
+        path,
+        "/core/debaters/"
+            | "/core/schools/"
+            | "/core/teams/"
+            | "/core/tournaments/"
+            | "/core/videos/"
+            | "/core/motions/"
+            | "/core/resources/"
+            | "/core/toty"
+            | "/core/soty"
+            | "/core/noty"
+            | "/core/coty"
+            | "/core/dino-judges/"
+            | "/core/dino-tos/"
+            | "/core/schedules/"
+            | "/DOTY"
+            | "/stats/"
+            | "/games/"
+    ) {
+        return true;
+    }
+    for prefix in [
+        "/core/debaters/",
+        "/core/schools/",
+        "/core/teams/",
+        "/core/tournaments/",
+        "/core/videos/",
+        "/core/motions/",
+        "/core/resources/",
+    ] {
+        if let Some(rest) = path.strip_prefix(prefix)
+            && !rest.is_empty()
+            && !rest.contains('/')
+            && numeric_path_segment(rest)
+        {
+            return true;
+        }
+    }
+    if let Some(rest) = path
+        .strip_prefix("/core/videos/tags/")
+        .or_else(|| path.strip_prefix("/core/resources/tags/"))
+        && !rest.is_empty()
+        && !rest.contains('/')
+    {
+        return true;
+    }
+    false
+}
+
+fn compressible_content_type(headers: &HeaderMap) -> bool {
+    headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .is_some_and(|ct| {
+            let ct = ct.to_ascii_lowercase();
+            ct.starts_with("text/")
+                || ct.starts_with("application/javascript")
+                || ct.starts_with("application/json")
+                || ct.starts_with("application/xml")
+                || ct.starts_with("image/svg+xml")
+        })
+}
+
+fn append_vary_accept_encoding(headers: &mut HeaderMap) {
+    let existing: Vec<String> = headers
+        .get_all(header::VARY)
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .flat_map(|v| v.split(','))
+        .map(str::trim)
+        .filter(|v| !v.is_empty())
+        .map(str::to_owned)
+        .collect();
+    if existing
+        .iter()
+        .any(|v| v.eq_ignore_ascii_case("accept-encoding"))
+    {
+        return;
+    }
+    let merged = if existing.is_empty() {
+        "Accept-Encoding".to_owned()
+    } else {
+        format!("{}, Accept-Encoding", existing.join(", "))
+    };
+    if let Ok(value) = HeaderValue::from_str(&merged) {
+        headers.insert(header::VARY, value);
+    }
+}
+
+pub(super) async fn static_cache_headers(
+    request: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let path = request.uri().path().to_owned();
+    let mut response = next.run(request).await;
+    if response.status() == StatusCode::OK {
+        let immutable =
+            path.starts_with("/webpack_bundles/") || path.starts_with("/static/webpack_bundles/");
+        let value = if immutable {
+            HeaderValue::from_static("public, max-age=31536000, immutable")
+        } else {
+            HeaderValue::from_static("public, max-age=14400, stale-while-revalidate=86400")
+        };
+        response.headers_mut().insert(header::CACHE_CONTROL, value);
+    }
+    response
+}
+
+pub(super) async fn public_page_cache(
+    State(state): State<AppState>,
+    request: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let method = request.method().clone();
+    if matches!(
+        method,
+        Method::POST | Method::PUT | Method::PATCH | Method::DELETE
+    ) {
+        let response = next.run(request).await;
+        if !response.status().is_client_error() && !response.status().is_server_error() {
+            state.invalidate_page_html();
+        }
+        return response;
+    }
+    if method != Method::GET || state.cache_lifetime.is_zero() {
+        return next.run(request).await;
+    }
+    let path = request.uri().path();
+    let headers = request.headers();
+    let anonymous = crate::session::cookie(headers, "sessionid").is_none()
+        && crate::session::cookie(headers, "messages").is_none()
+        && !headers.contains_key(header::AUTHORIZATION);
+    let wants_json = headers
+        .get(header::ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|accept| accept.contains("application/json"));
+    if !anonymous || wants_json || !cacheable_public_html_path(path) {
+        return next.run(request).await;
+    }
+    let wants_gzip = accepts_gzip(headers);
+    let uri_key = request
+        .uri()
+        .path_and_query()
+        .map_or_else(|| path.to_owned(), |pq| pq.as_str().to_owned());
+    let key = (state.page_html_generation(), uri_key, state.bundles());
+    if let Some(cached) = state.page_html.get(&key).await {
+        return cached.to_response(wants_gzip, crate::CacheStatus::Hit);
+    }
+    let response = next.run(request).await;
+    let is_html = response
+        .headers()
+        .get(header::CONTENT_TYPE)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|ct| ct.starts_with("text/html"));
+    let has_private_cache = response
+        .headers()
+        .get(header::CACHE_CONTROL)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|cc| cc.contains("no-store") || cc.contains("private"));
+    let can_store = response.status() == StatusCode::OK
+        && is_html
+        && !has_private_cache
+        && !response.headers().contains_key(header::SET_COOKIE)
+        && !response.headers().contains_key(header::CONTENT_ENCODING);
+    if !can_store {
+        return response;
+    }
+    let (parts, body) = response.into_parts();
+    let Ok(bytes) = axum::body::to_bytes(body, 2 * 1024 * 1024).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let cached = std::sync::Arc::new(crate::CachedHtml::new(bytes));
+    state.page_html.insert(key, cached.clone()).await;
+    let mut out = cached.to_response(wants_gzip, crate::CacheStatus::Miss);
+    // Preserve any non-conflicting headers set by inner layers.
+    for (name, value) in &parts.headers {
+        if !matches!(
+            *name,
+            header::CONTENT_TYPE
+                | header::CONTENT_LENGTH
+                | header::CONTENT_ENCODING
+                | header::CACHE_CONTROL
+                | header::VARY
+        ) {
+            out.headers_mut().entry(name).or_insert(value.clone());
+        }
+    }
+    out
+}
+
+pub(super) async fn compression_and_timing(
+    request: Request,
+    next: axum::middleware::Next,
+) -> Response {
+    let started = std::time::Instant::now();
+    let wants_gzip = *request.method() != Method::HEAD && accepts_gzip(request.headers());
+    let mut response = next.run(request).await;
+    let cache_status = response.extensions().get::<crate::CacheStatus>().copied();
+
+    if wants_gzip
+        && response.status() == StatusCode::OK
+        && !response.headers().contains_key(header::CONTENT_ENCODING)
+        && compressible_content_type(response.headers())
+    {
+        let (mut parts, body) = response.into_parts();
+        if let Ok(bytes) = axum::body::to_bytes(body, 4 * 1024 * 1024).await {
+            if bytes.len() >= 1024
+                && let Some(compressed) = crate::gzip_bytes(&bytes)
+            {
+                parts
+                    .headers
+                    .insert(header::CONTENT_ENCODING, HeaderValue::from_static("gzip"));
+                parts.headers.remove(header::CONTENT_LENGTH);
+                append_vary_accept_encoding(&mut parts.headers);
+                response = Response::from_parts(parts, axum::body::Body::from(compressed));
+            } else {
+                response = Response::from_parts(parts, axum::body::Body::from(bytes));
+            }
+        } else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    }
+
+    let elapsed_ms = started.elapsed().as_secs_f64() * 1000.0;
+    let timing = match cache_status {
+        Some(crate::CacheStatus::Hit) => format!("app;dur={elapsed_ms:.2}, cache;desc=\"hit\""),
+        Some(crate::CacheStatus::Miss) => format!("app;dur={elapsed_ms:.2}, cache;desc=\"miss\""),
+        None => format!("app;dur={elapsed_ms:.2}"),
+    };
+    if let Ok(value) = HeaderValue::from_str(&timing) {
+        response
+            .headers_mut()
+            .insert(header::HeaderName::from_static("server-timing"), value);
+    }
+    response
+}
+
 #[cfg(test)]
 mod tests;

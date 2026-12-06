@@ -967,4 +967,8 @@ const initReplayPage = () => {
     });
 };
 
-document.addEventListener("DOMContentLoaded", initReplayPage);
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initReplayPage, { once: true });
+} else {
+  initReplayPage();
+}

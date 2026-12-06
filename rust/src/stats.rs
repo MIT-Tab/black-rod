@@ -45,7 +45,7 @@ const SEASON_TEAM_COUNTS: &str = "
     GROUP BY t.season
 ";
 
-type AnonHtmlEntry = (Arc<Vec<String>>, Arc<str>);
+type AnonHtmlEntry = (Arc<web::AssetBundles>, Arc<str>);
 
 pub(crate) struct CachedStats {
     page: minijinja::Value,

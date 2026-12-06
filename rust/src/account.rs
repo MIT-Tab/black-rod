@@ -91,10 +91,14 @@ pub(crate) fn render(
         .as_deref()
         .map(|secret| flash::messages(&visit.headers, secret))
         .unwrap_or_default();
+    let assets = state.bundles();
     let html = web::render(
         page,
         context! {
-            csrf=>token, user, next=>&visit.next, messages=>&notices, bundles=>state.bundles().as_ref(), ..bindings
+            csrf=>token, user, next=>&visit.next, messages=>&notices,
+            bundles=>&assets.scripts, style_bundles=>&assets.styles,
+            inline_css=>assets.inline_css.as_deref(), chunk_styles=>&assets.chunk_styles,
+            ..bindings
         },
     )
     .map_err(|error| {
