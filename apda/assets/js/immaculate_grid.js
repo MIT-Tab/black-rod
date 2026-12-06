@@ -67,64 +67,106 @@ const scoreAdjustment = new Intl.NumberFormat(undefined, {
   signDisplay: "exceptZero",
 });
 
-function renderScoreExplanation(answer, clues) {
+function renderScoreExplanation(answer) {
   const panel = document.createElement("div");
-  panel.className = "immaculate-score-explanation small";
-  const note = document.createElement("p");
-  note.className = "text-muted mb-2";
+  panel.className = "immaculate-score-explanation";
+  const addNote = (text) => {
+    const note = document.createElement("p");
+    note.className = "immaculate-score-note";
+    note.textContent = text;
+    panel.append(note);
+  };
   const { explanation, recalculated_score: recalculatedScore } = answer;
   if (!explanation) {
-    note.textContent =
-      "The original breakdown is unavailable for this published score.";
-    panel.append(note);
+    addNote("The original breakdown is unavailable for this published score.");
     return panel;
   }
 
   if (recalculatedScore != null) {
-    note.textContent = "Estimate based on records available now.";
-    panel.append(note);
+    addNote("Estimate using current records and scoring.");
   }
   const { career, frequencies, raw, curved, floor, cap } = explanation;
+  const finalScore = recalculatedScore ?? answer.score;
+  const legacyAdjustment =
+    career.legacy_award_discount ?? career.prestige_discount ?? 0;
+  const { attendance } = career;
   const rows = [
     ["Starting rarity", career.base],
     ["Time since last active season", career.inactivity, true],
-    ["Standings points", -career.standings_discount, true],
-    ["Career length", -career.career_discount, true],
-    ["Tournament attendance", -career.attendance_discount, true],
-    ["Top finishes", -career.prestige_discount, true],
-    ...frequencies.map(({ matches, discount }, index) => [
-      `${clues[index]} (${matches} qualifying ${matches === 1 ? "match" : "matches"})`,
-      -discount,
+    [
+      legacyAdjustment ? "Standings and awards" : "Standings points",
+      -(career.standings_discount + legacyAdjustment),
       true,
-    ]),
+    ],
+    ["Career length", -career.career_discount, true],
+    [
+      "Tournament attendance",
+      -career.attendance_discount,
+      true,
+      attendance &&
+        `${attendance.tournaments} tournaments · ${scoreNumber.format(attendance.weighted)} weighted`,
+    ],
+    ...frequencies.map(
+      ({ matches, discount, weighted_matches: weighted }, index) => {
+        const count = `${matches} qualifying ${matches === 1 ? "match" : "matches"}`;
+        const detail =
+          weighted != null &&
+          scoreNumber.format(weighted) !== scoreNumber.format(matches)
+            ? `${count} · ${scoreNumber.format(weighted)} weighted`
+            : count;
+        return [
+          index === 0 ? "Row clue" : "Column clue",
+          -discount,
+          true,
+          detail,
+        ];
+      },
+    ),
     ["Raw rarity", raw],
-    ["Points after rarity curve", curved],
   ];
-  if (floor > curved) rows.push(["Raised to a minimum for this answer", floor]);
-  if (Math.round(Math.max(curved, floor)) > cap) {
-    rows.push(["Maximum for this answer", cap]);
+  const minimum = floor > curved;
+  const capped = Math.round(Math.max(curved, floor)) > cap;
+  const converted = scoreNumber.format(curved);
+  if (
+    converted !== scoreNumber.format(raw) &&
+    converted !== scoreNumber.format(finalScore)
+  ) {
+    rows.push([
+      minimum || capped ? "Before score limits" : "Before rounding",
+      curved,
+    ]);
   }
-  rows.push(["Final points", recalculatedScore ?? answer.score]);
-  if (recalculatedScore != null) rows.push(["Published points", answer.score]);
+  if (recalculatedScore != null && recalculatedScore !== answer.score) {
+    rows.push(["Estimated score", recalculatedScore]);
+  }
 
   const breakdown = document.createElement("dl");
-  breakdown.className = "immaculate-score-breakdown mb-0";
-  rows.forEach(([label, points, adjustment]) => {
+  breakdown.className = "immaculate-score-breakdown";
+  rows.forEach(([label, points, adjustment, detail]) => {
+    const row = document.createElement("div");
     const term = document.createElement("dt");
     term.textContent = label;
+    if (detail) {
+      const context = document.createElement("span");
+      context.className = "immaculate-score-context";
+      context.textContent = detail;
+      term.append(context);
+    }
     const value = document.createElement("dd");
     value.textContent = (adjustment ? scoreAdjustment : scoreNumber).format(
       points,
     );
-    breakdown.append(term, value);
+    row.append(term, value);
+    breakdown.append(row);
   });
   panel.append(breakdown);
+  if (attendance) {
+    addNote("Larger fields count more. Nationals count double.");
+  }
+  if (minimum) addNote("This square’s minimum raised the score.");
+  if (capped) addNote(`This answer reached its ${cap}-point cap.`);
   if (answer.tier.key === "rare" && answer.score < 50) {
-    const tierNote = document.createElement("p");
-    tierNote.className = "text-muted mt-2 mb-0";
-    tierNote.textContent =
-      "The highest-scoring answer in a square is always at least Rare.";
-    panel.append(tierNote);
+    addNote("The highest-scoring answer in a square is always at least Rare.");
   }
   return panel;
 }
@@ -137,6 +179,7 @@ function initAnswerReview(grid, missNames) {
   const results = modal.querySelector("[data-answer-results]");
   const status = modal.querySelector("[data-answer-status]");
   const clue = modal.querySelector("[data-answer-clue]");
+  const missSection = modal.querySelector("[data-miss-section]");
   const missResults = modal.querySelector("[data-miss-results]");
   const missTable = modal.querySelector("[data-miss-table]");
   const missNote = modal.querySelector("[data-miss-note]");
@@ -148,6 +191,7 @@ function initAnswerReview(grid, missNames) {
     clue.textContent = select.selectedOptions[0].dataset.clue;
     const misses = missNames[select.value] ?? [];
     clue.hidden = false;
+    missSection.hidden = hasAnswerKey && !misses.length;
     missResults.hidden = false;
     if (missTable) missTable.hidden = true;
     renderMissNames(missResults, misses);
@@ -168,11 +212,11 @@ function initAnswerReview(grid, missNames) {
         throw new Error("Answers unavailable");
       const data = await response.json();
       if (activeRequest !== request) return;
+      missSection.hidden = !data.misses.length;
       if (data.misses.length) {
         renderMissTable(missTable, data.misses, data.clues);
         missTable.hidden = false;
         missResults.hidden = true;
-        clue.hidden = true;
         missNote.textContent = data.approximate
           ? "Clue matches use the tournament records available now."
           : "";
@@ -190,22 +234,36 @@ function initAnswerReview(grid, missNames) {
         chevron.setAttribute("aria-hidden", "true");
         const profile = document.createElement("span");
         profile.className = "immaculate-answer-profile";
+        if (answer.selected) {
+          const label = document.createElement("span");
+          label.className = "immaculate-answer-label";
+          label.textContent = "Your answer";
+          profile.append(label);
+        }
         const name = document.createElement("strong");
         name.textContent = answer.name;
-        const school = document.createElement("small");
-        school.className = "d-block text-muted";
-        school.textContent = answer.school;
-        profile.append(name, school);
+        profile.append(name);
+        if (answer.school) {
+          const school = document.createElement("small");
+          school.className = "d-block";
+          school.textContent = answer.school;
+          profile.append(school);
+        }
         const score = document.createElement("span");
         score.className = `immaculate-answer-score immaculate-rarity-${answer.tier.key}`;
         score.textContent = `${answer.tier.label} · ${answer.score} pts`;
         summary.append(chevron, profile, score);
         details.append(summary);
-        details.addEventListener(
-          "toggle",
-          () => details.append(renderScoreExplanation(answer, data.clues)),
-          { once: true },
-        );
+        if (answer.selected) {
+          details.append(renderScoreExplanation(answer));
+          details.open = true;
+        } else {
+          details.addEventListener(
+            "toggle",
+            () => details.append(renderScoreExplanation(answer)),
+            { once: true },
+          );
+        }
         item.append(details);
         results.append(item);
       });

@@ -186,11 +186,6 @@
   }
 }
 
-.immaculate-answer-results {
-  max-height: 50vh;
-  overflow-y: auto;
-}
-
 .immaculate-answer-item {
   padding: 0;
 
@@ -229,29 +224,55 @@
   transform: rotate(45deg);
 }
 
+.immaculate-answer-label {
+  display: block;
+  color: var(--grid-blue);
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
 .immaculate-score-explanation {
-  padding: 0.25rem 0.85rem 0.75rem;
+  padding: 0 0.85rem 0.85rem;
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.immaculate-score-note {
+  margin: 0.75rem 0 0;
+
+  &:first-child {
+    margin-top: 0;
+    margin-bottom: 0.5rem;
+  }
 }
 
 .immaculate-score-breakdown {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  gap: 0.25rem 0.75rem;
+  margin: 0;
+
+  > div {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 0.5rem;
+    padding: 0.35rem 0;
+    border-top: 1px solid var(--line);
+  }
 
   dt {
-    font-weight: 400;
+    font-weight: 600;
     overflow-wrap: anywhere;
   }
 
   dd {
-    margin-bottom: 0;
+    margin: 0;
     text-align: right;
     font-variant-numeric: tabular-nums;
   }
+}
 
-  :nth-last-child(-n + 2) {
-    font-weight: 700;
-  }
+.immaculate-score-context {
+  display: block;
+  font-size: 0.83rem;
+  font-weight: 400;
 }
 
 .immaculate-square .immaculate-miss-count {

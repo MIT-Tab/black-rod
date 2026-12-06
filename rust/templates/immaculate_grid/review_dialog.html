@@ -19,7 +19,13 @@
                 {% endfor %}
             </select>
             <p class="small mt-2 mb-0" data-answer-clue></p>
-            <section class="mt-3" aria-label="Your incorrect guesses">
+            {% if finished %}
+                <section class="mt-3" aria-label="Valid answers">
+                    <h3 class="h6 mb-2" aria-live="polite" data-answer-status></h3>
+                    <ul class="list-group immaculate-answer-results" data-answer-results></ul>
+                </section>
+            {% endif %}
+            <section class="mt-3" aria-label="Your incorrect guesses" data-miss-section>
                 <h3 class="h6">Your incorrect guesses</h3>
                 <p class="small text-muted mb-1" data-miss-note></p>
                 <ul class="list-group immaculate-miss-results" data-miss-results></ul>
@@ -38,13 +44,6 @@
                     </table>
                 {% endif %}
             </section>
-            {% if finished %}
-                <section class="mt-3" aria-label="Valid answers">
-                    <h3 class="h6 mb-1">Valid answers</h3>
-                    <p class="small text-muted mb-2" data-answer-status role="status"></p>
-                    <ul class="list-group immaculate-answer-results" data-answer-results></ul>
-                </section>
-            {% endif %}
         </div>
     </div>
 </dialog>

@@ -31,6 +31,7 @@ const TOP_CUTOFFS: [(i64, &str); 4] = [
     (4, "Semis or better"),
     (8, "Quarters or better"),
 ];
+const NATIONALS: i64 = 8;
 const TOP_SPEAKER_TEAM_ROUNDS: [(i64, &str); 4] = [
     (2, "finals"),
     (4, "semifinals"),
@@ -47,7 +48,7 @@ const EVENT_TYPES: &[(i64, &str)] = &[
     (15, "BIPOC"),
     (10, "Gender Minority"),
     (14, "Gender Minority"),
-    (8, "Nationals"),
+    (NATIONALS, "Nationals"),
 ];
 
 const SCHOOLS: &str =
@@ -112,12 +113,12 @@ const SPEAKER_RESULTS_POSTGRES: &str = "
     FROM core_speakerresult r JOIN core_tournament t ON t.id = r.tournament_id
     WHERE r.place > 0 AND CAST(t.date AS TEXT) <= $1
 ";
-const TOURNAMENT_DATES_SQLITE: &str = "
-    SELECT COALESCE(json_group_array(json_array(CAST(id AS BIGINT), CAST(date AS TEXT))), '[]')
+const TOURNAMENT_DETAILS_SQLITE: &str = "
+    SELECT COALESCE(json_group_array(json_array(CAST(id AS BIGINT), CAST(date AS TEXT), CAST(num_teams AS BIGINT), CAST(qual_type AS BIGINT))), '[]')
     FROM core_tournament WHERE CAST(date AS TEXT) <= $1
 ";
-const TOURNAMENT_DATES_POSTGRES: &str = "
-    SELECT CAST(COALESCE(json_agg(json_build_array(CAST(id AS BIGINT), CAST(date AS TEXT))), '[]'::json) AS TEXT)
+const TOURNAMENT_DETAILS_POSTGRES: &str = "
+    SELECT CAST(COALESCE(json_agg(json_build_array(CAST(id AS BIGINT), CAST(date AS TEXT), CAST(num_teams AS BIGINT), CAST(qual_type AS BIGINT))), '[]'::json) AS TEXT)
     FROM core_tournament WHERE CAST(date AS TEXT) <= $1
 ";
 const ATTENDANCE_ROUNDS_SQLITE: &str = "
@@ -171,10 +172,10 @@ impl Occurrences {
         }
     }
 
-    fn len(&self) -> usize {
+    fn as_slice(&self) -> &[i64] {
         match self {
-            Self::One(_) => 1,
-            Self::Many(values) => values.len(),
+            Self::One(value) => std::slice::from_ref(value),
+            Self::Many(values) => values,
         }
     }
 }
@@ -184,6 +185,7 @@ pub(super) struct Category {
     pub(super) topic: String,
     pub(super) people: HashSet<String>,
     pub(super) occurrences: HashMap<String, Occurrences>,
+    pub(super) weighted_matches: HashMap<String, f64>,
     latest_host_result: Option<NaiveDate>,
 }
 
@@ -203,7 +205,7 @@ impl Category {
     pub(super) fn frequency(&self, person: &str) -> f64 {
         self.occurrences
             .get(person)
-            .map_or(1, |values| values.len().max(1)) as f64
+            .map_or(1, |values| values.as_slice().len().max(1)) as f64
     }
 }
 
@@ -226,6 +228,7 @@ impl Catalog {
                 topic,
                 people: HashSet::new(),
                 occurrences: HashMap::new(),
+                weighted_matches: HashMap::new(),
                 latest_host_result: None,
             })
         };
@@ -273,6 +276,7 @@ impl Catalog {
                     topic: owned_topic,
                     people: HashSet::new(),
                     occurrences: HashMap::new(),
+                    weighted_matches: HashMap::new(),
                     latest_host_result: None,
                 })
         };
@@ -338,7 +342,6 @@ struct Career {
     latest_affiliated: Option<i32>,
     latest_tournament: Option<NaiveDate>,
     points: HashMap<(&'static str, String), f64>,
-    prestige: i64,
     top_ten: bool,
     winning_speaker_divisions: HashSet<i64>,
     winning_speaker_tournaments: HashSet<i64>,
@@ -431,6 +434,34 @@ impl Event {
     }
 }
 
+fn tournament_weight(teams: i64, kind: i64) -> f64 {
+    let field = if teams > 0 {
+        (1.0 + 0.25 * (teams as f64 / 32.0).log2()).clamp(0.5, 1.5)
+    } else {
+        1.0
+    };
+    field * if kind == NATIONALS { 2.0 } else { 1.0 }
+}
+
+fn weighted_tournaments<'a>(
+    tournaments: impl Iterator<Item = &'a i64>,
+    weights: &HashMap<i64, f64>,
+) -> f64 {
+    // Keep the floating-point sum independent of hash iteration order.
+    let mut tournaments: Vec<_> = tournaments.collect();
+    tournaments.sort_unstable();
+    tournaments
+        .into_iter()
+        .map(|id| weights.get(id).copied().unwrap_or(1.0))
+        .sum()
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+struct Attendance {
+    tournaments: usize,
+    weighted: f64,
+}
+
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
 pub(super) struct CareerRarity {
     base: f64,
@@ -438,7 +469,15 @@ pub(super) struct CareerRarity {
     standings_discount: f64,
     career_discount: f64,
     attendance_discount: f64,
-    prestige_discount: f64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    attendance: Option<Attendance>,
+    // Historical snapshots include this amount in their published rarity total.
+    #[serde(
+        default,
+        alias = "prestige_discount",
+        skip_serializing_if = "Option::is_none"
+    )]
+    legacy_award_discount: Option<f64>,
 }
 
 impl CareerRarity {
@@ -455,16 +494,15 @@ impl CareerRarity {
             - self.standings_discount
             - self.career_discount
             - self.attendance_discount
-            - self.prestige_discount
+            - self.legacy_award_discount.unwrap_or_default()
     }
 }
 
 pub(super) fn rarity(
     seasons_since_active: i32,
     points: f64,
-    prestige: i64,
     span: i32,
-    attended: usize,
+    attended: f64,
 ) -> CareerRarity {
     let age = f64::from(seasons_since_active.max(0));
     let rise = AGE
@@ -477,14 +515,14 @@ pub(super) fn rarity(
     let discount = 70.0 * points / (points + 120.0);
     let career_discount = (1.5 * f64::from(span)).clamp(0.0, 12.0);
     let recent = ((8.0 - f64::from(seasons_since_active)) / 4.0).clamp(0.0, 1.0);
-    let activity = (1.0 + attended as f64 / 5.0).log2();
+    let activity = (1.0 + attended / 5.0).log2();
     CareerRarity {
         base: 64.0,
         inactivity: rise,
         standings_discount: discount,
         career_discount,
         attendance_discount: 3.0 * activity + recent * (5.5 * activity).min(10.0),
-        prestige_discount: 0.45 * prestige as f64,
+        ..CareerRarity::default()
     }
 }
 
@@ -569,7 +607,7 @@ fn placements(catalog: &mut Catalog, schools: &HashMap<i64, String>, person: &st
         .map(|(_, name)| {
             (
                 format!("event:{name}"),
-                if event.kind == 8 {
+                if event.kind == NATIONALS {
                     "Nationals".to_owned()
                 } else {
                     format!("a {name} tournament")
@@ -767,9 +805,6 @@ async fn team_results(
                 if event.place <= 2 {
                     career.finalist_seasons.insert(i64::from(season));
                 }
-                career.prestige = career
-                    .prestige
-                    .max((9 - event.place) * if event.kind == 8 { 2 } else { 1 });
             }
         }
     }
@@ -884,9 +919,6 @@ async fn speaker_results(
                 }
             }
         }
-        career.prestige = career
-            .prestige
-            .max((11 - rank) * if event.kind == 8 { 2 } else { 1 });
     }
     Ok(())
 }
@@ -943,7 +975,6 @@ async fn standings(
                 if kind == "QUAL" {
                     continue;
                 }
-                career.prestige = career.prestige.max(11 - place);
                 career.top_ten |= place <= 10;
                 catalog.measure(kind, &person, -place);
                 for cutoff in [10, 20].into_iter().filter(|cutoff| place <= *cutoff) {
@@ -1227,17 +1258,19 @@ pub(super) async fn load(
     )
     .await?;
     standings(conn, end, &mut catalog, &mut history).await?;
-    let raw_dates: Vec<(i64, String)> = bulk::json_rows_1(
+    let raw_tournaments: Vec<(i64, String, i64, i64)> = bulk::json_rows_1(
         conn,
-        TOURNAMENT_DATES_SQLITE,
-        TOURNAMENT_DATES_POSTGRES,
+        TOURNAMENT_DETAILS_SQLITE,
+        TOURNAMENT_DETAILS_POSTGRES,
         &day,
     )
     .await?;
-    let mut tournament_dates: HashMap<i64, NaiveDate> = HashMap::with_capacity(raw_dates.len());
-    for (id, date_str) in raw_dates {
+    let mut tournament_dates = HashMap::with_capacity(raw_tournaments.len());
+    let mut weights = HashMap::with_capacity(raw_tournaments.len());
+    for (id, date_str, teams, kind) in raw_tournaments {
         let parsed: NaiveDate = date_str.parse().map_err(|_| ApiError::InvalidStoredDate)?;
         tournament_dates.insert(id, parsed);
+        weights.insert(id, tournament_weight(teams, kind));
     }
     bulk::int_triples(
         conn,
@@ -1268,16 +1301,13 @@ pub(super) async fn load(
         attendance_clues(&mut catalog, person, &career.attended);
         let latest = career.latest_season.unwrap_or(end);
         let span = latest - career.first_season.unwrap_or(end);
-        catalog.rarity.insert(
-            person.clone(),
-            rarity(
-                end - latest,
-                career.points.values().sum(),
-                career.prestige,
-                span,
-                career.attended.len(),
-            ),
-        );
+        let attended = weighted_tournaments(career.attended.keys(), &weights);
+        let mut rarity = rarity(end - latest, career.points.values().sum(), span, attended);
+        rarity.attendance = Some(Attendance {
+            tournaments: career.attended.len(),
+            weighted: attended,
+        });
+        catalog.rarity.insert(person.clone(), rarity);
         if career
             .latest_tournament
             .is_some_and(|latest| latest >= recent)
@@ -1305,6 +1335,29 @@ pub(super) async fn load(
         clue.latest_host_result
             .is_none_or(|date| date >= host_cutoff)
     });
+    for clue in catalog.clues.values_mut() {
+        if matches!(
+            clue.kind().0,
+            "placement"
+                | "speaker"
+                | "top_speaker"
+                | "hybrid"
+                | TOURNAMENT_WIN
+                | RECENT_TOP_SPEAKER
+                | TOP_SPEAKER_TEAM_ROUND
+        ) {
+            clue.weighted_matches = clue
+                .occurrences
+                .iter()
+                .map(|(person, matches)| {
+                    (
+                        person.clone(),
+                        weighted_tournaments(matches.as_slice().iter(), &weights),
+                    )
+                })
+                .collect();
+        }
+    }
     Ok(catalog)
 }
 

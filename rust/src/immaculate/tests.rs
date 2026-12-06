@@ -322,14 +322,27 @@ async fn hiding_a_linked_partner_generates_a_new_daily_board() {
         assert_eq!(response.status(), status, "{path}");
     }
 
-    let completed: Vec<_> = (0..CELLS)
-        .map(|cell| Guess {
+    let chosen = answer_profiles(&pool, &replacement, 0)
+        .await
+        .unwrap()
+        .into_iter()
+        .min_by_key(|profile| profile.score)
+        .unwrap();
+    let selected = Guess {
+        cell: 0,
+        person: chosen.person,
+        debater_id: Some(chosen.id),
+        name: chosen.name,
+        score: Some(chosen.score),
+    };
+    let completed: Vec<_> = std::iter::once(selected.clone())
+        .chain((1..CELLS).map(|cell| Guess {
             cell,
             person: String::new(),
             debater_id: None,
             name: String::new(),
             score: Some(0),
-        })
+        }))
         .collect();
     assert!(
         write_guess(&pool, replacement.id, owner, None, completed)
@@ -352,6 +365,11 @@ async fn hiding_a_linked_partner_generates_a_new_daily_board() {
     };
     let published = review().await;
     let answer = &published["answers"][0];
+    assert_eq!(answer["name"], selected.name);
+    assert_eq!(answer["selected"], true);
+    assert_eq!(answer["score"], chosen.score);
+    assert_eq!(published["answers"][1]["selected"], false);
+    assert!(published["answers"][1]["score"].as_i64().unwrap() > chosen.score);
     let details: generate::ScoreExplanation =
         serde_json::from_value(answer["explanation"].clone()).unwrap();
     assert_eq!(answer["score"], details.score());
@@ -365,7 +383,9 @@ async fn hiding_a_linked_partner_generates_a_new_daily_board() {
     let legacy = review().await;
     let estimate = &legacy["answers"][0];
     assert_eq!(estimate["score"], answer["score"]);
-    assert_eq!(estimate["recalculated_score"], answer["score"]);
+    assert!(estimate["recalculated_score"].is_i64());
+    assert!(estimate["explanation"]["career"]["attendance"]["weighted"].is_number());
+    assert!(estimate["explanation"]["career"]["legacy_award_discount"].is_null());
     assert!(!estimate["explanation"].is_null());
 }
 
