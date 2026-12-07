@@ -1,6 +1,9 @@
 use std::collections::HashMap;
 
-use super::catalog::{RECENT_TOP_SPEAKER, TOP_SPEAKER_TEAM_ROUND, TOURNAMENT_WIN};
+use super::catalog::{
+    NOVICE_SPEAKER, RECENT_TOP_SPEAKER, TOP_SPEAKER_TEAM_FINALS, TOP_SPEAKER_TEAM_ROUND,
+    TOURNAMENT_WIN,
+};
 
 const RANKS: &[&str] = &[
     "host",
@@ -12,6 +15,7 @@ const RANKS: &[&str] = &[
     TOP_SPEAKER_TEAM_ROUND,
     TOURNAMENT_WIN,
     RECENT_TOP_SPEAKER,
+    NOVICE_SPEAKER,
 ];
 
 fn count_labels(category: &str) -> Option<(&'static str, &'static str, &'static str)> {
@@ -29,7 +33,7 @@ fn count_labels(category: &str) -> Option<(&'static str, &'static str, &'static 
 pub(super) fn threshold(key: &str) -> Option<(&str, i64)> {
     match key {
         "top_speaker" | RECENT_TOP_SPEAKER | TOURNAMENT_WIN => return Some((key, 1)),
-        "multiple_finals" => return Some((key, 2)),
+        "multiple_finals" | TOP_SPEAKER_TEAM_FINALS => return Some((key, 2)),
         _ => (),
     }
     let (topic, cutoff) = key.rsplit_once(':')?;
@@ -77,6 +81,10 @@ pub(super) fn explain(
                 _ => format!("Best finish: {} place", ordinal(rank)),
             },
             "speaker" | "top_speaker" => format!("Best varsity speaker rank: {}", ordinal(rank)),
+            NOVICE_SPEAKER => format!(
+                "Best novice speaker rank in the qualifying seasons: {}",
+                ordinal(rank)
+            ),
             TOP_SPEAKER_TEAM_ROUND => format!(
                 "Best team finish with a top-10 speaker award: {}",
                 crate::standings::place_display(rank)

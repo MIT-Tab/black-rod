@@ -8,7 +8,7 @@ use ring::digest::{SHA512, digest};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    catalog::{CareerRarity, Catalog, Category},
+    catalog::{CareerRarity, Catalog, Category, TOP_SPEAKER_TEAM_FINALS},
     scoring::{Board, Clue, WIDTH},
 };
 
@@ -597,7 +597,9 @@ pub(super) fn build(
         .filter(|clue| {
             let (minimum, recent) = minimums(partner(clue));
             !blocked_clues.contains(clue.display.key.as_str())
-                && (minimum..=500).contains(&clue.people.len())
+                && clue.people.len() >= minimum
+                // This all-time clue can be broad, but its individual squares still cap overlap.
+                && (clue.people.len() <= 500 || clue.display.key == TOP_SPEAKER_TEAM_FINALS)
                 && clue
                     .people
                     .intersection(&catalog.recent)

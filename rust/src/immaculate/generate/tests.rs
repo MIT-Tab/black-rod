@@ -63,6 +63,36 @@ fn catalog(keys: [&str; 6], overlap: usize, recent: usize, scores: [f64; 2]) -> 
 }
 
 #[test]
+fn the_all_time_finals_clue_can_exceed_the_category_cap_but_not_the_square_cap() {
+    let date = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+    let mut keys = CLUES;
+    keys[0] = TOP_SPEAKER_TEAM_FINALS;
+    let mut broad = catalog(keys, 15, 10, [20., 15.]);
+    for index in 0..500 {
+        let person = format!("extra-{index}");
+        broad
+            .rarity
+            .insert(person.clone(), CareerRarity::with_base(10.0));
+        broad.plain(
+            TOP_SPEAKER_TEAM_FINALS.into(),
+            TOP_SPEAKER_TEAM_FINALS.into(),
+            Some("top_speaker_team_round"),
+            &person,
+            [],
+        );
+    }
+    let board = build(date, broad, &[], Some(1)).unwrap();
+    assert!(
+        board
+            .rows
+            .iter()
+            .chain(&board.columns)
+            .any(|clue| clue.key == TOP_SPEAKER_TEAM_FINALS)
+    );
+    assert!(build(date, catalog(keys, 101, 101, [20., 15.]), &[], Some(1)).is_none());
+}
+
+#[test]
 fn generation_rejects_incomplete_intersections_and_sets_floors_for_top_answers() {
     let date = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
     for (overlap, recent, scores) in [
