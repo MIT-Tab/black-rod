@@ -624,10 +624,6 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/base/base.html"),
     ),
     (
-        "base/_apda_bar.html",
-        include_str!("../templates/base/_apda_bar.html"),
-    ),
-    (
         "base/_nav.html",
         include_str!("../templates/base/_nav.html"),
     ),

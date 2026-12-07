@@ -99,4 +99,28 @@
       }
     });
   });
+
+  // Close mobile nav drawer when tapping outside or pressing Escape.
+  function closeNavDrawer() {
+    const drawer = document.getElementById("navbarSupportedContent");
+    if (drawer && drawer.classList.contains("show")) {
+      drawer.classList.remove("show");
+      document
+        .querySelectorAll('[data-ui-collapse="navbarSupportedContent"]')
+        .forEach((btn) => btn.setAttribute("aria-expanded", "false"));
+    }
+  }
+  document.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") closeNavDrawer();
+  });
+  document.addEventListener("click", (event) => {
+    const drawer = document.getElementById("navbarSupportedContent");
+    if (!drawer || !drawer.classList.contains("show")) return;
+    if (
+      !drawer.contains(event.target) &&
+      !event.target.closest('[data-ui-collapse="navbarSupportedContent"]')
+    ) {
+      closeNavDrawer();
+    }
+  });
 })();

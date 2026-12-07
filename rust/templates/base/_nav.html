@@ -1,22 +1,48 @@
 {% load menu_generator %}
-<nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm">
-    <a class="navbar-brand font-weight-bold" href="/">APDA Standings</a>
-    <button class="navbar-toggler"
-            type="button"
-            data-ui-collapse="navbarSupportedContent"
-            aria-controls="navbarSupportedContent"
-            aria-expanded="false"
-            aria-label="Toggle navigation">
-        <span class="navbar-toggler-icon"></span>
-    </button>
+{% load static %}
+<nav class="navbar navbar-expand-lg navbar-dark bg-primary shadow-sm apda-unified-nav">
+    <div class="apda-nav-left">
+        <button class="navbar-toggler apda-nav-toggler"
+                type="button"
+                data-ui-collapse="navbarSupportedContent"
+                aria-controls="navbarSupportedContent"
+                aria-expanded="false"
+                aria-label="Toggle navigation">
+            <span class="navbar-toggler-icon"></span>
+        </button>
+
+        <a class="apda-brand-home" href="https://apda.online/" aria-label="APDA Home">
+            <img class="apda-nav-crest" src="{% static 'apda-logo.png' %}" alt="" width="24" height="24" decoding="async">
+            <span class="apda-brand-text">APDA</span>
+        </a>
+
+        <div class="apda-pillar-bar" role="navigation" aria-label="APDA Sections">
+            <a class="apda-pillar-link" href="https://apda.online/">Home</a>
+            <a class="apda-pillar-link" href="https://apda.online/forum/">Forum</a>
+            <a class="apda-pillar-link is-active" href="/" aria-current="page">Standings</a>
+        </div>
+
+        <span class="apda-nav-sep" aria-hidden="true"></span>
+    </div>
 
     <div class="collapse navbar-collapse" id="navbarSupportedContent">
+        <div class="apda-drawer-head">
+            <a class="apda-drawer-brand" href="/">
+                <img class="apda-nav-crest" src="{% static 'apda-logo.png' %}" alt="" width="24" height="24" decoding="async">
+                <span>APDA Standings</span>
+            </a>
+            <button type="button"
+                    class="apda-drawer-close"
+                    data-ui-collapse="navbarSupportedContent"
+                    aria-label="Close menu">&times;</button>
+        </div>
+
         <ul class="navbar-nav mr-auto">
             {% if request.user.is_superuser %}
-                <li class="nav-item mx-1"><a class="nav-link" href="{% url 'core:import_sources' %}">Import results</a></li>
+                <li class="nav-item"><a class="nav-link" href="{% url 'core:import_sources' %}">Import results</a></li>
             {% endif %}
             {% url 'core:live_standings' as live_standings_url %}
-            <li class="nav-item {% if request.path == live_standings_url %}active{% endif %} mx-1">
+            <li class="nav-item {% if request.path == live_standings_url %}active{% endif %}">
                 <a class="nav-link" href="{{ live_standings_url }}">
                     <span class="live-standings-label"><span class="badge badge-warning text-uppercase">Live</span>Standings</span>
                 </a>
@@ -24,7 +50,7 @@
             {% get_menu "NAV_MENU_LEFT" as left_menu %}
             {% for item in left_menu %}
                 {% if item.submenu %}
-                    <li class="nav-item dropdown {% if item.selected %}active{% endif %} mx-1">
+                    <li class="nav-item dropdown {% if item.selected %}active{% endif %}">
                         <a class="nav-link dropdown-toggle"
                            href="#"
                            role="button"
@@ -41,14 +67,14 @@
                         </div>
                     </li>
                 {% else %}
-                    <li class="nav-item  {% if item.selected %}active{% endif %} mx-1">
+                    <li class="nav-item {% if item.selected %}active{% endif %}">
                         <a class="nav-link" href="{{ item.url }}">{{ item.name }}</a>
                     </li>
                 {% endif %}
             {% endfor %}
         </ul>
 
-        <form class="form-inline my-2 my-lg-0" method="GET" action="/search">
+        <form class="form-inline my-2 my-lg-0 apda-nav-search" method="GET" action="/search">
             <div class="input-group">
                 <input class="form-control rounded border-0 px-3 mr-sm-2"
                        type="search"
@@ -62,5 +88,28 @@
                 </div>
             </div>
         </form>
+
+        <div class="apda-drawer-auth">
+            {% if request is defined and request.user is defined and request.user.is_authenticated %}
+                <a class="apda-drawer-auth-btn" href="/accounts/logout/">Log Out ({{ request.user.display_name }})</a>
+            {% else %}
+                <a class="apda-drawer-auth-btn" href="{% if request is defined and request.path %}/accounts/login/?next={{ request.path|urlencode }}{% else %}/accounts/login/{% endif %}">Sign In with APDA Account</a>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="apda-hdr-right">
+        {% include "base/_theme_picker.html" %}
+        <div class="apda-hdr-auth">
+            {% if request is defined and request.user is defined and request.user.is_authenticated %}
+                <a class="apda-hdr-user" href="/core/my-profile/" title="{{ request.user.display_name }}">
+                    <span class="apda-hdr-avatar" aria-hidden="true">{{ request.user.avatar_initial }}</span>
+                    <span class="apda-hdr-username">{{ request.user.display_name }}</span>
+                </a>
+                <a class="apda-hdr-btn apda-hdr-btn-logout" href="/accounts/logout/">Log Out</a>
+            {% else %}
+                <a class="apda-hdr-btn" href="{% if request is defined and request.path %}/accounts/login/?next={{ request.path|urlencode }}{% else %}/accounts/login/{% endif %}">Sign In</a>
+            {% endif %}
+        </div>
     </div>
 </nav>

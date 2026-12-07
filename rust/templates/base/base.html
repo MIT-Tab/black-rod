@@ -73,14 +73,22 @@
         </title>
     </head>
     <body>
-        {% include "base/_apda_bar.html" %}
         {% include "base/_nav.html" %}
         <div class="container-fluid">
             {% block content %}
             {% endblock content %}
         </div>
-        <footer class="container-fluid text-right my-3 site-footer">
-            {% include "base/_theme_picker.html" %}
+        <footer class="container-fluid my-4 site-footer apda-site-footer">
+            <div class="apda-footer-inner">
+                <span class="apda-footer-brand">American Parliamentary Debate Association</span>
+                <nav class="apda-footer-links" aria-label="APDA Footer">
+                    <a href="https://apda.online/">Home</a>
+                    <a href="https://apda.online/forum/">Forum</a>
+                    <a href="/">Standings</a>
+                    <a href="https://apda.online/about/official-apda-rulebook/">Rulebook</a>
+                    <a href="https://apda.online/schedule/">Schedule</a>
+                </nav>
+            </div>
         </footer>
     </body>
 </html>

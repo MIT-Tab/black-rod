@@ -45,223 +45,437 @@ html[data-theme="dark"] {
   overflow-wrap: anywhere;
 }
 
-@media (max-width: 991.98px) and (pointer: coarse) {
-  .site-footer #appearance-theme {
-    width: 2.75rem;
-    height: 2.75rem;
-  }
-}
-
-/* Shared APDA Ecosystem Chrome & Unified Typography */
+/* =====================================================================
+   UNIFIED SINGLE APDA HEADER BAR & TYPOGRAPHY (matches apda.online)
+   ===================================================================== */
 html body {
   font-family: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", sans-serif;
 }
 
-body > nav.navbar {
-  border-bottom-left-radius: 0;
-  border-bottom-right-radius: 0;
-  padding-top: 0.5rem;
-  padding-bottom: 0.55rem !important;
-}
-
-#apda-global-bar {
-  background: #09223b;
-  color: rgba(255, 255, 255, 0.88);
-  font-family: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-  font-size: 13px;
-  line-height: 1.2;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.12);
-  position: relative;
-  z-index: 1040;
-}
-
-#apda-global-bar * {
-  box-sizing: border-box;
-}
-
-#apda-global-bar .apda-gb-inner {
-  width: 100%;
-  padding: 0 16px;
-  height: 38px;
+body > nav.navbar.apda-unified-nav {
+  background-color: var(--nav-background) !important;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.14);
+  border-bottom-left-radius: 0 !important;
+  border-bottom-right-radius: 0 !important;
+  box-shadow: 0 2px 10px rgba(9, 34, 59, 0.14);
+  min-height: 54px;
+  padding: 0 16px !important;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 8px;
+  flex-wrap: nowrap;
 }
 
-#apda-global-bar .apda-gb-left {
+.apda-nav-left {
   display: flex;
   align-items: center;
   gap: 6px;
+  flex: 0 0 auto;
   min-width: 0;
 }
 
-#apda-global-bar .apda-gb-brand {
+.apda-brand-home {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  color: #fff;
-  text-decoration: none;
+  color: #fff !important;
+  font-size: 15px;
   font-weight: 700;
-  letter-spacing: 0.02em;
-  padding: 4px 6px 4px 0;
+  line-height: 1;
+  text-decoration: none !important;
   white-space: nowrap;
 }
 
-#apda-global-bar .apda-gb-brand:hover {
-  color: #fff;
-  text-decoration: none;
+.apda-brand-home:hover {
   opacity: 0.92;
+  color: #fff !important;
+  text-decoration: none !important;
 }
 
-#apda-global-bar .apda-gb-crest {
-  width: 20px;
-  height: 20px;
-  border-radius: 4px;
-  object-fit: contain;
+.apda-nav-crest {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
   background: #fff;
-  padding: 1px;
+  padding: 2px;
+  object-fit: contain;
   display: block;
   flex: 0 0 auto;
 }
 
-#apda-global-bar .apda-gb-sep {
-  width: 1px;
-  height: 16px;
+.apda-pillar-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 2px;
+}
+
+.apda-pillar-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: rgba(255, 255, 255, 0.84) !important;
+  text-decoration: none !important;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.apda-pillar-link:hover {
+  color: #fff !important;
+  background: rgba(255, 255, 255, 0.12);
+  text-decoration: none !important;
+}
+
+.apda-pillar-link.is-active {
+  color: #fff !important;
   background: rgba(255, 255, 255, 0.2);
+}
+
+.apda-nav-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.24);
   margin: 0 4px;
   flex: 0 0 auto;
 }
 
-#apda-global-bar .apda-gb-links {
-  display: flex;
-  align-items: center;
-  gap: 2px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
+/* Desktop nav items & compact search */
+@media (min-width: 992px) {
+  body > nav.navbar.apda-unified-nav .navbar-collapse {
+    display: flex !important;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: nowrap;
+    gap: 8px;
+    flex: 1 1 auto;
+    min-width: 0;
+  }
+
+  body > nav.navbar.apda-unified-nav .navbar-nav {
+    display: flex;
+    align-items: center;
+    gap: 1px;
+    margin-right: auto;
+  }
+
+  body > nav.navbar.apda-unified-nav .navbar-nav .nav-link {
+    padding: 7px 8px !important;
+    font-size: 13.5px;
+    font-weight: 600;
+    color: rgba(255, 255, 255, 0.88);
+    border-radius: 7px;
+    white-space: nowrap;
+  }
+
+  body > nav.navbar.apda-unified-nav .navbar-nav .nav-link:hover,
+  body > nav.navbar.apda-unified-nav .navbar-nav .nav-item.active > .nav-link {
+    color: #fff;
+    background: rgba(255, 255, 255, 0.12);
+  }
+
+  body > nav.navbar.apda-unified-nav .apda-nav-search {
+    flex: 0 1 195px !important;
+    min-width: 135px;
+    margin: 0 !important;
+  }
+
+  body > nav.navbar.apda-unified-nav .apda-nav-search .form-control {
+    height: 32px;
+    font-size: 13px;
+    padding: 0 10px !important;
+    margin-right: 0 !important;
+    background: rgba(255, 255, 255, 0.14);
+    color: #fff;
+    border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  }
+
+  body > nav.navbar.apda-unified-nav .apda-nav-search .form-control::placeholder {
+    color: rgba(255, 255, 255, 0.72);
+  }
+
+  body > nav.navbar.apda-unified-nav .apda-nav-search .form-control:focus {
+    background: rgba(255, 255, 255, 0.22);
+    border-color: rgba(255, 255, 255, 0.48) !important;
+    color: #fff;
+    box-shadow: none;
+  }
+
+  body > nav.navbar.apda-unified-nav .apda-nav-search .btn {
+    height: 32px;
+    font-size: 12.5px;
+    font-weight: 600;
+    padding: 0 10px !important;
+    border-color: rgba(255, 255, 255, 0.3);
+  }
+
+  .apda-drawer-head,
+  .apda-drawer-auth {
+    display: none !important;
+  }
 }
 
-#apda-global-bar .apda-gb-link {
-  display: inline-flex;
-  align-items: center;
-  height: 38px;
-  padding: 0 10px;
-  color: rgba(255, 255, 255, 0.78);
-  text-decoration: none;
-  font-weight: 500;
-  border-bottom: 2px solid transparent;
-  transition: color 0.14s ease, background-color 0.14s ease, border-color 0.14s ease;
-  white-space: nowrap;
-}
-
-#apda-global-bar .apda-gb-link:hover {
-  color: #fff;
-  background: rgba(255, 255, 255, 0.08);
-  text-decoration: none;
-}
-
-#apda-global-bar .apda-gb-link.is-active {
-  color: #fff;
-  font-weight: 600;
-  border-bottom-color: #60a5fa;
-  background: rgba(255, 255, 255, 0.08);
-}
-
-#apda-global-bar .apda-gb-right {
+/* Right-side unified header controls (Theme toggle + Account pill) */
+.apda-hdr-right {
   display: flex;
   align-items: center;
   gap: 8px;
   flex: 0 0 auto;
 }
 
-#apda-global-bar .apda-gb-user {
+.apda-hdr-right #appearance-theme.appearance-theme {
+  width: 32px !important;
+  height: 32px !important;
+  min-width: 32px;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+  border: 1px solid rgba(255, 255, 255, 0.26) !important;
+  color: #fff !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  transition: background-color 0.14s ease;
+}
+
+.apda-hdr-right #appearance-theme.appearance-theme:hover {
+  background: rgba(255, 255, 255, 0.24) !important;
+}
+
+.apda-hdr-right #appearance-theme.appearance-theme svg {
+  width: 16px;
+  height: 16px;
+}
+
+.apda-hdr-auth {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.apda-hdr-user {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  color: rgba(255, 255, 255, 0.92);
+  color: #fff !important;
+  text-decoration: none !important;
+  font-size: 13px;
   font-weight: 600;
-  text-decoration: none;
-  max-width: 160px;
+  max-width: 140px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 
-#apda-global-bar .apda-gb-user:hover {
-  color: #fff;
-  text-decoration: none;
+.apda-hdr-user:hover {
+  opacity: 0.92;
+  color: #fff !important;
+  text-decoration: none !important;
 }
 
-#apda-global-bar .apda-gb-avatar {
-  width: 20px;
-  height: 20px;
+.apda-hdr-avatar {
+  width: 26px;
+  height: 26px;
   border-radius: 999px;
-  background: #045fb0;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.38);
   color: #fff;
-  font-size: 11px;
+  font-size: 12px;
   font-weight: 700;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex: 0 0 auto;
-  border: 1px solid rgba(255, 255, 255, 0.28);
 }
 
-#apda-global-bar .apda-gb-btn {
+.apda-hdr-btn {
   display: inline-flex;
   align-items: center;
-  padding: 4px 11px;
+  padding: 5px 11px;
   border-radius: 999px;
-  font-size: 12px;
+  font-size: 12.5px;
   font-weight: 600;
-  text-decoration: none;
-  transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
-  white-space: nowrap;
-}
-
-#apda-global-bar .apda-gb-btn-signin {
-  background: #045fb0;
-  color: #fff;
-  border: 1px solid rgba(255, 255, 255, 0.24);
-}
-
-#apda-global-bar .apda-gb-btn-signin:hover {
-  background: #0b6ec7;
-  color: #fff;
-  text-decoration: none;
-}
-
-#apda-global-bar .apda-gb-btn-logout {
-  background: rgba(255, 255, 255, 0.08);
-  color: rgba(255, 255, 255, 0.88);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-}
-
-#apda-global-bar .apda-gb-btn-logout:hover {
+  line-height: 1.2;
+  color: #fff !important;
   background: rgba(255, 255, 255, 0.16);
-  color: #fff;
-  text-decoration: none;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  text-decoration: none !important;
+  white-space: nowrap;
+  transition: background-color 0.14s ease;
 }
 
-@media (max-width: 560px) {
-  #apda-global-bar .apda-gb-inner {
-    padding: 0 10px;
+.apda-hdr-btn:hover {
+  background: rgba(255, 255, 255, 0.26);
+  color: #fff !important;
+  text-decoration: none !important;
+}
+
+@media (max-width: 1249.98px) {
+  .apda-hdr-username {
+    display: none !important;
+  }
+}
+
+/* Mobile single bar & clean non-overlapping slide-out drawer (< 992px) */
+@media (max-width: 991.98px) {
+  body > nav.navbar.apda-unified-nav {
+    min-height: 52px;
+    padding: 0 10px !important;
     gap: 6px;
   }
 
-  #apda-global-bar .apda-gb-wordmark,
-  #apda-global-bar .apda-gb-sep,
-  #apda-global-bar .apda-gb-username {
-    display: none;
+  body > nav.navbar.apda-unified-nav .navbar-toggler.apda-nav-toggler {
+    position: static !important;
+    left: auto !important;
+    width: 34px !important;
+    height: 34px !important;
+    padding: 0 !important;
+    border-radius: 8px !important;
+    border: 1px solid rgba(255, 255, 255, 0.28) !important;
+    background: rgba(255, 255, 255, 0.08) !important;
+    display: inline-flex !important;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    z-index: auto !important;
   }
 
-  #apda-global-bar .apda-gb-link {
-    padding: 0 7px;
+  body > nav.navbar.apda-unified-nav .navbar-toggler.apda-nav-toggler .navbar-toggler-icon {
+    width: 1.15em !important;
+    height: 1.15em !important;
+  }
+
+  .apda-brand-text,
+  .apda-nav-sep {
+    display: none !important;
+  }
+
+  .apda-pillar-link {
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+
+  body > nav.navbar.apda-unified-nav .navbar-collapse {
+    padding: 0 1rem 1.25rem !important;
+    gap: 0.75rem !important;
+    z-index: 1060 !important;
+  }
+
+  .apda-drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 0.9rem 0 0.75rem;
+    border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  }
+
+  .apda-drawer-brand {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    color: #fff !important;
+    font-size: 15px;
+    font-weight: 700;
+    text-decoration: none !important;
+  }
+
+  .apda-drawer-close {
+    width: 34px;
+    height: 34px;
+    border-radius: 8px;
+    border: 1px solid rgba(255, 255, 255, 0.28);
+    background: rgba(255, 255, 255, 0.1);
+    color: #fff;
+    font-size: 22px;
+    line-height: 1;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0;
+  }
+
+  .apda-drawer-close:hover {
+    background: rgba(255, 255, 255, 0.2);
+  }
+
+  .apda-drawer-auth {
+    margin-top: auto;
+    padding-top: 0.75rem;
+    border-top: 1px solid rgba(255, 255, 255, 0.16);
+  }
+
+  .apda-drawer-auth-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 100%;
+    padding: 0.65rem 1rem;
+    border-radius: 8px;
+    background: rgba(255, 255, 255, 0.14);
+    border: 1px solid rgba(255, 255, 255, 0.26);
+    color: #fff !important;
+    font-weight: 600;
+    text-decoration: none !important;
+  }
+
+  .apda-drawer-auth-btn:hover {
+    background: rgba(255, 255, 255, 0.22);
+    color: #fff !important;
+  }
+}
+
+@media (max-width: 480px) {
+  .apda-hdr-btn-logout {
+    display: none !important;
+  }
+
+  .apda-pillar-link {
+    padding: 5px 7px;
     font-size: 12.5px;
   }
+}
 
-  #apda-global-bar .apda-gb-btn {
-    padding: 4px 9px;
-  }
+/* Unified understated APDA footer */
+.apda-site-footer {
+  border-top: 1px solid var(--line);
+  padding-top: 1rem;
+  padding-bottom: 0.5rem;
+  color: var(--muted-ink);
+  font-size: 0.85rem;
+}
+
+.apda-footer-inner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem 1.25rem;
+}
+
+.apda-footer-brand {
+  font-weight: 600;
+}
+
+.apda-footer-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem 1rem;
+}
+
+.apda-footer-links a {
+  color: var(--muted-ink);
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.apda-footer-links a:hover {
+  color: var(--link);
+  text-decoration: underline;
 }
