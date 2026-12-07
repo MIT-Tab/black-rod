@@ -46,7 +46,7 @@ jobs:
           unset SSH_KEY
           ssh-keyscan -T 10 -t ed25519 "$SSH_HOST" > "$ssh_dir/known_hosts"
           fingerprint=$(ssh-keygen -lf "$ssh_dir/known_hosts" -E sha256 | awk '{print $2}' | sort -u)
-          test "$fingerprint" = 'SHA256:5HeVlb0uLTqSGTsbdfmkp6v3k1rgbK6dviEqjeeilko'
+          test "$fingerprint" = 'SHA256:ueGWr2b3vTgmlPabINmsC/hvo+/sSWJ8kAjO7/BE/l4'
           supported_kex=$(ssh -Q kex)
           hybrid_kex=()
           for algorithm in mlkem768x25519-sha256 sntrup761x25519-sha512 sntrup761x25519-sha512@openssh.com; do

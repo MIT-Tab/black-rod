@@ -174,7 +174,7 @@ async fn run(root: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     }
     if let Some(hosts) = env::var("BLACK_ROD_ALLOWED_HOSTS")
         .ok()
-        .or_else(|| production.then(|| "50.116.54.146,results.apda.online".to_owned()))
+        .or_else(|| production.then(|| "66.228.53.61,results.apda.online".to_owned()))
     {
         state = state.with_allowed_hosts(&hosts);
     }
