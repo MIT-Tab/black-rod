@@ -175,7 +175,36 @@ body > nav.navbar.apda-unified-nav {
   body > nav.navbar.apda-unified-nav .navbar-nav .nav-link:hover,
   body > nav.navbar.apda-unified-nav .navbar-nav .nav-item.active > .nav-link {
     color: #fff;
-    background: rgba(255, 255, 255, 0.12);
+    background: rgba(255, 255, 255, 0.14);
+  }
+
+  /* Match WordPress desktop dropdown cards identically */
+  body > nav.navbar.apda-unified-nav .dropdown-menu {
+    background: var(--surface) !important;
+    border: 1px solid var(--line) !important;
+    border-radius: 10px !important;
+    box-shadow: 0 12px 28px rgba(9, 34, 59, 0.18) !important;
+    padding: 6px !important;
+    min-width: 210px;
+  }
+
+  :root[data-theme="dark"] body > nav.navbar.apda-unified-nav .dropdown-menu {
+    box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45) !important;
+  }
+
+  body > nav.navbar.apda-unified-nav .dropdown-item {
+    padding: 8px 12px !important;
+    border-radius: 6px !important;
+    font-size: 13.5px;
+    font-weight: 500;
+    color: var(--ink) !important;
+    line-height: 1.3;
+  }
+
+  body > nav.navbar.apda-unified-nav .dropdown-item:hover,
+  body > nav.navbar.apda-unified-nav .dropdown-item.active {
+    background: var(--surface-hover) !important;
+    color: var(--link) !important;
   }
 
   body > nav.navbar.apda-unified-nav .apda-nav-search {
@@ -338,6 +367,7 @@ body > nav.navbar.apda-unified-nav {
     border-radius: 8px !important;
     border: 1px solid rgba(255, 255, 255, 0.28) !important;
     background: rgba(255, 255, 255, 0.08) !important;
+    color: #fff !important;
     display: inline-flex !important;
     align-items: center;
     justify-content: center;
@@ -345,9 +375,15 @@ body > nav.navbar.apda-unified-nav {
     z-index: auto !important;
   }
 
-  body > nav.navbar.apda-unified-nav .navbar-toggler.apda-nav-toggler .navbar-toggler-icon {
-    width: 1.15em !important;
-    height: 1.15em !important;
+  body > nav.navbar.apda-unified-nav .navbar-toggler.apda-nav-toggler:hover {
+    background: rgba(255, 255, 255, 0.18) !important;
+  }
+
+  body > nav.navbar.apda-unified-nav .navbar-toggler.apda-nav-toggler svg {
+    width: 18px;
+    height: 18px;
+    display: block;
+    stroke: currentColor;
   }
 
   .apda-brand-text,
@@ -363,7 +399,41 @@ body > nav.navbar.apda-unified-nav {
   body > nav.navbar.apda-unified-nav .navbar-collapse {
     padding: 0 1rem 1.25rem !important;
     gap: 0.75rem !important;
+    border-top-right-radius: 24px !important;
+    border-bottom-right-radius: 24px !important;
+    box-shadow: 4px 0 18px rgba(0, 0, 0, 0.32) !important;
     z-index: 1060 !important;
+  }
+
+  body > nav.navbar.apda-unified-nav .navbar-collapse::after {
+    display: none !important;
+  }
+
+  #apda-mobile-backdrop {
+    display: none;
+    position: fixed;
+    inset: 0;
+    background: rgba(0, 0, 0, 0.45);
+    z-index: 1055;
+  }
+
+  #apda-mobile-backdrop.is-open {
+    display: block;
+  }
+
+  body > nav.navbar.apda-unified-nav .apda-nav-search .form-control {
+    background: rgba(0, 0, 0, 0.22) !important;
+    border: 1px solid rgba(255, 255, 255, 0.26) !important;
+    color: #fff !important;
+  }
+
+  body > nav.navbar.apda-unified-nav .apda-nav-search .form-control::placeholder {
+    color: rgba(255, 255, 255, 0.7) !important;
+  }
+
+  body > nav.navbar.apda-unified-nav .apda-nav-search .btn {
+    border-color: rgba(255, 255, 255, 0.45) !important;
+    color: #fff !important;
   }
 
   .apda-drawer-head {

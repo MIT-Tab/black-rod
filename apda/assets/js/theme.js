@@ -100,7 +100,20 @@
     });
   });
 
-  // Close mobile nav drawer when tapping outside or pressing Escape.
+  // Sync mobile nav drawer backdrop & close on outside tap or Escape.
+  function syncDrawerBackdrop() {
+    const drawer = document.getElementById("navbarSupportedContent");
+    if (!drawer) return;
+    let backdrop = document.getElementById("apda-mobile-backdrop");
+    if (!backdrop) {
+      backdrop = document.createElement("div");
+      backdrop.id = "apda-mobile-backdrop";
+      backdrop.addEventListener("click", closeNavDrawer);
+      document.body.appendChild(backdrop);
+    }
+    backdrop.classList.toggle("is-open", drawer.classList.contains("show"));
+  }
+
   function closeNavDrawer() {
     const drawer = document.getElementById("navbarSupportedContent");
     if (drawer && drawer.classList.contains("show")) {
@@ -109,7 +122,19 @@
         .querySelectorAll('[data-ui-collapse="navbarSupportedContent"]')
         .forEach((btn) => btn.setAttribute("aria-expanded", "false"));
     }
+    syncDrawerBackdrop();
   }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    const drawer = document.getElementById("navbarSupportedContent");
+    if (drawer && typeof MutationObserver === "function") {
+      new MutationObserver(syncDrawerBackdrop).observe(drawer, {
+        attributes: true,
+        attributeFilter: ["class"],
+      });
+    }
+  });
+
   document.addEventListener("keydown", (event) => {
     if (event.key === "Escape") closeNavDrawer();
   });
