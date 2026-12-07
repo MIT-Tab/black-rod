@@ -10,7 +10,36 @@
     // The theme can still follow the system with browser storage disabled.
   }
 
+  function readSharedCookie() {
+    try {
+      const m = document.cookie.match(/(?:^|;\s*)apda_theme=(light|dark)(?:;|$)/);
+      return m ? m[1] : null;
+    } catch {
+      return null;
+    }
+  }
+
+  function writeSharedCookie(mode) {
+    try {
+      const host = window.location.hostname || "";
+      const domain =
+        host === "apda.online" || host.endsWith(".apda.online")
+          ? "; domain=.apda.online"
+          : "";
+      const secure = window.location.protocol === "https:" ? "; Secure" : "";
+      if (mode === "light" || mode === "dark") {
+        document.cookie = `apda_theme=${mode}${domain}; path=/; max-age=31536000; SameSite=Lax${secure}`;
+      } else {
+        document.cookie = `apda_theme=${domain}; path=/; max-age=0; SameSite=Lax${secure}`;
+      }
+    } catch {
+      // Ignore cookie write failures.
+    }
+  }
+
   function readPreference(fallback = "auto") {
+    const shared = readSharedCookie();
+    if (shared) return shared;
     try {
       return storage?.getItem(storageKey) || "auto";
     } catch {
@@ -62,6 +91,7 @@
     picker.hidden = false;
     picker.addEventListener("click", () => {
       applyTheme(nextMode[preference]);
+      writeSharedCookie(preference);
       try {
         storage?.setItem(storageKey, preference);
       } catch {

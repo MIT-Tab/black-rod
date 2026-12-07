@@ -624,6 +624,10 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/base/base.html"),
     ),
     (
+        "base/_apda_bar.html",
+        include_str!("../templates/base/_apda_bar.html"),
+    ),
+    (
         "base/_nav.html",
         include_str!("../templates/base/_nav.html"),
     ),
@@ -1048,12 +1052,6 @@ pub(crate) fn menu(user: &User, path: &str) -> Vec<MenuItem> {
             path,
         ));
     }
-    menu.push(MenuItem::link("apda.online", "http://apda.online", path));
-    menu.push(if user.is_authenticated {
-        MenuItem::link("Logout", "/accounts/logout/", path)
-    } else {
-        MenuItem::link("Login", "/auth/login/", path)
-    });
     menu
 }
 

@@ -25,6 +25,9 @@ const INLINE_SESSION_BYTES: usize = 1024;
 #[derive(Clone, Serialize, Default)]
 pub(crate) struct User {
     pub(crate) id: Option<i64>,
+    pub(crate) username: String,
+    pub(crate) display_name: String,
+    pub(crate) avatar_initial: String,
     pub(crate) is_authenticated: bool,
     pub(crate) is_superuser: bool,
     pub(crate) is_staff: bool,
@@ -667,6 +670,9 @@ pub(crate) async fn active_user(
     let Some(row) = sqlx::query(
         "
         SELECT u.password,
+               u.username,
+               u.first_name,
+               u.last_name,
                CAST(CASE WHEN u.is_superuser THEN 1 ELSE 0 END AS BIGINT) AS superuser,
                CAST(CASE WHEN u.is_staff THEN 1 ELSE 0 END AS BIGINT) AS staff,
                CAST(CASE WHEN EXISTS (
@@ -706,8 +712,27 @@ pub(crate) async fn active_user(
     else {
         return Ok(None);
     };
+    let username: String = row.try_get("username")?;
+    let first_name: String = row.try_get("first_name").unwrap_or_default();
+    let last_name: String = row.try_get("last_name").unwrap_or_default();
+    let full_name = format!("{} {}", first_name.trim(), last_name.trim())
+        .trim()
+        .to_owned();
+    let display_name = if full_name.is_empty() {
+        username.clone()
+    } else {
+        full_name
+    };
+    let avatar_initial = display_name
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "A".to_owned());
     let user = User {
         id: Some(user_id),
+        username,
+        display_name,
+        avatar_initial,
         is_authenticated: true,
         is_superuser: row.try_get::<i64, _>("superuser")? != 0,
         is_staff: row.try_get::<i64, _>("staff")? != 0,

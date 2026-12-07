@@ -1,0 +1,28 @@
+{% load static %}
+<div id="apda-global-bar" role="navigation" aria-label="APDA Network">
+    <div class="apda-gb-inner">
+        <div class="apda-gb-left">
+            <a class="apda-gb-brand" href="https://apda.online/">
+                <img class="apda-gb-crest" src="{% static 'apda-logo.png' %}" alt="" width="20" height="20" decoding="async">
+                <span class="apda-gb-wordmark">APDA</span>
+            </a>
+            <span class="apda-gb-sep" aria-hidden="true"></span>
+            <ul class="apda-gb-links">
+                <li><a class="apda-gb-link" href="https://apda.online/">Home</a></li>
+                <li><a class="apda-gb-link" href="https://apda.online/forum/">Forum</a></li>
+                <li><a class="apda-gb-link is-active" href="/" aria-current="page">Standings</a></li>
+            </ul>
+        </div>
+        <div class="apda-gb-right">
+            {% if request is defined and request.user is defined and request.user.is_authenticated %}
+                <a class="apda-gb-user" href="/core/my-profile/" title="{{ request.user.display_name }}">
+                    <span class="apda-gb-avatar" aria-hidden="true">{{ request.user.avatar_initial }}</span>
+                    <span class="apda-gb-username">{{ request.user.display_name }}</span>
+                </a>
+                <a class="apda-gb-btn apda-gb-btn-logout" href="/accounts/logout/">Log Out</a>
+            {% else %}
+                <a class="apda-gb-btn apda-gb-btn-signin" href="{% if request is defined and request.path %}/accounts/login/?next={{ request.path|urlencode }}{% else %}/accounts/login/{% endif %}">Sign In</a>
+            {% endif %}
+        </div>
+    </div>
+</div>

@@ -3,13 +3,18 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap">
         {% include "base/_theme_head.html" %}
         {% load render_bundle from webpack_loader %}
         {% render_bundle 'main' %}
         {% block jquery %}{% endblock jquery %}
         {% block font_awesome %}{% endblock font_awesome %}
         {% load static %}
-        <link rel="shortcut icon" href="{% static 'favicon.ico' %}" type="image/x-icon">
+        <link rel="icon" type="image/png" href="{% static 'apda-logo.png' %}" sizes="150x150">
+        <link rel="apple-touch-icon" href="{% static 'apda-logo-300.png' %}">
+        <link rel="shortcut icon" href="{% static 'apda-logo.png' %}" type="image/png">
         <link rel="manifest" href="{% url 'core:ai_plugin_manifest' %}">
         <meta name="llm:manifest" content="{% url 'core:ai_plugin_manifest' %}">
         <meta name="llm:openapi" content="{% url 'core:openapi_schema' %}">
@@ -68,6 +73,7 @@
         </title>
     </head>
     <body>
+        {% include "base/_apda_bar.html" %}
         {% include "base/_nav.html" %}
         <div class="container-fluid">
             {% block content %}
