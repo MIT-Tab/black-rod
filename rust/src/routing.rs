@@ -203,6 +203,10 @@ pub fn app(state: AppState) -> Router {
             "/accounts/logout/",
             get(account::entrance).post(account::entrance),
         )
+        .route(
+            "/accounts/sso/revoke/",
+            axum::routing::post(crate::sso::revoke_endpoint),
+        )
         .route("/accounts/inactive/", get(account::entrance))
         .route("/accounts/confirm-email/", get(account::entrance))
         .route(

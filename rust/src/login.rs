@@ -367,6 +367,16 @@ pub(crate) async fn view(State(state): State<AppState>, request: Request) -> Res
         .map(|value| safe_next(value, &origin))
         .unwrap_or_default();
     if request.method() != Method::POST {
+        if let Some(sso) = state.sso.as_deref() {
+            if let Ok(user) =
+                session::user(&state.pool, request.headers(), state.secret.as_deref()).await
+                && user.is_authenticated
+            {
+                let dest = if next.is_empty() { "/" } else { &next };
+                return (StatusCode::FOUND, [(header::LOCATION, dest)]).into_response();
+            }
+            return crate::sso::login_redirect(sso, &origin, &next);
+        }
         return page(
             &state,
             request.headers(),
@@ -650,6 +660,9 @@ pub(crate) async fn logout(State(state): State<AppState>, request: Request) -> R
         .map(|value| safe_next(value, &origin))
         .unwrap_or_default();
     let location = if next.is_empty() { "/" } else { &next };
+    if let Some(sso) = state.sso.as_deref() {
+        return crate::sso::logout_redirect(sso, &headers, &origin, location).await;
+    }
     let mut response = (
         StatusCode::FOUND,
         [

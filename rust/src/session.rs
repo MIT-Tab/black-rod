@@ -611,6 +611,9 @@ pub(crate) async fn user(
     headers: &HeaderMap,
     secret: Option<&[u8]>,
 ) -> Result<User, sqlx::Error> {
+    if let Some(sso_user) = crate::sso::resolve_global(pool, headers).await? {
+        return Ok(sso_user);
+    }
     let (Some(secret), Some(session_id)) = (secret, session_id(headers)) else {
         return Ok(User::default());
     };
