@@ -32,13 +32,12 @@ const TOP_CUTOFFS: [(i64, &str); 4] = [
     (8, "Quarters or better"),
 ];
 const NATIONALS: i64 = 8;
-const TOP_SPEAKER_TEAM_ROUNDS: [(i64, &str); 4] = [
-    (2, "finals"),
-    (4, "semifinals"),
-    (8, "quarterfinals"),
-    (16, "octofinals"),
-];
+const TOP_SPEAKER_TEAM_ROUNDS: [(i64, &str); 3] =
+    [(4, "semifinals"), (8, "quarterfinals"), (16, "octofinals")];
 pub(super) const TOP_SPEAKER_TEAM_ROUND: &str = "top_speaker_team_round";
+pub(super) const TOP_SPEAKER_TEAM_FINALS: &str = "top_speaker_team_round:finals";
+pub(super) const NOVICE_SPEAKER: &str = "novice_speaker";
+pub(super) const TOP_FIVE_NOVICE_SPEAKER: &str = "novice_speaker:5";
 pub(super) const TOURNAMENT_WIN: &str = "tournament_win";
 pub(super) const RECENT_TOP_SPEAKER: &str = "recent_top_speaker";
 const EVENT_TYPES: &[(i64, &str)] = &[
@@ -849,23 +848,52 @@ async fn speaker_results(
                 );
             }
         }
+        if event.division == 0 && event.day >= team_round_start {
+            catalog.measure(NOVICE_SPEAKER, &person, -rank);
+            if rank <= 5 {
+                catalog.add_lazy(
+                    TOP_FIVE_NOVICE_SPEAKER,
+                    || {
+                        format!(
+                            "Earned a top-5 novice speaker award since the start of {cutoff_label}"
+                        )
+                    },
+                    Some(NOVICE_SPEAKER),
+                    &person,
+                    [event.id],
+                    None,
+                );
+            }
+        }
         if rank <= 10
-            && event.day >= team_round_start
             && let Some(&place) = career.team_places.get(&event.id)
         {
-            catalog.measure(TOP_SPEAKER_TEAM_ROUND, &person, -place);
-            for (cutoff, round) in TOP_SPEAKER_TEAM_ROUNDS {
-                if place <= cutoff {
-                    catalog.add_lazy(
-                        &format!("{TOP_SPEAKER_TEAM_ROUND}:{cutoff}"),
-                        || format!(
-                            "Reached the {round} at a tournament where they were a top-10 speaker since {cutoff_label}"
-                        ),
-                        Some(TOP_SPEAKER_TEAM_ROUND),
-                        &person,
-                        [event.id],
-                        None,
-                    );
+            catalog.measure(TOP_SPEAKER_TEAM_FINALS, &person, -place);
+            if place <= 2 {
+                catalog.add_lazy(
+                    TOP_SPEAKER_TEAM_FINALS,
+                    || "Reached finals at a tournament where they were a top-10 speaker".to_owned(),
+                    Some(TOP_SPEAKER_TEAM_ROUND),
+                    &person,
+                    [event.id],
+                    None,
+                );
+            }
+            if event.day >= team_round_start {
+                catalog.measure(TOP_SPEAKER_TEAM_ROUND, &person, -place);
+                for (cutoff, round) in TOP_SPEAKER_TEAM_ROUNDS {
+                    if place <= cutoff {
+                        catalog.add_lazy(
+                            &format!("{TOP_SPEAKER_TEAM_ROUND}:{cutoff}"),
+                            || format!(
+                                "Reached the {round} at a tournament where they were a top-10 speaker since {cutoff_label}"
+                            ),
+                            Some(TOP_SPEAKER_TEAM_ROUND),
+                            &person,
+                            [event.id],
+                            None,
+                        );
+                    }
                 }
             }
         }
@@ -1344,6 +1372,7 @@ pub(super) async fn load(
                 | "hybrid"
                 | TOURNAMENT_WIN
                 | RECENT_TOP_SPEAKER
+                | NOVICE_SPEAKER
                 | TOP_SPEAKER_TEAM_ROUND
         ) {
             clue.weighted_matches = clue

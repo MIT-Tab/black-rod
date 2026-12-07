@@ -262,7 +262,7 @@ async fn tournament_award_clues_use_recent_results_and_match_speaks_by_tournamen
         "INSERT INTO core_tournament VALUES (1, '2026', '2026-09-11', NULL, 0), (2, '2026', '2026-10-09', NULL, 0), (3, '2022', '2023-04-14', NULL, 0)",
         "INSERT INTO core_team VALUES (1, FALSE), (2, FALSE), (3, FALSE), (4, FALSE), (6, FALSE)",
         "INSERT INTO core_teamresult VALUES (1, 2, 1, 1), (1, 8, 1, 1), (2, 6, 1, 1), (3, 9, 1, 2), (3, 1, 1, 3), (4, -1, 1, 1), (6, 1, 0, 2)",
-        "INSERT INTO core_speakerresult VALUES (5, 11, 0, TRUE, 1), (2, 2, 0, TRUE, 2), (3, 10, 1, FALSE, 2), (3, 1, 1, FALSE, 3), (4, 1, 1, FALSE, 1)",
+        "INSERT INTO core_speakerresult VALUES (5, 11, 0, TRUE, 1), (2, 2, 0, TRUE, 2), (3, 10, 1, FALSE, 2), (3, 1, 1, FALSE, 3), (3, 4, 0, FALSE, 3), (4, 1, 1, FALSE, 1), (4, 6, 0, FALSE, 1), (6, 6, 0, TRUE, 2)",
     ] {
         sqlx::query(sql).execute(&mut conn).await.unwrap();
     }
@@ -271,10 +271,16 @@ async fn tournament_award_clues_use_recent_results_and_match_speaks_by_tournamen
             .map(|id| (id, format!("d{id}")))
             .chain([(5, "d1".to_owned()), (6, "d6".to_owned())])
             .collect(),
-        progress: [TOP_SPEAKER_TEAM_ROUND, TOURNAMENT_WIN, RECENT_TOP_SPEAKER]
-            .into_iter()
-            .map(|key| (key.into(), HashMap::new()))
-            .collect(),
+        progress: [
+            TOP_SPEAKER_TEAM_ROUND,
+            TOP_SPEAKER_TEAM_FINALS,
+            TOURNAMENT_WIN,
+            RECENT_TOP_SPEAKER,
+            NOVICE_SPEAKER,
+        ]
+        .into_iter()
+        .map(|key| (key.into(), HashMap::new()))
+        .collect(),
         ..Default::default()
     };
     let mut history = History {
@@ -311,7 +317,7 @@ async fn tournament_award_clues_use_recent_results_and_match_speaks_by_tournamen
     .await
     .unwrap();
 
-    for cutoff in [2, 4, 8, 16] {
+    for cutoff in [4, 8, 16] {
         let clue = &catalog.clues[&format!("{TOP_SPEAKER_TEAM_ROUND}:{cutoff}")];
         assert_eq!(clue.topic, TOP_SPEAKER_TEAM_ROUND);
         assert!(matches!(clue.occurrences["d1"], Occurrences::One(1)));
@@ -319,7 +325,31 @@ async fn tournament_award_clues_use_recent_results_and_match_speaks_by_tournamen
         assert_eq!(clue.people.contains("d3"), cutoff == 16);
         assert!(!clue.people.contains("d4"));
     }
+    let finals = &catalog.clues[TOP_SPEAKER_TEAM_FINALS];
+    assert_eq!(finals.topic, TOP_SPEAKER_TEAM_ROUND);
+    assert_eq!(
+        finals.display.label,
+        "Reached finals at a tournament where they were a top-10 speaker"
+    );
+    assert_eq!(
+        finals.people,
+        HashSet::from(["d1".to_owned(), "d3".to_owned(), "d6".to_owned()])
+    );
+    assert!(matches!(finals.occurrences["d3"], Occurrences::One(3)));
+    assert_eq!(catalog.progress[TOP_SPEAKER_TEAM_FINALS]["d3"], -1);
     assert_eq!(catalog.progress[TOP_SPEAKER_TEAM_ROUND]["d3"], -9);
+    let novice = &catalog.clues[TOP_FIVE_NOVICE_SPEAKER];
+    assert_eq!(
+        novice.display.label,
+        "Earned a top-5 novice speaker award since the start of 2023–24"
+    );
+    assert_eq!(
+        novice.people,
+        HashSet::from(["d2".to_owned(), "d6".to_owned()])
+    );
+    assert_eq!(catalog.progress[NOVICE_SPEAKER]["d4"], -6);
+    assert!(!catalog.progress[NOVICE_SPEAKER].contains_key("d3"));
+
     assert_eq!(
         catalog.clues[TOURNAMENT_WIN].people,
         HashSet::from(["d6".into()])
