@@ -3,15 +3,14 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
-        <link rel="preconnect" href="https://fonts.googleapis.com">
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-        <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&display=swap">
+        {% load static %}
+        <link rel="preload" as="font" type="font/woff2" href="{% static 'fonts/bvp-600.woff2' %}" crossorigin>
+        <link rel="preload" as="font" type="font/woff2" href="{% static 'fonts/bvp-400.woff2' %}" crossorigin>
         {% include "base/_theme_head.html" %}
         {% load render_bundle from webpack_loader %}
         {% render_bundle 'main' %}
         {% block jquery %}{% endblock jquery %}
         {% block font_awesome %}{% endblock font_awesome %}
-        {% load static %}
         <link rel="icon" type="image/png" href="{% static 'apda-logo.png' %}" sizes="150x150">
         <link rel="apple-touch-icon" href="{% static 'apda-logo-300.png' %}">
         <link rel="shortcut icon" href="{% static 'apda-logo.png' %}" type="image/png">
