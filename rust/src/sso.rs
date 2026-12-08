@@ -185,6 +185,28 @@ pub(crate) fn global() -> Option<&'static Arc<Sso>> {
     GLOBAL.get()
 }
 
+pub(crate) fn session_key_for_sid(sid: &str) -> Option<String> {
+    let clean: String = sid
+        .chars()
+        .filter(|c| c.is_ascii_lowercase() || c.is_ascii_digit())
+        .take(29)
+        .collect();
+    if clean.len() < 8 {
+        return None;
+    }
+    Some(format!("sso{clean}"))
+}
+
+pub(crate) fn global_session_key(headers: &HeaderMap) -> Option<String> {
+    let sso = global()?;
+    let raw = session::cookie(headers, COOKIE_NAME)?;
+    let claims = sso.verify_cookie(raw, Utc::now().timestamp())?;
+    if sso.is_revoked(&claims.sid) {
+        return None;
+    }
+    session_key_for_sid(&claims.sid)
+}
+
 pub(crate) async fn resolve_global(
     pool: &AnyPool,
     headers: &HeaderMap,
@@ -263,6 +285,12 @@ pub(crate) async fn revoke_endpoint(State(state): State<AppState>, request: Requ
         return StatusCode::FORBIDDEN.into_response();
     }
     sso.revoke_sid(sid).await;
+    if let Some(sso_key) = session_key_for_sid(sid) {
+        let _ = sqlx::query("DELETE FROM django_session WHERE session_key = $1")
+            .bind(&sso_key)
+            .execute(&state.pool)
+            .await;
+    }
     StatusCode::NO_CONTENT.into_response()
 }
 

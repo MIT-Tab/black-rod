@@ -237,3 +237,66 @@ async fn unified_login_redirect_and_revoke_endpoint() {
         && c.contains("Domain=.apda.online")
         && c.contains("Max-Age=0")));
 }
+
+#[tokio::test]
+async fn sso_backed_stored_session_supports_infinite_mode_without_sessionid_cookie() {
+    let pool = test_pool().await;
+    let secret = b"django-test-secret";
+    let sso_key = session_key_for_sid("abcdef1234567890abcdef12").unwrap();
+    assert_eq!(sso_key, "ssoabcdef1234567890abcdef12");
+
+    // Works with NO sessionid cookie AND even with a stale/deleted sessionid cookie
+    let mut headers = HeaderMap::new();
+    headers.insert(
+        header::COOKIE,
+        HeaderValue::from_static("sessionid=staleoldsessionkey12345"),
+    );
+
+    let mut stored =
+        session::StoredSession::read_with_sso_key(&pool, &headers, secret, Some(sso_key.clone()))
+            .await
+            .unwrap()
+            .expect("SSO users should get a lazy StoredSession");
+    stored
+        .set_string("immaculate_grid_practice", "board-v1")
+        .unwrap();
+    let refreshed = stored
+        .refresh(&pool, secret)
+        .await
+        .unwrap()
+        .expect("first SSO session insert should succeed");
+
+    // Must NOT emit a sessionid cookie (stays strictly bound to apda_sso)
+    let mut resp = StatusCode::OK.into_response();
+    refreshed.set_cookie(&mut resp, true);
+    assert!(resp.headers().get(header::SET_COOKIE).is_none());
+
+    // Subsequent read sees the persisted value and updates it via optimistic concurrency
+    let mut again =
+        session::StoredSession::read_with_sso_key(&pool, &headers, secret, Some(sso_key.clone()))
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        again.string("immaculate_grid_practice").as_deref(),
+        Some("board-v1")
+    );
+    again
+        .set_string("immaculate_grid_practice", "board-v2")
+        .unwrap();
+    again
+        .refresh(&pool, secret)
+        .await
+        .unwrap()
+        .expect("second SSO session update should succeed");
+
+    let final_read =
+        session::StoredSession::read_with_sso_key(&pool, &headers, secret, Some(sso_key))
+            .await
+            .unwrap()
+            .unwrap();
+    assert_eq!(
+        final_read.string("immaculate_grid_practice").as_deref(),
+        Some("board-v2")
+    );
+}

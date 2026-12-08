@@ -154,6 +154,7 @@ async fn encode_values(values: &SessionValues, secret: &[u8]) -> Result<String, 
 pub(crate) struct RefreshedSession {
     id: String,
     age: Option<u32>,
+    sso_backed: bool,
 }
 
 impl RefreshedSession {
@@ -169,7 +170,9 @@ impl RefreshedSession {
         }) {
             headers.append(header::VARY, header::HeaderValue::from_static("Cookie"));
         }
-        crate::login::set_cookie(response, "sessionid", &self.id, self.age, secure, true);
+        if !self.sso_backed {
+            crate::login::set_cookie(response, "sessionid", &self.id, self.age, secure, true);
+        }
     }
 }
 
@@ -177,6 +180,7 @@ pub(crate) struct StoredSession {
     pub(crate) values: SessionValues,
     id: String,
     original: String,
+    sso_backed: bool,
 }
 
 impl StoredSession {
@@ -185,7 +189,50 @@ impl StoredSession {
         headers: &HeaderMap,
         secret: &[u8],
     ) -> Result<Option<Self>, sqlx::Error> {
-        Self::read_from(pool, headers, secret, false).await
+        Self::read_with_sso_key(
+            pool,
+            headers,
+            secret,
+            crate::sso::global_session_key(headers),
+        )
+        .await
+    }
+
+    pub(crate) async fn read_with_sso_key(
+        pool: &AnyPool,
+        headers: &HeaderMap,
+        secret: &[u8],
+        sso_key: Option<String>,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        if let Some(session) = Self::read_from(pool, headers, secret, false).await? {
+            return Ok(Some(session));
+        }
+        let Some(sso_key) = sso_key else {
+            return Ok(None);
+        };
+        let original = sqlx::query_scalar::<_, String>(
+            "SELECT session_data FROM django_session WHERE session_key=$1 AND expire_date>CURRENT_TIMESTAMP",
+        )
+        .bind(&sso_key)
+        .fetch_optional(pool)
+        .await?;
+        if let Some(original) = original {
+            let (original, values) = decode_session(original, secret).await?;
+            if let Some(values) = values {
+                return Ok(Some(Self {
+                    id: sso_key,
+                    values,
+                    original,
+                    sso_backed: true,
+                }));
+            }
+        }
+        Ok(Some(Self {
+            id: sso_key,
+            values: SessionValues::new(),
+            original: String::new(),
+            sso_backed: true,
+        }))
     }
 
     async fn read_from<'a>(
@@ -214,6 +261,7 @@ impl StoredSession {
             id: id.to_owned(),
             values,
             original,
+            sso_backed: false,
         }))
     }
 
@@ -291,11 +339,13 @@ impl StoredSession {
             RefreshedSession {
                 id: String::new(),
                 age: Some(0),
+                sso_backed: self.sso_backed,
             }
         } else {
             RefreshedSession {
                 id: self.id.clone(),
                 age,
+                sso_backed: self.sso_backed,
             }
         };
         let updated = encode_values(&self.values, secret).await?;
@@ -305,6 +355,26 @@ impl StoredSession {
         } else {
             deadline.to_rfc3339()
         };
+        if self.sso_backed && self.original.is_empty() {
+            sqlx::query(
+                "DELETE FROM django_session WHERE session_key=$1 AND expire_date<=CURRENT_TIMESTAMP",
+            )
+            .bind(&self.id)
+            .execute(&mut *conn)
+            .await?;
+            let insert = if sqlite {
+                "INSERT OR IGNORE INTO django_session (session_key, session_data, expire_date) VALUES ($1, $2, $3)"
+            } else {
+                "INSERT INTO django_session (session_key, session_data, expire_date) VALUES ($1, $2, CAST($3 AS TIMESTAMPTZ)) ON CONFLICT (session_key) DO NOTHING"
+            };
+            let result = sqlx::query(insert)
+                .bind(self.id)
+                .bind(updated)
+                .bind(expiry)
+                .execute(conn)
+                .await?;
+            return Ok((result.rows_affected() == 1).then_some(cookie));
+        }
         let query = if sqlite {
             "UPDATE django_session SET session_data=$1,expire_date=$4
              WHERE session_key=$2 AND session_data=$3 AND expire_date>CURRENT_TIMESTAMP"
@@ -367,6 +437,7 @@ pub(crate) async fn oauth_start(
     Ok(Some(RefreshedSession {
         id,
         age: Some(crate::login::SESSION_AGE),
+        sso_backed: false,
     }))
 }
 
@@ -603,6 +674,12 @@ pub(crate) async fn delete(pool: &AnyPool, headers: &HeaderMap) -> Result<(), sq
     if let Some(id) = session_id(headers) {
         sqlx::query("DELETE FROM django_session WHERE session_key = $1")
             .bind(id)
+            .execute(pool)
+            .await?;
+    }
+    if let Some(sso_key) = crate::sso::global_session_key(headers) {
+        sqlx::query("DELETE FROM django_session WHERE session_key = $1")
+            .bind(sso_key)
             .execute(pool)
             .await?;
     }
