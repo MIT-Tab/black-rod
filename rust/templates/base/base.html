@@ -3,13 +3,17 @@
     <head>
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
+        {% load static %}
+        <link rel="preload" as="font" type="font/woff2" href="{% static 'fonts/bvp-600.woff2' %}" crossorigin>
+        <link rel="preload" as="font" type="font/woff2" href="{% static 'fonts/bvp-400.woff2' %}" crossorigin>
         {% include "base/_theme_head.html" %}
         {% load render_bundle from webpack_loader %}
         {% render_bundle 'main' %}
         {% block jquery %}{% endblock jquery %}
         {% block font_awesome %}{% endblock font_awesome %}
-        {% load static %}
-        <link rel="shortcut icon" href="{% static 'favicon.ico' %}" type="image/x-icon">
+        <link rel="icon" type="image/png" href="{% static 'apda-logo.png' %}" sizes="150x150">
+        <link rel="apple-touch-icon" href="{% static 'apda-logo-300.png' %}">
+        <link rel="shortcut icon" href="{% static 'apda-logo.png' %}" type="image/png">
         <link rel="manifest" href="{% url 'core:ai_plugin_manifest' %}">
         <meta name="llm:manifest" content="{% url 'core:ai_plugin_manifest' %}">
         <meta name="llm:openapi" content="{% url 'core:openapi_schema' %}">
@@ -73,8 +77,17 @@
             {% block content %}
             {% endblock content %}
         </div>
-        <footer class="container-fluid text-right my-3 site-footer">
-            {% include "base/_theme_picker.html" %}
+        <footer class="container-fluid my-4 site-footer apda-site-footer">
+            <div class="apda-footer-inner">
+                <span class="apda-footer-brand">American Parliamentary Debate Association</span>
+                <nav class="apda-footer-links" aria-label="APDA Footer">
+                    <a href="https://apda.online/">Home</a>
+                    <a href="https://apda.online/forum/">Forum</a>
+                    <a href="/">Standings</a>
+                    <a href="https://apda.online/about/official-apda-rulebook/">Rulebook</a>
+                    <a href="https://apda.online/schedule/">Schedule</a>
+                </nav>
+            </div>
         </footer>
     </body>
 </html>

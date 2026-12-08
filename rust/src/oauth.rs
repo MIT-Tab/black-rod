@@ -572,6 +572,12 @@ pub(crate) async fn provider(State(state): State<AppState>, request: Request) ->
             .get("next")
             .map(|value| login::safe_next(value, &origin))
             .unwrap_or_default();
+        if !connect
+            && !user.is_authenticated
+            && let Some(sso) = state.sso.as_deref()
+        {
+            return Ok(crate::sso::login_redirect(sso, &origin, &next));
+        }
         let secure = origin.starts_with("https://");
         let (parts, body) = request.into_parts();
         if parts.method == axum::http::Method::POST {

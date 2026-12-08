@@ -225,6 +225,25 @@ async fn run(root: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
         oauth_secret,
         env::var("BLACK_ROD_OAUTH_BASE").ok(),
     )?);
+    if let Ok(sso_secret) = env::var("APDA_SSO_SECRET")
+        && sso_secret.trim().len() >= 32
+    {
+        let wp_origin = env::var("APDA_SSO_ORIGIN")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .unwrap_or_else(|| "https://apda.online".to_owned());
+        let cookie_domain = env::var("APDA_SSO_COOKIE_DOMAIN")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .or_else(|| production.then(|| ".apda.online".to_owned()));
+        let sso = std::sync::Arc::new(black_rod::Sso::new(
+            sso_secret.trim().as_bytes().to_vec(),
+            wp_origin,
+            cookie_domain,
+        ));
+        black_rod::install_global_sso(std::sync::Arc::clone(&sso));
+        state = state.with_shared_sso(sso);
+    }
     let directory = env::var("LIVE_MITTAB_DIRECTORY_URL")
         .unwrap_or_else(|_| "https://nu-tab.com/api/tournaments".into());
     let sources = env::var("LIVE_MITTAB_SOURCES")

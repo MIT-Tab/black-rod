@@ -322,12 +322,31 @@ async fn page(state: &AppState, request: Request) -> Result<Response, ApiError> 
     if matches!(kind, "login" | "signup") && user.is_authenticated {
         return Ok(redirect(destination));
     }
+    if matches!(kind, "login" | "signup")
+        && context.fields.is_none()
+        && let Some(sso) = state.sso.as_deref()
+    {
+        return Ok(crate::sso::login_redirect(
+            sso,
+            &context.origin,
+            destination,
+        ));
+    }
     if kind == "logout" {
         if !user.is_authenticated {
             return Ok(redirect(destination));
         }
         if context.fields.is_some() {
             session::delete(&state.pool, &context.headers).await?;
+            if let Some(sso) = state.sso.as_deref() {
+                return Ok(crate::sso::logout_redirect(
+                    sso,
+                    &context.headers,
+                    &context.origin,
+                    destination,
+                )
+                .await);
+            }
             let mut response = redirect(destination);
             login::set_cookie(
                 &mut response,

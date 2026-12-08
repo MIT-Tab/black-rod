@@ -55,6 +55,9 @@ mod schools;
 mod search;
 mod session;
 mod site_admin;
+mod sso;
+pub use sso::Sso;
+pub use sso::install_global as install_global_sso;
 mod standings;
 mod stats;
 mod summernote;
@@ -218,6 +221,7 @@ pub struct AppState {
     secret: Option<Arc<[u8]>>,
     private_tokens: Arc<PrivateTokens>,
     oauth: Option<Arc<OAuth>>,
+    sso: Option<Arc<Sso>>,
     live: Option<Arc<Live>>,
     forum_publication: Option<Arc<ForumPublication>>,
     bundles: Arc<web::AssetBundles>,
@@ -271,6 +275,7 @@ impl AppState {
             secret: None,
             private_tokens: Arc::default(),
             oauth: None,
+            sso: None,
             live: None,
             forum_publication: None,
             bundles: Arc::default(),
@@ -468,6 +473,16 @@ impl AppState {
 
     pub fn with_trusted_proxy(mut self, address: std::net::IpAddr) -> Self {
         self.trusted_proxy = Some(address);
+        self
+    }
+
+    pub fn with_sso(mut self, sso: Sso) -> Self {
+        self.sso = Some(Arc::new(sso));
+        self
+    }
+
+    pub fn with_shared_sso(mut self, sso: Arc<Sso>) -> Self {
+        self.sso = Some(sso);
         self
     }
 

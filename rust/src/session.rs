@@ -25,6 +25,9 @@ const INLINE_SESSION_BYTES: usize = 1024;
 #[derive(Clone, Serialize, Default)]
 pub(crate) struct User {
     pub(crate) id: Option<i64>,
+    pub(crate) username: String,
+    pub(crate) display_name: String,
+    pub(crate) avatar_initial: String,
     pub(crate) is_authenticated: bool,
     pub(crate) is_superuser: bool,
     pub(crate) is_staff: bool,
@@ -151,6 +154,7 @@ async fn encode_values(values: &SessionValues, secret: &[u8]) -> Result<String, 
 pub(crate) struct RefreshedSession {
     id: String,
     age: Option<u32>,
+    sso_backed: bool,
 }
 
 impl RefreshedSession {
@@ -166,7 +170,9 @@ impl RefreshedSession {
         }) {
             headers.append(header::VARY, header::HeaderValue::from_static("Cookie"));
         }
-        crate::login::set_cookie(response, "sessionid", &self.id, self.age, secure, true);
+        if !self.sso_backed {
+            crate::login::set_cookie(response, "sessionid", &self.id, self.age, secure, true);
+        }
     }
 }
 
@@ -174,6 +180,7 @@ pub(crate) struct StoredSession {
     pub(crate) values: SessionValues,
     id: String,
     original: String,
+    sso_backed: bool,
 }
 
 impl StoredSession {
@@ -182,7 +189,50 @@ impl StoredSession {
         headers: &HeaderMap,
         secret: &[u8],
     ) -> Result<Option<Self>, sqlx::Error> {
-        Self::read_from(pool, headers, secret, false).await
+        Self::read_with_sso_key(
+            pool,
+            headers,
+            secret,
+            crate::sso::global_session_key(headers),
+        )
+        .await
+    }
+
+    pub(crate) async fn read_with_sso_key(
+        pool: &AnyPool,
+        headers: &HeaderMap,
+        secret: &[u8],
+        sso_key: Option<String>,
+    ) -> Result<Option<Self>, sqlx::Error> {
+        if let Some(session) = Self::read_from(pool, headers, secret, false).await? {
+            return Ok(Some(session));
+        }
+        let Some(sso_key) = sso_key else {
+            return Ok(None);
+        };
+        let original = sqlx::query_scalar::<_, String>(
+            "SELECT session_data FROM django_session WHERE session_key=$1 AND expire_date>CURRENT_TIMESTAMP",
+        )
+        .bind(&sso_key)
+        .fetch_optional(pool)
+        .await?;
+        if let Some(original) = original {
+            let (original, values) = decode_session(original, secret).await?;
+            if let Some(values) = values {
+                return Ok(Some(Self {
+                    id: sso_key,
+                    values,
+                    original,
+                    sso_backed: true,
+                }));
+            }
+        }
+        Ok(Some(Self {
+            id: sso_key,
+            values: SessionValues::new(),
+            original: String::new(),
+            sso_backed: true,
+        }))
     }
 
     async fn read_from<'a>(
@@ -211,6 +261,7 @@ impl StoredSession {
             id: id.to_owned(),
             values,
             original,
+            sso_backed: false,
         }))
     }
 
@@ -288,11 +339,13 @@ impl StoredSession {
             RefreshedSession {
                 id: String::new(),
                 age: Some(0),
+                sso_backed: self.sso_backed,
             }
         } else {
             RefreshedSession {
                 id: self.id.clone(),
                 age,
+                sso_backed: self.sso_backed,
             }
         };
         let updated = encode_values(&self.values, secret).await?;
@@ -302,6 +355,26 @@ impl StoredSession {
         } else {
             deadline.to_rfc3339()
         };
+        if self.sso_backed && self.original.is_empty() {
+            sqlx::query(
+                "DELETE FROM django_session WHERE session_key=$1 AND expire_date<=CURRENT_TIMESTAMP",
+            )
+            .bind(&self.id)
+            .execute(&mut *conn)
+            .await?;
+            let insert = if sqlite {
+                "INSERT OR IGNORE INTO django_session (session_key, session_data, expire_date) VALUES ($1, $2, $3)"
+            } else {
+                "INSERT INTO django_session (session_key, session_data, expire_date) VALUES ($1, $2, CAST($3 AS TIMESTAMPTZ)) ON CONFLICT (session_key) DO NOTHING"
+            };
+            let result = sqlx::query(insert)
+                .bind(self.id)
+                .bind(updated)
+                .bind(expiry)
+                .execute(conn)
+                .await?;
+            return Ok((result.rows_affected() == 1).then_some(cookie));
+        }
         let query = if sqlite {
             "UPDATE django_session SET session_data=$1,expire_date=$4
              WHERE session_key=$2 AND session_data=$3 AND expire_date>CURRENT_TIMESTAMP"
@@ -364,6 +437,7 @@ pub(crate) async fn oauth_start(
     Ok(Some(RefreshedSession {
         id,
         age: Some(crate::login::SESSION_AGE),
+        sso_backed: false,
     }))
 }
 
@@ -603,6 +677,12 @@ pub(crate) async fn delete(pool: &AnyPool, headers: &HeaderMap) -> Result<(), sq
             .execute(pool)
             .await?;
     }
+    if let Some(sso_key) = crate::sso::global_session_key(headers) {
+        sqlx::query("DELETE FROM django_session WHERE session_key = $1")
+            .bind(sso_key)
+            .execute(pool)
+            .await?;
+    }
     Ok(())
 }
 
@@ -611,6 +691,9 @@ pub(crate) async fn user(
     headers: &HeaderMap,
     secret: Option<&[u8]>,
 ) -> Result<User, sqlx::Error> {
+    if let Some(sso_user) = crate::sso::resolve_global(pool, headers).await? {
+        return Ok(sso_user);
+    }
     let (Some(secret), Some(session_id)) = (secret, session_id(headers)) else {
         return Ok(User::default());
     };
@@ -664,6 +747,9 @@ pub(crate) async fn active_user(
     let Some(row) = sqlx::query(
         "
         SELECT u.password,
+               u.username,
+               u.first_name,
+               u.last_name,
                CAST(CASE WHEN u.is_superuser THEN 1 ELSE 0 END AS BIGINT) AS superuser,
                CAST(CASE WHEN u.is_staff THEN 1 ELSE 0 END AS BIGINT) AS staff,
                CAST(CASE WHEN EXISTS (
@@ -703,8 +789,27 @@ pub(crate) async fn active_user(
     else {
         return Ok(None);
     };
+    let username: String = row.try_get("username")?;
+    let first_name: String = row.try_get("first_name").unwrap_or_default();
+    let last_name: String = row.try_get("last_name").unwrap_or_default();
+    let full_name = format!("{} {}", first_name.trim(), last_name.trim())
+        .trim()
+        .to_owned();
+    let display_name = if full_name.is_empty() {
+        username.clone()
+    } else {
+        full_name
+    };
+    let avatar_initial = display_name
+        .chars()
+        .next()
+        .map(|c| c.to_uppercase().to_string())
+        .unwrap_or_else(|| "A".to_owned());
     let user = User {
         id: Some(user_id),
+        username,
+        display_name,
+        avatar_initial,
         is_authenticated: true,
         is_superuser: row.try_get::<i64, _>("superuser")? != 0,
         is_staff: row.try_get::<i64, _>("staff")? != 0,
