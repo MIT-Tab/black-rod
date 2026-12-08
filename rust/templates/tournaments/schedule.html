@@ -3,10 +3,14 @@
 {% block extra_head %}
 <style>
 .apda-sched-card {
-    max-width: 1120px;
+    max-width: 1040px;
     margin: 1.5rem auto 2.5rem;
-    border-radius: 14px;
+    border-radius: 10px;
     overflow: hidden;
+    border: 1px solid rgba(15, 23, 42, 0.1);
+}
+.apda-sched-card > .card-body {
+    padding: 1.5rem 1.75rem;
 }
 .apda-sched-header {
     display: flex;
@@ -15,8 +19,8 @@
     justify-content: space-between;
     gap: 0.75rem 1rem;
     padding-bottom: 1rem;
-    margin-bottom: 1rem;
-    border-bottom: 1px solid var(--apda-border, rgba(15, 23, 42, 0.12));
+    margin-bottom: 0.9rem;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.09);
 }
 .apda-sched-title-wrap {
     display: flex;
@@ -25,102 +29,99 @@
 }
 .apda-sched-title {
     margin: 0;
-    font-size: 1.55rem;
-    font-weight: 700;
+    font-size: 1.4rem;
+    font-weight: 600;
     letter-spacing: -0.015em;
 }
 .apda-sched-sub {
     margin: 0;
-    font-size: 0.88rem;
+    font-size: 0.84rem;
     color: var(--apda-muted, #64748b);
 }
 .apda-sched-actions {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.5rem;
+    gap: 0.45rem;
 }
 .apda-sched-btn {
     display: inline-flex;
     align-items: center;
-    gap: 0.4rem;
-    padding: 0.42rem 0.8rem;
-    border-radius: 8px;
-    font-size: 0.84rem;
-    font-weight: 600;
+    gap: 0.35rem;
+    padding: 0.36rem 0.72rem;
+    border-radius: 6px;
+    font-size: 0.81rem;
+    font-weight: 500;
     text-decoration: none;
-    line-height: 1.25;
-    border: 1px solid var(--apda-border, rgba(15, 23, 42, 0.16));
-    background: var(--apda-surface-alt, #f8fafc);
-    color: inherit;
-    transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+    line-height: 1.3;
+    border: 1px solid rgba(15, 23, 42, 0.14);
+    background: transparent;
+    color: #334155;
+    transition: background-color 0.14s ease, border-color 0.14s ease, color 0.14s ease;
 }
 .apda-sched-btn:hover {
     text-decoration: none;
-    background: var(--apda-hover, rgba(37, 99, 235, 0.08));
-    border-color: rgba(37, 99, 235, 0.35);
-    color: inherit;
+    background: rgba(15, 23, 42, 0.04);
+    border-color: rgba(15, 23, 42, 0.24);
+    color: #0f172a;
 }
-.apda-sched-btn-primary {
-    background: #1d4ed8;
-    border-color: #1d4ed8;
-    color: #ffffff;
+.apda-sched-season-toggle {
+    padding: 0.36rem 0.78rem !important;
+    font-size: 0.81rem !important;
+    font-weight: 600 !important;
+    border-radius: 6px !important;
+    background: #1e3a5f !important;
+    border: 1px solid #1e3a5f !important;
+    color: #ffffff !important;
 }
-.apda-sched-btn-primary:hover {
-    background: #1e40af;
-    border-color: #1e40af;
-    color: #ffffff;
-}
-.apda-sched-btn-manage {
-    background: #0f766e;
-    border-color: #0f766e;
-    color: #ffffff;
-}
-.apda-sched-btn-manage:hover {
-    background: #115e59;
-    border-color: #115e59;
-    color: #ffffff;
+.apda-sched-season-toggle:hover {
+    background: #162d4b !important;
+    border-color: #162d4b !important;
 }
 .apda-sched-filters {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.4rem;
-    margin-bottom: 1.1rem;
+    gap: 0.25rem 0.3rem;
+    margin-bottom: 1.15rem;
 }
 .apda-sched-filter-label {
-    font-size: 0.78rem;
+    font-size: 0.74rem;
     font-weight: 600;
     text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--apda-muted, #64748b);
+    letter-spacing: 0.05em;
+    color: #94a3b8;
     margin-right: 0.25rem;
 }
 .apda-sched-filter {
     border: 1px solid transparent;
-    border-radius: 999px;
-    padding: 0.2rem 0.65rem;
+    border-radius: 5px;
+    padding: 0.18rem 0.55rem;
     font-size: 0.78rem;
-    font-weight: 600;
+    font-weight: 500;
     cursor: pointer;
-    background: var(--apda-surface-alt, #f1f5f9);
-    color: var(--apda-text, #1e293b);
-    transition: opacity 0.12s ease, box-shadow 0.12s ease, transform 0.1s ease;
+    background: transparent;
+    color: #64748b;
+    transition: background-color 0.12s ease, border-color 0.12s ease, color 0.12s ease;
 }
 .apda-sched-filter:hover {
-    opacity: 0.92;
+    background: rgba(15, 23, 42, 0.04);
+    color: #1e293b;
 }
 .apda-sched-filter.is-active {
-    box-shadow: 0 0 0 2px #2563eb;
+    background: rgba(30, 58, 95, 0.08);
+    border-color: rgba(30, 58, 95, 0.22);
+    color: #1e3a5f;
+    font-weight: 600;
 }
 .apda-sched-month {
-    font-size: 1.05rem;
-    font-weight: 700;
-    letter-spacing: 0.01em;
-    margin: 1.35rem 0 0.5rem;
+    font-size: 0.92rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    margin: 1.35rem 0 0.45rem;
     padding-bottom: 0.3rem;
-    border-bottom: 2px solid rgba(37, 99, 235, 0.25);
-    color: inherit;
+    border-bottom: 1px solid rgba(15, 23, 42, 0.1);
+    color: #334155;
 }
 .apda-sched-month.is-hidden,
 .apda-sched-table.is-hidden,
@@ -132,24 +133,24 @@
     width: 100%;
     border-collapse: separate;
     border-spacing: 0;
-    margin-bottom: 0.75rem;
-    border-radius: 10px;
+    margin-bottom: 0.5rem;
+    border-radius: 7px;
     overflow: hidden;
-    border: 1px solid rgba(15, 23, 42, 0.12);
+    border: 1px solid rgba(15, 23, 42, 0.09);
 }
 .apda-sched-table tbody tr {
     background: #ffffff;
 }
 .apda-sched-table tbody tr:nth-child(odd) {
-    background: #e8f1fa;
+    background: #f7f9fc;
 }
 .apda-sched-table tbody tr:hover {
-    background: #dceaf8;
+    background: #f1f5fa;
 }
 .apda-sched-table td {
-    padding: 0.7rem 0.9rem;
+    padding: 0.6rem 0.85rem;
     vertical-align: top;
-    border-top: 1px solid rgba(15, 23, 42, 0.08);
+    border-top: 1px solid rgba(15, 23, 42, 0.06);
     border-left: none;
     border-right: none;
     border-bottom: none;
@@ -158,136 +159,138 @@
     border-top: none;
 }
 .apda-sched-date {
-    width: 165px;
-    min-width: 145px;
-    font-weight: 700;
-    font-size: 0.92rem;
+    width: 155px;
+    min-width: 140px;
+    font-weight: 600;
+    font-size: 0.86rem;
+    color: #334155;
     white-space: nowrap;
-    border-right: 1px solid rgba(15, 23, 42, 0.08) !important;
+    border-right: 1px solid rgba(15, 23, 42, 0.07) !important;
 }
 .apda-sched-weekend-events {
     display: flex;
     flex-direction: column;
     align-items: flex-start;
-    gap: 0.28rem;
-    margin-top: 0.4rem;
+    gap: 0.22rem;
+    margin-top: 0.3rem;
 }
 .apda-sched-meeting {
     display: inline-block;
-    font-size: 0.72rem;
-    font-weight: 700;
-    line-height: 1.2;
-    padding: 0.18rem 0.5rem;
-    border-radius: 6px;
-    background: #1e3a5f;
-    color: #ffffff;
+    font-size: 0.7rem;
+    font-weight: 600;
+    line-height: 1.25;
+    padding: 0.12rem 0.42rem;
+    border-radius: 4px;
+    background: #edf3f9;
+    color: #1e4976;
+    border: 1px solid rgba(30, 73, 118, 0.14);
     white-space: normal;
 }
 .apda-sched-events {
-    padding: 0.45rem 0.9rem !important;
+    padding: 0.32rem 0.85rem !important;
 }
 .apda-sched-item {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
+    align-items: baseline;
     justify-content: space-between;
-    gap: 0.35rem 0.75rem;
-    padding: 0.34rem 0;
+    gap: 0.25rem 0.75rem;
+    padding: 0.3rem 0;
 }
 .apda-sched-item + .apda-sched-item {
-    border-top: 1px dashed rgba(15, 23, 42, 0.12);
+    border-top: 1px solid rgba(15, 23, 42, 0.06);
 }
 .apda-sched-item-main {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: baseline;
     gap: 0.35rem;
-    font-size: 0.96rem;
-    line-height: 1.35;
+    font-size: 0.93rem;
+    line-height: 1.38;
 }
 .apda-sched-link {
-    font-weight: 600;
-    color: #0f4c81;
+    font-weight: 500;
+    color: #164e82;
     text-decoration: none;
 }
 .apda-sched-link:hover {
     text-decoration: underline;
-    color: #1d4ed8;
+    color: #0d3b66;
 }
 .apda-sched-plain {
-    font-weight: 600;
+    font-weight: 500;
+    color: #1e293b;
 }
 .apda-sched-note {
-    font-size: 0.82rem;
-    color: var(--apda-muted, #64748b);
-    font-weight: 500;
+    font-size: 0.8rem;
+    color: #64748b;
+    font-weight: 400;
 }
 .apda-sched-meta {
     display: inline-flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.32rem;
+    gap: 0.35rem;
 }
 .apda-sched-pill {
     display: inline-flex;
     align-items: center;
-    padding: 0.14rem 0.52rem;
-    border-radius: 999px;
-    font-size: 0.73rem;
-    font-weight: 700;
-    line-height: 1.25;
+    padding: 0.08rem 0.42rem;
+    border-radius: 4px;
+    font-size: 0.71rem;
+    font-weight: 600;
+    line-height: 1.3;
     letter-spacing: 0.01em;
     white-space: nowrap;
 }
-.apda-pill-open { background: #e8f5e9; color: #1b5e20; }
-.apda-pill-semi-open { background: #fef3c7; color: #92400e; }
-.apda-pill-novice { background: #e0f2fe; color: #075985; }
-.apda-pill-proams { background: #f3e8ff; color: #6b21a8; }
-.apda-pill-online { background: #e6f4f1; color: #0f5c52; }
-.apda-pill-motions { background: #eef2ff; color: #3730a3; }
-.apda-pill-wgm { background: #fce7f3; color: #9d174d; }
-.apda-pill-bipoc { background: #ffedd5; color: #9a3412; }
-.apda-pill-bp { background: #e2e8f0; color: #334155; }
-.apda-pill-nationals { background: #fee2e2; color: #991b1b; }
-.apda-pill-custom { background: #f1f5f9; color: #334155; }
-.apda-pill-results {
-    background: rgba(29, 78, 216, 0.1);
-    color: #1d4ed8;
+.apda-pill-open { background: rgba(27, 94, 32, 0.07); color: #2b6330; }
+.apda-pill-semi-open { background: rgba(146, 64, 14, 0.07); color: #8c4a12; }
+.apda-pill-novice { background: rgba(7, 89, 133, 0.07); color: #195d82; }
+.apda-pill-proams { background: rgba(107, 33, 168, 0.07); color: #67378f; }
+.apda-pill-online { background: rgba(15, 92, 82, 0.07); color: #166258; }
+.apda-pill-motions { background: rgba(51, 65, 85, 0.07); color: #475569; }
+.apda-pill-wgm { background: rgba(157, 23, 77, 0.07); color: #8f2d56; }
+.apda-pill-bipoc { background: rgba(154, 52, 18, 0.07); color: #913f22; }
+.apda-pill-bp { background: rgba(51, 65, 85, 0.08); color: #475569; }
+.apda-pill-nationals { background: rgba(153, 27, 27, 0.08); color: #8f2424; }
+.apda-pill-custom { background: rgba(51, 65, 85, 0.07); color: #475569; }
+.apda-sched-teams {
+    font-size: 0.76rem;
+    color: #64748b;
+    white-space: nowrap;
 }
-.apda-sched-invite-btn {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.2rem;
-    padding: 0.12rem 0.5rem;
-    border-radius: 999px;
-    font-size: 0.73rem;
-    font-weight: 600;
+.apda-sched-invite-link {
+    font-size: 0.76rem;
+    font-weight: 500;
     text-decoration: none;
-    border: 1px solid rgba(15, 76, 129, 0.28);
-    color: #0f4c81;
-    background: rgba(255, 255, 255, 0.75);
+    color: #475569;
+    white-space: nowrap;
 }
-.apda-sched-invite-btn:hover {
-    text-decoration: none;
-    background: #0f4c81;
-    color: #ffffff;
+.apda-sched-invite-link:hover {
+    text-decoration: underline;
+    color: #164e82;
+}
+.apda-sched-sep {
+    color: #cbd5e1;
+    font-size: 0.74rem;
+    user-select: none;
 }
 .apda-sched-footer {
     margin-top: 1.25rem;
     padding-top: 0.85rem;
-    border-top: 1px solid var(--apda-border, rgba(15, 23, 42, 0.12));
+    border-top: 1px solid rgba(15, 23, 42, 0.09);
     display: flex;
     flex-wrap: wrap;
     align-items: center;
     justify-content: space-between;
     gap: 0.5rem 1rem;
-    font-size: 0.84rem;
-    color: var(--apda-muted, #64748b);
+    font-size: 0.82rem;
+    color: #64748b;
 }
 .apda-sched-empty {
     padding: 2rem 1rem;
     text-align: center;
-    color: var(--apda-muted, #64748b);
+    color: #64748b;
 }
 .apda-sched-dropdown-menu {
     max-height: 320px;
@@ -295,9 +298,55 @@
 }
 
 /* Dark theme overrides */
+html[data-theme="dark"] .apda-sched-card,
+body.dark-mode .apda-sched-card {
+    border-color: rgba(148, 163, 184, 0.16);
+}
+html[data-theme="dark"] .apda-sched-header,
+body.dark-mode .apda-sched-header,
+html[data-theme="dark"] .apda-sched-footer,
+body.dark-mode .apda-sched-footer {
+    border-color: rgba(148, 163, 184, 0.14);
+}
+html[data-theme="dark"] .apda-sched-btn,
+body.dark-mode .apda-sched-btn {
+    border-color: rgba(148, 163, 184, 0.22);
+    color: #cbd5e1;
+}
+html[data-theme="dark"] .apda-sched-btn:hover,
+body.dark-mode .apda-sched-btn:hover {
+    background: rgba(148, 163, 184, 0.1);
+    border-color: rgba(148, 163, 184, 0.36);
+    color: #f8fafc;
+}
+html[data-theme="dark"] .apda-sched-season-toggle,
+body.dark-mode .apda-sched-season-toggle {
+    background: #254a78 !important;
+    border-color: #254a78 !important;
+}
+html[data-theme="dark"] .apda-sched-filter,
+body.dark-mode .apda-sched-filter {
+    color: #94a3b8;
+}
+html[data-theme="dark"] .apda-sched-filter:hover,
+body.dark-mode .apda-sched-filter:hover {
+    background: rgba(148, 163, 184, 0.1);
+    color: #e2e8f0;
+}
+html[data-theme="dark"] .apda-sched-filter.is-active,
+body.dark-mode .apda-sched-filter.is-active {
+    background: rgba(147, 197, 253, 0.12);
+    border-color: rgba(147, 197, 253, 0.28);
+    color: #bfdbfe;
+}
+html[data-theme="dark"] .apda-sched-month,
+body.dark-mode .apda-sched-month {
+    color: #cbd5e1;
+    border-bottom-color: rgba(148, 163, 184, 0.16);
+}
 html[data-theme="dark"] .apda-sched-table,
 body.dark-mode .apda-sched-table {
-    border-color: rgba(148, 163, 184, 0.22);
+    border-color: rgba(148, 163, 184, 0.16);
 }
 html[data-theme="dark"] .apda-sched-table tbody tr,
 body.dark-mode .apda-sched-table tbody tr {
@@ -305,23 +354,24 @@ body.dark-mode .apda-sched-table tbody tr {
 }
 html[data-theme="dark"] .apda-sched-table tbody tr:nth-child(odd),
 body.dark-mode .apda-sched-table tbody tr:nth-child(odd) {
-    background: #16273a;
+    background: #151d27;
 }
 html[data-theme="dark"] .apda-sched-table tbody tr:hover,
 body.dark-mode .apda-sched-table tbody tr:hover {
-    background: #1e3249;
+    background: #1d2836;
 }
 html[data-theme="dark"] .apda-sched-table td,
 body.dark-mode .apda-sched-table td {
-    border-top-color: rgba(148, 163, 184, 0.14);
+    border-top-color: rgba(148, 163, 184, 0.1);
 }
 html[data-theme="dark"] .apda-sched-date,
 body.dark-mode .apda-sched-date {
-    border-right-color: rgba(148, 163, 184, 0.14) !important;
+    color: #cbd5e1;
+    border-right-color: rgba(148, 163, 184, 0.1) !important;
 }
 html[data-theme="dark"] .apda-sched-item + .apda-sched-item,
 body.dark-mode .apda-sched-item + .apda-sched-item {
-    border-top-color: rgba(148, 163, 184, 0.16);
+    border-top-color: rgba(148, 163, 184, 0.1);
 }
 html[data-theme="dark"] .apda-sched-link,
 body.dark-mode .apda-sched-link {
@@ -331,74 +381,63 @@ html[data-theme="dark"] .apda-sched-link:hover,
 body.dark-mode .apda-sched-link:hover {
     color: #bfdbfe;
 }
+html[data-theme="dark"] .apda-sched-plain,
+body.dark-mode .apda-sched-plain {
+    color: #e2e8f0;
+}
 html[data-theme="dark"] .apda-sched-meeting,
 body.dark-mode .apda-sched-meeting {
-    background: #2563eb;
-    color: #f8fafc;
+    background: rgba(147, 197, 253, 0.1);
+    color: #93c5fd;
+    border-color: rgba(147, 197, 253, 0.2);
 }
-html[data-theme="dark"] .apda-sched-btn,
-body.dark-mode .apda-sched-btn {
-    background: rgba(30, 41, 59, 0.85);
-    border-color: rgba(148, 163, 184, 0.26);
-    color: #e2e8f0;
+html[data-theme="dark"] .apda-sched-teams,
+body.dark-mode .apda-sched-teams,
+html[data-theme="dark"] .apda-sched-note,
+body.dark-mode .apda-sched-note {
+    color: #94a3b8;
 }
-html[data-theme="dark"] .apda-sched-btn-primary,
-body.dark-mode .apda-sched-btn-primary {
-    background: #2563eb;
-    border-color: #2563eb;
-    color: #ffffff;
+html[data-theme="dark"] .apda-sched-invite-link,
+body.dark-mode .apda-sched-invite-link {
+    color: #94a3b8;
 }
-html[data-theme="dark"] .apda-sched-btn-manage,
-body.dark-mode .apda-sched-btn-manage {
-    background: #0d9488;
-    border-color: #0d9488;
-    color: #ffffff;
-}
-html[data-theme="dark"] .apda-sched-filter,
-body.dark-mode .apda-sched-filter {
-    background: rgba(30, 41, 59, 0.9);
-    color: #e2e8f0;
-}
-html[data-theme="dark"] .apda-sched-invite-btn,
-body.dark-mode .apda-sched-invite-btn {
-    background: rgba(15, 23, 42, 0.5);
-    border-color: rgba(147, 197, 253, 0.35);
+html[data-theme="dark"] .apda-sched-invite-link:hover,
+body.dark-mode .apda-sched-invite-link:hover {
     color: #93c5fd;
 }
-html[data-theme="dark"] .apda-sched-invite-btn:hover,
-body.dark-mode .apda-sched-invite-btn:hover {
-    background: #2563eb;
-    border-color: #2563eb;
-    color: #ffffff;
+html[data-theme="dark"] .apda-sched-sep,
+body.dark-mode .apda-sched-sep {
+    color: #475569;
 }
 html[data-theme="dark"] .apda-pill-open,
-body.dark-mode .apda-pill-open { background: rgba(34, 197, 94, 0.2); color: #86efac; }
+body.dark-mode .apda-pill-open { background: rgba(74, 222, 128, 0.11); color: #86efac; }
 html[data-theme="dark"] .apda-pill-semi-open,
-body.dark-mode .apda-pill-semi-open { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
+body.dark-mode .apda-pill-semi-open { background: rgba(251, 191, 36, 0.11); color: #fcd34d; }
 html[data-theme="dark"] .apda-pill-novice,
-body.dark-mode .apda-pill-novice { background: rgba(14, 165, 233, 0.22); color: #7dd3fc; }
+body.dark-mode .apda-pill-novice { background: rgba(56, 189, 248, 0.11); color: #7dd3fc; }
 html[data-theme="dark"] .apda-pill-proams,
-body.dark-mode .apda-pill-proams { background: rgba(168, 85, 247, 0.24); color: #d8b4fe; }
+body.dark-mode .apda-pill-proams { background: rgba(192, 132, 252, 0.12); color: #d8b4fe; }
 html[data-theme="dark"] .apda-pill-online,
-body.dark-mode .apda-pill-online { background: rgba(20, 184, 166, 0.22); color: #5eead4; }
+body.dark-mode .apda-pill-online { background: rgba(45, 212, 191, 0.11); color: #5eead4; }
 html[data-theme="dark"] .apda-pill-motions,
-body.dark-mode .apda-pill-motions { background: rgba(99, 102, 241, 0.24); color: #c7d2fe; }
+body.dark-mode .apda-pill-motions { background: rgba(148, 163, 184, 0.12); color: #cbd5e1; }
 html[data-theme="dark"] .apda-pill-wgm,
-body.dark-mode .apda-pill-wgm { background: rgba(236, 72, 153, 0.24); color: #f9a8d4; }
+body.dark-mode .apda-pill-wgm { background: rgba(244, 114, 182, 0.12); color: #f9a8d4; }
 html[data-theme="dark"] .apda-pill-bipoc,
-body.dark-mode .apda-pill-bipoc { background: rgba(249, 115, 22, 0.24); color: #fdba74; }
+body.dark-mode .apda-pill-bipoc { background: rgba(251, 146, 60, 0.12); color: #fdba74; }
 html[data-theme="dark"] .apda-pill-bp,
-body.dark-mode .apda-pill-bp { background: rgba(148, 163, 184, 0.24); color: #cbd5e1; }
+body.dark-mode .apda-pill-bp { background: rgba(148, 163, 184, 0.12); color: #cbd5e1; }
 html[data-theme="dark"] .apda-pill-nationals,
-body.dark-mode .apda-pill-nationals { background: rgba(239, 68, 68, 0.26); color: #fca5a5; }
+body.dark-mode .apda-pill-nationals { background: rgba(248, 113, 113, 0.13); color: #fca5a5; }
 html[data-theme="dark"] .apda-pill-custom,
-body.dark-mode .apda-pill-custom { background: rgba(148, 163, 184, 0.2); color: #e2e8f0; }
-html[data-theme="dark"] .apda-pill-results,
-body.dark-mode .apda-pill-results { background: rgba(59, 130, 246, 0.22); color: #93c5fd; }
+body.dark-mode .apda-pill-custom { background: rgba(148, 163, 184, 0.12); color: #cbd5e1; }
 
 @media (max-width: 680px) {
     .apda-sched-card {
         margin: 0.75rem 0.25rem 1.75rem;
+    }
+    .apda-sched-card > .card-body {
+        padding: 1.1rem 1rem;
     }
     .apda-sched-table,
     .apda-sched-table tbody,
@@ -411,7 +450,7 @@ body.dark-mode .apda-pill-results { background: rgba(59, 130, 246, 0.22); color:
         width: 100%;
         min-width: 0;
         border-right: none !important;
-        padding-bottom: 0.35rem;
+        padding-bottom: 0.25rem;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -423,42 +462,41 @@ body.dark-mode .apda-pill-results { background: rgba(59, 130, 246, 0.22); color:
         margin-top: 0;
     }
     .apda-sched-events {
-        padding-top: 0.15rem !important;
-        padding-bottom: 0.65rem !important;
+        padding-top: 0.1rem !important;
+        padding-bottom: 0.55rem !important;
     }
 }
 </style>
 {% endblock extra_head %}
 
 {% block content %}
-<div class="shadow-lg rounded-l8 card apda-sched-card">
+<div class="shadow-sm card apda-sched-card">
     <div class="card-body">
         <div class="apda-sched-header">
             <div class="apda-sched-title-wrap">
                 <h3 class="apda-sched-title">APDA Schedule {{ season_display }}</h3>
                 <p class="apda-sched-sub">
-                    {{ total_tournaments }} tournament{% if total_tournaments != 1 %}s{% endif %}
-                    {% if has_non_sanctioned %} · <em>Italicized</em> events are non-sanctioned{% endif %}
+                    {{ total_tournaments }} tournament{% if total_tournaments != 1 %}s{% endif %}{% if has_non_sanctioned %} · <em>Italicized</em> events are non-sanctioned{% endif %}
                 </p>
             </div>
             <div class="apda-sched-actions">
-                <a class="apda-sched-btn apda-sched-btn-primary"
+                <a class="apda-sched-btn"
                    href="{{ google_calendar_url }}"
                    target="_blank"
                    rel="noopener noreferrer">
-                    + Google Calendar
+                    Google Calendar
                 </a>
                 <a class="apda-sched-btn" href="{{ ics_url }}">
                     Download .ics
                 </a>
                 {% if can_manage %}
-                    <a class="apda-sched-btn apda-sched-btn-manage" href="{{ manage_url }}">
+                    <a class="apda-sched-btn" href="{{ manage_url }}">
                         Edit Schedule
                     </a>
                 {% endif %}
                 <ul class="nav nav-pills mb-0">
                     <li class="nav-item dropdown">
-                        <a class="nav-link dropdown-toggle active"
+                        <a class="nav-link dropdown-toggle active apda-sched-season-toggle"
                            data-ui-dropdown
                            href="#"
                            role="button"
@@ -481,11 +519,11 @@ body.dark-mode .apda-pill-results { background: rgba(59, 130, 246, 0.22); color:
 
         {% if active_tags %}
             <div class="apda-sched-filters" role="group" aria-label="Filter schedule by format">
-                <span class="apda-sched-filter-label">Filter:</span>
+                <span class="apda-sched-filter-label">Filter</span>
                 <button type="button" class="apda-sched-filter is-active" data-sched-filter="all">All</button>
                 {% for tag in active_tags %}
                     <button type="button"
-                            class="apda-sched-filter apda-pill-{{ tag.slug }}"
+                            class="apda-sched-filter"
                             data-sched-filter="{{ tag.slug }}">{{ tag.label }}</button>
                 {% endfor %}
             </div>
@@ -533,10 +571,13 @@ body.dark-mode .apda-pill-results { background: rgba(59, 130, 246, 0.22); color:
                                                         <span class="apda-sched-pill apda-pill-{{ tag.slug }}">{{ tag.label }}</span>
                                                     {% endfor %}
                                                     {% if item.has_results %}
-                                                        <span class="apda-sched-pill apda-pill-results">Results · {{ item.num_teams }} teams</span>
+                                                        <span class="apda-sched-teams">{{ item.num_teams }} teams</span>
+                                                    {% endif %}
+                                                    {% if item.has_results and item.secondary_invite_url %}
+                                                        <span class="apda-sched-sep" aria-hidden="true">·</span>
                                                     {% endif %}
                                                     {% if item.secondary_invite_url %}
-                                                        <a class="apda-sched-invite-btn"
+                                                        <a class="apda-sched-invite-link"
                                                            href="{{ item.secondary_invite_url }}"
                                                            target="_blank"
                                                            rel="noopener noreferrer">Invite &#8599;</a>
