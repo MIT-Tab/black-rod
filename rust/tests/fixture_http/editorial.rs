@@ -242,6 +242,108 @@ async fn schedule_api_and_page_agree_on_grouping_and_use_season_specific_award_n
 }
 
 #[tokio::test]
+async fn unified_schedule_redirect_ics_and_staff_manage_flow() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    support::create_user(&pool, "schedule-viewer").await;
+    let app = support::router(pool);
+
+    // 1. Legacy /schedule and /schedule/ redirect permanently to /core/schedules/ preserving query.
+    let (status, headers, _) = support::send(&app, "GET", "/schedule/?season=2025", &[], "").await;
+    assert_eq!(status, StatusCode::MOVED_PERMANENTLY);
+    assert_eq!(headers[header::LOCATION], "/core/schedules/?season=2025");
+
+    // 2. Manage page redirects anonymous users to login and rejects non-staff with 403.
+    let (anon_status, anon_headers, _) =
+        support::send(&app, "GET", "/core/schedules/manage/", &[], "").await;
+    assert_eq!(anon_status, StatusCode::FOUND);
+    assert!(
+        anon_headers[header::LOCATION]
+            .to_str()
+            .unwrap()
+            .starts_with("/auth/login")
+    );
+
+    let (viewer, _) = Browser::signin_as(&app, "schedule-viewer", false, "/").await;
+    let (forbidden_status, _, _) = viewer.get(&app, "/core/schedules/manage/").await;
+    assert_eq!(forbidden_status, StatusCode::FORBIDDEN);
+
+    // 3. Staff can create a tournament entry with invite URL + tags and a weekend APDA Meeting.
+    let (staff, _) = Browser::signin(&app, false, "/").await;
+    let (manage_status, _, manage_html) =
+        staff.get(&app, "/core/schedules/manage/?season=2026").await;
+    assert_eq!(manage_status, StatusCode::OK);
+    assert!(manage_html.contains("Manage Schedule"));
+
+    let (post_status, post_headers, _) = staff
+        .submit(
+            &app,
+            "/core/schedules/manage/?season=2026",
+            &[
+                ("action", "create"),
+                ("season", "2026"),
+                ("name", "Columbia University"),
+                ("start_date", "2027-02-05"),
+                ("end_date", "2027-02-06"),
+                ("entry_kind", "tournament"),
+                ("invite_url", "https://www.facebook.com/events/columbia"),
+                ("tags", "Open, Motions"),
+                ("sort_order", "1"),
+            ],
+        )
+        .await;
+    assert_eq!(post_status, StatusCode::SEE_OTHER);
+    assert_eq!(
+        post_headers[header::LOCATION],
+        "/core/schedules/manage/?season=2026&saved=added"
+    );
+
+    let (meeting_status, _, _) = staff
+        .submit(
+            &app,
+            "/core/schedules/manage/?season=2026",
+            &[
+                ("action", "create"),
+                ("season", "2026"),
+                ("name", "APDA Meeting"),
+                ("start_date", "2027-02-05"),
+                ("end_date", "2027-02-06"),
+                ("entry_kind", "weekend_event"),
+                ("sort_order", "0"),
+            ],
+        )
+        .await;
+    assert_eq!(meeting_status, StatusCode::SEE_OTHER);
+
+    // 4. Unified schedule HTML and .ics feed both render the new tournament and meeting.
+    let (sched_status, _, sched_html) =
+        support::send(&app, "GET", "/core/schedules/?season=2026", &[], "").await;
+    assert_eq!(sched_status, StatusCode::OK);
+    let doc = Html::parse_document(&sched_html);
+    let hrefs: Vec<&str> = doc
+        .select(&Selector::parse("a[href]").unwrap())
+        .filter_map(|el| el.attr("href"))
+        .collect();
+    assert!(sched_html.contains("Columbia University"));
+    assert!(hrefs.contains(&"https://www.facebook.com/events/columbia"));
+    assert!(sched_html.contains("APDA Meeting"));
+    assert!(hrefs.contains(&"/core/schedules/apda.ics?season=2026"));
+
+    let (ics_status, ics_headers, ics_body) =
+        support::send(&app, "GET", "/core/schedules/apda.ics?season=2026", &[], "").await;
+    assert_eq!(ics_status, StatusCode::OK);
+    assert!(
+        ics_headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .starts_with("text/calendar")
+    );
+    assert!(ics_body.contains("BEGIN:VCALENDAR\r\n"));
+    assert!(ics_body.contains("SUMMARY:Columbia University\r\n"));
+    assert!(ics_body.contains("SUMMARY:APDA Meeting\r\n"));
+}
+
+#[tokio::test]
 async fn tournament_directory_filters_reviewed_results_and_sorts_by_field_size() {
     let (_directory, pool) = support::empty_sqlite().await;
     let campus = school(&pool, "Directory University").await;

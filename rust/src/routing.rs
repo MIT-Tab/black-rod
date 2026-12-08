@@ -313,7 +313,14 @@ pub fn app(state: AppState) -> Router {
             "/immaculate-grid/leaderboard/{player}/",
             get(immaculate::player_board),
         )
+        .route("/schedule", get(schedule::redirect_schedule))
+        .route("/schedule/", get(schedule::redirect_schedule))
         .route("/core/schedules/", get(schedule::page))
+        .route("/core/schedules/apda.ics", get(schedule::ics))
+        .route(
+            "/core/schedules/manage/",
+            get(schedule::manage_page).post(schedule::manage_submit),
+        )
         .route("/core/schools/autocomplete", get(autocomplete::endpoint))
         .route(
             "/core/schools/autocomplete/claim",

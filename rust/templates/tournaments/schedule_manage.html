@@ -1,0 +1,249 @@
+{% extends "base/base.html" %}
+{% block title %}Edit Schedule {{ season_display }} · APDA Results{% endblock title %}
+{% block extra_head %}
+<style>
+.apda-sm-wrap {
+    max-width: 1200px;
+    margin: 1.5rem auto 2.5rem;
+}
+.apda-sm-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+.apda-sm-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
+    gap: 0.75rem;
+}
+.apda-sm-grid .apda-sm-wide {
+    grid-column: span 2;
+}
+.apda-sm-table input[type="text"],
+.apda-sm-table input[type="url"],
+.apda-sm-table input[type="date"],
+.apda-sm-table input[type="number"],
+.apda-sm-table select {
+    width: 100%;
+    min-width: 110px;
+}
+.apda-sm-chip {
+    display: inline-block;
+    font-size: 0.72rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    border: 1px solid rgba(100, 116, 139, 0.35);
+    margin: 0.1rem;
+    cursor: pointer;
+    background: transparent;
+    color: inherit;
+}
+@media (max-width: 720px) {
+    .apda-sm-grid .apda-sm-wide {
+        grid-column: span 1;
+    }
+}
+</style>
+{% endblock extra_head %}
+
+{% block content %}
+<div class="apda-sm-wrap">
+    <div class="card shadow-sm mb-4">
+        <div class="card-body">
+            <div class="apda-sm-head">
+                <div>
+                    <h3 class="mb-1">Manage Schedule · {{ season_display }}</h3>
+                    <p class="text-muted mb-0">Add tournaments, drop in invite links, tag formats, or post APDA Meeting / Elections weekends.</p>
+                </div>
+                <div class="d-flex flex-wrap align-items-center" style="gap: 0.5rem;">
+                    <a class="btn btn-outline-secondary btn-sm" href="{{ schedule_url }}">&larr; Back to Schedule</a>
+                    <ul class="nav nav-pills mb-0">
+                        <li class="nav-item dropdown">
+                            <a class="nav-link dropdown-toggle active py-1 px-3"
+                               data-ui-dropdown
+                               href="#"
+                               role="button"
+                               aria-haspopup="true"
+                               aria-expanded="false">{{ season_display }}</a>
+                            <div class="dropdown-menu dropdown-menu-right" style="max-height: 320px; overflow-y: auto;">
+                                {% for season in seasons %}
+                                    <a class="dropdown-item {% if season.0 == current_season %}active{% endif %}"
+                                       href="/core/schedules/manage/?season={{ season.0 }}">{{ season.1 }}</a>
+                                {% endfor %}
+                            </div>
+                        </li>
+                    </ul>
+                </div>
+            </div>
+
+            {% if notice %}
+                <div class="alert alert-success py-2">{{ notice }}</div>
+            {% endif %}
+            {% if error %}
+                <div class="alert alert-danger py-2">{{ error }}</div>
+            {% endif %}
+
+            <h5 class="mt-3 mb-2">Add Schedule Entry</h5>
+            <form method="post" action="/core/schedules/manage/?season={{ current_season }}">
+                <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">
+                <input type="hidden" name="action" value="create">
+                <input type="hidden" name="season" value="{{ current_season }}">
+                <div class="apda-sm-grid">
+                    <div class="apda-sm-wide">
+                        <label class="small font-weight-bold mb-1" for="add-name">Tournament / Event Name</label>
+                        <input id="add-name" class="form-control form-control-sm" type="text" name="name" required maxlength="200" placeholder="e.g. Columbia University or APDA Meeting">
+                    </div>
+                    <div>
+                        <label class="small font-weight-bold mb-1" for="add-start">Start Date</label>
+                        <input id="add-start" class="form-control form-control-sm" type="date" name="start_date" required>
+                    </div>
+                    <div>
+                        <label class="small font-weight-bold mb-1" for="add-end">End Date (optional)</label>
+                        <input id="add-end" class="form-control form-control-sm" type="date" name="end_date">
+                    </div>
+                    <div>
+                        <label class="small font-weight-bold mb-1" for="add-kind">Type</label>
+                        <select id="add-kind" class="form-control form-control-sm" name="entry_kind">
+                            <option value="tournament">Sanctioned Tournament</option>
+                            <option value="non_sanctioned">Non-Sanctioned (Italic)</option>
+                            <option value="weekend_event">Weekend Event (Meeting / Elections)</option>
+                        </select>
+                    </div>
+                    <div class="apda-sm-wide">
+                        <label class="small font-weight-bold mb-1" for="add-invite">Invite URL (Facebook / Registration)</label>
+                        <input id="add-invite" class="form-control form-control-sm" type="url" name="invite_url" maxlength="500" placeholder="https://www.facebook.com/events/...">
+                    </div>
+                    <div class="apda-sm-wide">
+                        <label class="small font-weight-bold mb-1" for="add-tags">Tags (comma-separated)</label>
+                        <input id="add-tags" class="form-control form-control-sm" type="text" name="tags" maxlength="200" placeholder="Open, Motions">
+                        <div class="mt-1">
+                            {% for tag in known_tags %}
+                                <button type="button" class="apda-sm-chip" data-append-tag="{{ tag.0 }}" data-target="add-tags">+ {{ tag.0 }}</button>
+                            {% endfor %}
+                        </div>
+                    </div>
+                    <div>
+                        <label class="small font-weight-bold mb-1" for="add-tid">Link Results Tournament</label>
+                        <select id="add-tid" class="form-control form-control-sm" name="tournament_id">
+                            <option value="">Auto-match by date &amp; name</option>
+                            {% for t in tournament_options %}
+                                <option value="{{ t.id }}">{{ t.date }} · {{ t.name }}</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+                    <div>
+                        <label class="small font-weight-bold mb-1" for="add-note">Date Note (optional)</label>
+                        <input id="add-note" class="form-control form-control-sm" type="text" name="date_note" maxlength="64" placeholder="e.g. (16–17th)">
+                    </div>
+                    <div>
+                        <label class="small font-weight-bold mb-1" for="add-label">Custom Date Label (optional)</label>
+                        <input id="add-label" class="form-control form-control-sm" type="text" name="date_label" maxlength="40" placeholder="e.g. Dec 27 – Jan 4">
+                    </div>
+                    <div>
+                        <label class="small font-weight-bold mb-1" for="add-order">Sort Order</label>
+                        <input id="add-order" class="form-control form-control-sm" type="number" name="sort_order" value="0">
+                    </div>
+                </div>
+                <div class="mt-3">
+                    <button type="submit" class="btn btn-primary btn-sm">Add Entry</button>
+                </div>
+            </form>
+        </div>
+    </div>
+
+    <div class="card shadow-sm">
+        <div class="card-body">
+            <h5 class="mb-3">Scheduled Entries ({{ entries|length }})</h5>
+            {% if entries %}
+                <div class="table-responsive">
+                    <table class="table table-sm table-bordered apda-sm-table mb-0">
+                        <thead>
+                            <tr>
+                                <th>Dates</th>
+                                <th>Name &amp; Type</th>
+                                <th>Invite URL</th>
+                                <th>Tags &amp; Notes</th>
+                                <th>Results Link</th>
+                                <th>Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for e in entries %}
+                                <tr>
+                                    <td>
+                                        <form id="edit-{{ e.id }}" method="post" action="/core/schedules/manage/?season={{ current_season }}">
+                                            <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">
+                                            <input type="hidden" name="action" value="update">
+                                            <input type="hidden" name="id" value="{{ e.id }}">
+                                            <input type="hidden" name="season" value="{{ current_season }}">
+                                            <input type="hidden" name="sort_order" value="{{ e.sort_order }}">
+                                            <input type="hidden" name="date_label" value="{{ e.date_label }}">
+                                        </form>
+                                        <input form="edit-{{ e.id }}" class="form-control form-control-sm mb-1" type="date" name="start_date" value="{{ e.start_date }}" required>
+                                        <input form="edit-{{ e.id }}" class="form-control form-control-sm" type="date" name="end_date" value="{{ e.end_date }}" title="End date">
+                                    </td>
+                                    <td>
+                                        <input form="edit-{{ e.id }}" class="form-control form-control-sm mb-1" type="text" name="name" value="{{ e.name }}" required maxlength="200">
+                                        <select form="edit-{{ e.id }}" class="form-control form-control-sm" name="entry_kind">
+                                            <option value="tournament" {% if e.entry_kind == "tournament" %}selected{% endif %}>Tournament</option>
+                                            <option value="non_sanctioned" {% if e.entry_kind == "non_sanctioned" %}selected{% endif %}>Non-Sanctioned</option>
+                                            <option value="weekend_event" {% if e.entry_kind == "weekend_event" %}selected{% endif %}>Weekend Event</option>
+                                        </select>
+                                    </td>
+                                    <td>
+                                        <input form="edit-{{ e.id }}" class="form-control form-control-sm" type="url" name="invite_url" value="{{ e.invite_url }}" placeholder="https://..." maxlength="500">
+                                    </td>
+                                    <td>
+                                        <input form="edit-{{ e.id }}" class="form-control form-control-sm mb-1" type="text" name="tags" value="{{ e.tags }}" placeholder="Open, Motions" maxlength="200">
+                                        <input form="edit-{{ e.id }}" class="form-control form-control-sm" type="text" name="date_note" value="{{ e.date_note }}" placeholder="Date note" maxlength="64">
+                                    </td>
+                                    <td>
+                                        <select form="edit-{{ e.id }}" class="form-control form-control-sm" name="tournament_id">
+                                            <option value="">Auto</option>
+                                            {% for t in tournament_options %}
+                                                <option value="{{ t.id }}" {% if e.tournament_id == t.id %}selected{% endif %}>{{ t.date }} · {{ t.name }}</option>
+                                            {% endfor %}
+                                        </select>
+                                    </td>
+                                    <td class="text-nowrap">
+                                        <button form="edit-{{ e.id }}" type="submit" class="btn btn-sm btn-primary mb-1">Save</button>
+                                        <form method="post" action="/core/schedules/manage/?season={{ current_season }}" style="display:inline;">
+                                            <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">
+                                            <input type="hidden" name="action" value="delete">
+                                            <input type="hidden" name="id" value="{{ e.id }}">
+                                            <input type="hidden" name="season" value="{{ current_season }}">
+                                            <button type="submit" class="btn btn-sm btn-outline-danger mb-1">Delete</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
+            {% else %}
+                <p class="text-muted mb-0">No custom schedule entries for {{ season_display }}. Historical tournaments from results are still shown automatically on the schedule page.</p>
+            {% endif %}
+        </div>
+    </div>
+</div>
+
+<script>
+(function () {
+    document.querySelectorAll('[data-append-tag]').forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            var input = document.getElementById(btn.getAttribute('data-target'));
+            if (!input) return;
+            var tag = btn.getAttribute('data-append-tag');
+            var existing = input.value.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+            if (existing.indexOf(tag) === -1) {
+                existing.push(tag);
+                input.value = existing.join(', ');
+            }
+        });
+    });
+})();
+</script>
+{% endblock content %}

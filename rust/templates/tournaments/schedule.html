@@ -1,14 +1,464 @@
 {% extends "base/base.html" %}
-{% load tags humanize %}
-{% block content %}
+{% block title %}Schedule {{ season_display }} · APDA Results{% endblock title %}
+{% block extra_head %}
+<style>
+.apda-sched-card {
+    max-width: 1120px;
+    margin: 1.5rem auto 2.5rem;
+    border-radius: 14px;
+    overflow: hidden;
+}
+.apda-sched-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem 1rem;
+    padding-bottom: 1rem;
+    margin-bottom: 1rem;
+    border-bottom: 1px solid var(--apda-border, rgba(15, 23, 42, 0.12));
+}
+.apda-sched-title-wrap {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+}
+.apda-sched-title {
+    margin: 0;
+    font-size: 1.55rem;
+    font-weight: 700;
+    letter-spacing: -0.015em;
+}
+.apda-sched-sub {
+    margin: 0;
+    font-size: 0.88rem;
+    color: var(--apda-muted, #64748b);
+}
+.apda-sched-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem;
+}
+.apda-sched-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.4rem;
+    padding: 0.42rem 0.8rem;
+    border-radius: 8px;
+    font-size: 0.84rem;
+    font-weight: 600;
+    text-decoration: none;
+    line-height: 1.25;
+    border: 1px solid var(--apda-border, rgba(15, 23, 42, 0.16));
+    background: var(--apda-surface-alt, #f8fafc);
+    color: inherit;
+    transition: background-color 0.14s ease, border-color 0.14s ease, transform 0.1s ease;
+}
+.apda-sched-btn:hover {
+    text-decoration: none;
+    background: var(--apda-hover, rgba(37, 99, 235, 0.08));
+    border-color: rgba(37, 99, 235, 0.35);
+    color: inherit;
+}
+.apda-sched-btn-primary {
+    background: #1d4ed8;
+    border-color: #1d4ed8;
+    color: #ffffff;
+}
+.apda-sched-btn-primary:hover {
+    background: #1e40af;
+    border-color: #1e40af;
+    color: #ffffff;
+}
+.apda-sched-btn-manage {
+    background: #0f766e;
+    border-color: #0f766e;
+    color: #ffffff;
+}
+.apda-sched-btn-manage:hover {
+    background: #115e59;
+    border-color: #115e59;
+    color: #ffffff;
+}
+.apda-sched-filters {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.4rem;
+    margin-bottom: 1.1rem;
+}
+.apda-sched-filter-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    color: var(--apda-muted, #64748b);
+    margin-right: 0.25rem;
+}
+.apda-sched-filter {
+    border: 1px solid transparent;
+    border-radius: 999px;
+    padding: 0.2rem 0.65rem;
+    font-size: 0.78rem;
+    font-weight: 600;
+    cursor: pointer;
+    background: var(--apda-surface-alt, #f1f5f9);
+    color: var(--apda-text, #1e293b);
+    transition: opacity 0.12s ease, box-shadow 0.12s ease, transform 0.1s ease;
+}
+.apda-sched-filter:hover {
+    opacity: 0.92;
+}
+.apda-sched-filter.is-active {
+    box-shadow: 0 0 0 2px #2563eb;
+}
+.apda-sched-month {
+    font-size: 1.05rem;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    margin: 1.35rem 0 0.5rem;
+    padding-bottom: 0.3rem;
+    border-bottom: 2px solid rgba(37, 99, 235, 0.25);
+    color: inherit;
+}
+.apda-sched-month.is-hidden,
+.apda-sched-table.is-hidden,
+.apda-sched-row.is-hidden,
+.apda-sched-item.is-hidden {
+    display: none;
+}
+.apda-sched-table {
+    width: 100%;
+    border-collapse: separate;
+    border-spacing: 0;
+    margin-bottom: 0.75rem;
+    border-radius: 10px;
+    overflow: hidden;
+    border: 1px solid rgba(15, 23, 42, 0.12);
+}
+.apda-sched-table tbody tr {
+    background: #ffffff;
+}
+.apda-sched-table tbody tr:nth-child(odd) {
+    background: #e8f1fa;
+}
+.apda-sched-table tbody tr:hover {
+    background: #dceaf8;
+}
+.apda-sched-table td {
+    padding: 0.7rem 0.9rem;
+    vertical-align: top;
+    border-top: 1px solid rgba(15, 23, 42, 0.08);
+    border-left: none;
+    border-right: none;
+    border-bottom: none;
+}
+.apda-sched-table tbody tr:first-child td {
+    border-top: none;
+}
+.apda-sched-date {
+    width: 165px;
+    min-width: 145px;
+    font-weight: 700;
+    font-size: 0.92rem;
+    white-space: nowrap;
+    border-right: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+.apda-sched-weekend-events {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.28rem;
+    margin-top: 0.4rem;
+}
+.apda-sched-meeting {
+    display: inline-block;
+    font-size: 0.72rem;
+    font-weight: 700;
+    line-height: 1.2;
+    padding: 0.18rem 0.5rem;
+    border-radius: 6px;
+    background: #1e3a5f;
+    color: #ffffff;
+    white-space: normal;
+}
+.apda-sched-events {
+    padding: 0.45rem 0.9rem !important;
+}
+.apda-sched-item {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.35rem 0.75rem;
+    padding: 0.34rem 0;
+}
+.apda-sched-item + .apda-sched-item {
+    border-top: 1px dashed rgba(15, 23, 42, 0.12);
+}
+.apda-sched-item-main {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem;
+    font-size: 0.96rem;
+    line-height: 1.35;
+}
+.apda-sched-link {
+    font-weight: 600;
+    color: #0f4c81;
+    text-decoration: none;
+}
+.apda-sched-link:hover {
+    text-decoration: underline;
+    color: #1d4ed8;
+}
+.apda-sched-plain {
+    font-weight: 600;
+}
+.apda-sched-note {
+    font-size: 0.82rem;
+    color: var(--apda-muted, #64748b);
+    font-weight: 500;
+}
+.apda-sched-meta {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.32rem;
+}
+.apda-sched-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.14rem 0.52rem;
+    border-radius: 999px;
+    font-size: 0.73rem;
+    font-weight: 700;
+    line-height: 1.25;
+    letter-spacing: 0.01em;
+    white-space: nowrap;
+}
+.apda-pill-open { background: #e8f5e9; color: #1b5e20; }
+.apda-pill-semi-open { background: #fef3c7; color: #92400e; }
+.apda-pill-novice { background: #e0f2fe; color: #075985; }
+.apda-pill-proams { background: #f3e8ff; color: #6b21a8; }
+.apda-pill-online { background: #e6f4f1; color: #0f5c52; }
+.apda-pill-motions { background: #eef2ff; color: #3730a3; }
+.apda-pill-wgm { background: #fce7f3; color: #9d174d; }
+.apda-pill-bipoc { background: #ffedd5; color: #9a3412; }
+.apda-pill-bp { background: #e2e8f0; color: #334155; }
+.apda-pill-nationals { background: #fee2e2; color: #991b1b; }
+.apda-pill-custom { background: #f1f5f9; color: #334155; }
+.apda-pill-results {
+    background: rgba(29, 78, 216, 0.1);
+    color: #1d4ed8;
+}
+.apda-sched-invite-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.2rem;
+    padding: 0.12rem 0.5rem;
+    border-radius: 999px;
+    font-size: 0.73rem;
+    font-weight: 600;
+    text-decoration: none;
+    border: 1px solid rgba(15, 76, 129, 0.28);
+    color: #0f4c81;
+    background: rgba(255, 255, 255, 0.75);
+}
+.apda-sched-invite-btn:hover {
+    text-decoration: none;
+    background: #0f4c81;
+    color: #ffffff;
+}
+.apda-sched-footer {
+    margin-top: 1.25rem;
+    padding-top: 0.85rem;
+    border-top: 1px solid var(--apda-border, rgba(15, 23, 42, 0.12));
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.5rem 1rem;
+    font-size: 0.84rem;
+    color: var(--apda-muted, #64748b);
+}
+.apda-sched-empty {
+    padding: 2rem 1rem;
+    text-align: center;
+    color: var(--apda-muted, #64748b);
+}
+.apda-sched-dropdown-menu {
+    max-height: 320px;
+    overflow-y: auto;
+}
 
-    <div class="shadow-lg rounded-l8 card m-lg-5 mt-2 m-1">
-        <div class="card-body">
-            <h3 class="card-title">
-                Schedule for {{ season_display }}
-                <ul class="nav nav-pills float-right">
+/* Dark theme overrides */
+html[data-theme="dark"] .apda-sched-table,
+body.dark-mode .apda-sched-table {
+    border-color: rgba(148, 163, 184, 0.22);
+}
+html[data-theme="dark"] .apda-sched-table tbody tr,
+body.dark-mode .apda-sched-table tbody tr {
+    background: #19212c;
+}
+html[data-theme="dark"] .apda-sched-table tbody tr:nth-child(odd),
+body.dark-mode .apda-sched-table tbody tr:nth-child(odd) {
+    background: #16273a;
+}
+html[data-theme="dark"] .apda-sched-table tbody tr:hover,
+body.dark-mode .apda-sched-table tbody tr:hover {
+    background: #1e3249;
+}
+html[data-theme="dark"] .apda-sched-table td,
+body.dark-mode .apda-sched-table td {
+    border-top-color: rgba(148, 163, 184, 0.14);
+}
+html[data-theme="dark"] .apda-sched-date,
+body.dark-mode .apda-sched-date {
+    border-right-color: rgba(148, 163, 184, 0.14) !important;
+}
+html[data-theme="dark"] .apda-sched-item + .apda-sched-item,
+body.dark-mode .apda-sched-item + .apda-sched-item {
+    border-top-color: rgba(148, 163, 184, 0.16);
+}
+html[data-theme="dark"] .apda-sched-link,
+body.dark-mode .apda-sched-link {
+    color: #93c5fd;
+}
+html[data-theme="dark"] .apda-sched-link:hover,
+body.dark-mode .apda-sched-link:hover {
+    color: #bfdbfe;
+}
+html[data-theme="dark"] .apda-sched-meeting,
+body.dark-mode .apda-sched-meeting {
+    background: #2563eb;
+    color: #f8fafc;
+}
+html[data-theme="dark"] .apda-sched-btn,
+body.dark-mode .apda-sched-btn {
+    background: rgba(30, 41, 59, 0.85);
+    border-color: rgba(148, 163, 184, 0.26);
+    color: #e2e8f0;
+}
+html[data-theme="dark"] .apda-sched-btn-primary,
+body.dark-mode .apda-sched-btn-primary {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #ffffff;
+}
+html[data-theme="dark"] .apda-sched-btn-manage,
+body.dark-mode .apda-sched-btn-manage {
+    background: #0d9488;
+    border-color: #0d9488;
+    color: #ffffff;
+}
+html[data-theme="dark"] .apda-sched-filter,
+body.dark-mode .apda-sched-filter {
+    background: rgba(30, 41, 59, 0.9);
+    color: #e2e8f0;
+}
+html[data-theme="dark"] .apda-sched-invite-btn,
+body.dark-mode .apda-sched-invite-btn {
+    background: rgba(15, 23, 42, 0.5);
+    border-color: rgba(147, 197, 253, 0.35);
+    color: #93c5fd;
+}
+html[data-theme="dark"] .apda-sched-invite-btn:hover,
+body.dark-mode .apda-sched-invite-btn:hover {
+    background: #2563eb;
+    border-color: #2563eb;
+    color: #ffffff;
+}
+html[data-theme="dark"] .apda-pill-open,
+body.dark-mode .apda-pill-open { background: rgba(34, 197, 94, 0.2); color: #86efac; }
+html[data-theme="dark"] .apda-pill-semi-open,
+body.dark-mode .apda-pill-semi-open { background: rgba(245, 158, 11, 0.22); color: #fcd34d; }
+html[data-theme="dark"] .apda-pill-novice,
+body.dark-mode .apda-pill-novice { background: rgba(14, 165, 233, 0.22); color: #7dd3fc; }
+html[data-theme="dark"] .apda-pill-proams,
+body.dark-mode .apda-pill-proams { background: rgba(168, 85, 247, 0.24); color: #d8b4fe; }
+html[data-theme="dark"] .apda-pill-online,
+body.dark-mode .apda-pill-online { background: rgba(20, 184, 166, 0.22); color: #5eead4; }
+html[data-theme="dark"] .apda-pill-motions,
+body.dark-mode .apda-pill-motions { background: rgba(99, 102, 241, 0.24); color: #c7d2fe; }
+html[data-theme="dark"] .apda-pill-wgm,
+body.dark-mode .apda-pill-wgm { background: rgba(236, 72, 153, 0.24); color: #f9a8d4; }
+html[data-theme="dark"] .apda-pill-bipoc,
+body.dark-mode .apda-pill-bipoc { background: rgba(249, 115, 22, 0.24); color: #fdba74; }
+html[data-theme="dark"] .apda-pill-bp,
+body.dark-mode .apda-pill-bp { background: rgba(148, 163, 184, 0.24); color: #cbd5e1; }
+html[data-theme="dark"] .apda-pill-nationals,
+body.dark-mode .apda-pill-nationals { background: rgba(239, 68, 68, 0.26); color: #fca5a5; }
+html[data-theme="dark"] .apda-pill-custom,
+body.dark-mode .apda-pill-custom { background: rgba(148, 163, 184, 0.2); color: #e2e8f0; }
+html[data-theme="dark"] .apda-pill-results,
+body.dark-mode .apda-pill-results { background: rgba(59, 130, 246, 0.22); color: #93c5fd; }
+
+@media (max-width: 680px) {
+    .apda-sched-card {
+        margin: 0.75rem 0.25rem 1.75rem;
+    }
+    .apda-sched-table,
+    .apda-sched-table tbody,
+    .apda-sched-table tr,
+    .apda-sched-table td {
+        display: block;
+        width: 100%;
+    }
+    .apda-sched-date {
+        width: 100%;
+        min-width: 0;
+        border-right: none !important;
+        padding-bottom: 0.35rem;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.45rem;
+    }
+    .apda-sched-weekend-events {
+        flex-direction: row;
+        flex-wrap: wrap;
+        margin-top: 0;
+    }
+    .apda-sched-events {
+        padding-top: 0.15rem !important;
+        padding-bottom: 0.65rem !important;
+    }
+}
+</style>
+{% endblock extra_head %}
+
+{% block content %}
+<div class="shadow-lg rounded-l8 card apda-sched-card">
+    <div class="card-body">
+        <div class="apda-sched-header">
+            <div class="apda-sched-title-wrap">
+                <h3 class="apda-sched-title">APDA Schedule {{ season_display }}</h3>
+                <p class="apda-sched-sub">
+                    {{ total_tournaments }} tournament{% if total_tournaments != 1 %}s{% endif %}
+                    {% if has_non_sanctioned %} · <em>Italicized</em> events are non-sanctioned{% endif %}
+                </p>
+            </div>
+            <div class="apda-sched-actions">
+                <a class="apda-sched-btn apda-sched-btn-primary"
+                   href="{{ google_calendar_url }}"
+                   target="_blank"
+                   rel="noopener noreferrer">
+                    + Google Calendar
+                </a>
+                <a class="apda-sched-btn" href="{{ ics_url }}">
+                    Download .ics
+                </a>
+                {% if can_manage %}
+                    <a class="apda-sched-btn apda-sched-btn-manage" href="{{ manage_url }}">
+                        Edit Schedule
+                    </a>
+                {% endif %}
+                <ul class="nav nav-pills mb-0">
                     <li class="nav-item dropdown">
-                        <a class="nav-link dropdown-toggle active float-right"
+                        <a class="nav-link dropdown-toggle active"
                            data-ui-dropdown
                            href="#"
                            role="button"
@@ -18,7 +468,7 @@
                                 {% if season.0 == current_season %}{{ season.1 }}{% endif %}
                             {% endfor %}
                         </a>
-                        <div class="dropdown-menu dropdown-menu-right">
+                        <div class="dropdown-menu dropdown-menu-right apda-sched-dropdown-menu">
                             {% for season in seasons %}
                                 <a class="dropdown-item {% if season.0 == current_season %}active{% endif %}"
                                    href="{{ request.path }}?season={{ season.0 }}">{{ season.1 }}</a>
@@ -26,27 +476,138 @@
                         </div>
                     </li>
                 </ul>
-            </h3>
+            </div>
+        </div>
+
+        {% if active_tags %}
+            <div class="apda-sched-filters" role="group" aria-label="Filter schedule by format">
+                <span class="apda-sched-filter-label">Filter:</span>
+                <button type="button" class="apda-sched-filter is-active" data-sched-filter="all">All</button>
+                {% for tag in active_tags %}
+                    <button type="button"
+                            class="apda-sched-filter apda-pill-{{ tag.slug }}"
+                            data-sched-filter="{{ tag.slug }}">{{ tag.label }}</button>
+                {% endfor %}
+            </div>
+        {% endif %}
+
+        {% if tournaments %}
             {% for month in tournaments %}
-                <h6>{{ month.display }}</h6>
-                <table class="table table-bordered table-striped table-hover">
-                    {% for week in month.weeks %}
-                        <tr>
-                            <td width="12%">{{ week.date|ordinal }} - {{ week.one_more|ordinal }}</td>
-                            {% for tournament in week.tournaments %}
-                                <td width="22%">
-                                    <a href="{{ tournament.get_absolute_url }}">{{ tournament.name }}</a>
+                <h6 class="apda-sched-month" data-sched-month="{{ month.year }}-{{ month.month }}">{{ month.display }}</h6>
+                <table class="table table-bordered apda-sched-table" data-sched-month-table="{{ month.year }}-{{ month.month }}">
+                    <tbody>
+                        {% for week in month.weeks %}
+                            <tr class="apda-sched-row">
+                                <td class="apda-sched-date">
+                                    <span>{{ week.date_label }}</span>
+                                    {% if week.weekend_events %}
+                                        <div class="apda-sched-weekend-events">
+                                            {% for ev in week.weekend_events %}
+                                                <span class="apda-sched-meeting">{{ ev }}</span>
+                                            {% endfor %}
+                                        </div>
+                                    {% endif %}
                                 </td>
-                                {% if forloop.last %}
-                                    {% for i in forloop.counter|range_filter:3 %}
-                                        <td width="22%"></td>
+                                <td class="apda-sched-events">
+                                    {% for item in week.tournaments %}
+                                        <div class="apda-sched-item" data-tags="{{ item.tag_slugs }}">
+                                            <div class="apda-sched-item-main">
+                                                {% if item.primary_url %}
+                                                    {% if item.is_non_sanctioned %}<em>{% endif %}
+                                                    <a class="apda-sched-link"
+                                                       href="{{ item.primary_url }}"
+                                                       {% if item.primary_external %}target="_blank" rel="noopener noreferrer"{% endif %}>{{ item.name }}</a>
+                                                    {% if item.is_non_sanctioned %}</em>{% endif %}
+                                                {% else %}
+                                                    {% if item.is_non_sanctioned %}<em>{% endif %}
+                                                    <span class="apda-sched-plain">{{ item.name }}</span>
+                                                    {% if item.is_non_sanctioned %}</em>{% endif %}
+                                                {% endif %}
+                                                {% if item.date_note %}
+                                                    <span class="apda-sched-note">{{ item.date_note }}</span>
+                                                {% endif %}
+                                            </div>
+                                            {% if item.tags or item.has_results or item.secondary_invite_url %}
+                                                <div class="apda-sched-meta">
+                                                    {% for tag in item.tags %}
+                                                        <span class="apda-sched-pill apda-pill-{{ tag.slug }}">{{ tag.label }}</span>
+                                                    {% endfor %}
+                                                    {% if item.has_results %}
+                                                        <span class="apda-sched-pill apda-pill-results">Results · {{ item.num_teams }} teams</span>
+                                                    {% endif %}
+                                                    {% if item.secondary_invite_url %}
+                                                        <a class="apda-sched-invite-btn"
+                                                           href="{{ item.secondary_invite_url }}"
+                                                           target="_blank"
+                                                           rel="noopener noreferrer">Invite &#8599;</a>
+                                                    {% endif %}
+                                                </div>
+                                            {% endif %}
+                                        </div>
                                     {% endfor %}
-                                {% endif %}
-                            {% endfor %}
-                        </tr>
-                    {% endfor %}
+                                </td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
                 </table>
             {% endfor %}
+        {% else %}
+            <div class="apda-sched-empty">
+                No tournaments recorded for the {{ season_display }} season yet.
+            </div>
+        {% endif %}
+
+        <div class="apda-sched-footer">
+            <span>
+                Subscribe via <a href="{{ google_calendar_url }}" target="_blank" rel="noopener noreferrer">Google Calendar</a>
+                or <a href="{{ ics_url }}">iCalendar (.ics)</a>.
+            </span>
+            {% if sheet_url %}
+                <a href="{{ sheet_url }}" target="_blank" rel="noopener noreferrer">
+                    View {{ season_display }} schedule spreadsheet &#8599;
+                </a>
+            {% endif %}
         </div>
     </div>
+</div>
+
+{% if active_tags %}
+<script>
+(function () {
+    var buttons = document.querySelectorAll('[data-sched-filter]');
+    if (!buttons.length) return;
+    function applyFilter(slug) {
+        buttons.forEach(function (btn) {
+            btn.classList.toggle('is-active', btn.getAttribute('data-sched-filter') === slug);
+        });
+        document.querySelectorAll('.apda-sched-table').forEach(function (table) {
+            var monthKey = table.getAttribute('data-sched-month-table');
+            var heading = document.querySelector('[data-sched-month="' + monthKey + '"]');
+            var visibleRows = 0;
+            table.querySelectorAll('.apda-sched-row').forEach(function (row) {
+                var items = row.querySelectorAll('.apda-sched-item');
+                var visibleItems = 0;
+                items.forEach(function (item) {
+                    var tags = (item.getAttribute('data-tags') || '').split(/\s+/).filter(Boolean);
+                    var show = slug === 'all' || tags.indexOf(slug) !== -1;
+                    item.classList.toggle('is-hidden', !show);
+                    if (show) visibleItems += 1;
+                });
+                var hasMeetingOnly = items.length === 0 && slug === 'all';
+                var showRow = visibleItems > 0 || hasMeetingOnly;
+                row.classList.toggle('is-hidden', !showRow);
+                if (showRow) visibleRows += 1;
+            });
+            table.classList.toggle('is-hidden', visibleRows === 0);
+            if (heading) heading.classList.toggle('is-hidden', visibleRows === 0);
+        });
+    }
+    buttons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            applyFilter(btn.getAttribute('data-sched-filter'));
+        });
+    });
+})();
+</script>
+{% endif %}
 {% endblock content %}

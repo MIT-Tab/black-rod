@@ -103,6 +103,7 @@
 ^/core/rankings\-recompute/\z
 ^/core/resources/\z
 ^/core/schedules/\z
+^/core/schedules/manage/\z
 ^/core/school\-admin/(?P<school_id>[0-9]+)/debater/create/\z
 ^/core/school\-admin/(?P<school_id>[0-9]+)/debaters/\z
 ^/core/school\-admin/\z

@@ -1,16 +1,17 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use axum::{
-    extract::{OriginalUri, State},
-    http::HeaderMap,
-    response::Response,
+    extract::{OriginalUri, Request, State},
+    http::{HeaderMap, StatusCode, header},
+    response::{Html, IntoResponse, Response},
 };
 use chrono::{Datelike, Days, NaiveDate};
+use minijinja::context;
 use serde::Serialize;
 use serde_json::{Value, json};
-use sqlx::{AssertSqlSafe, Row, any::AnyRow};
+use sqlx::{AnyPool, AssertSqlSafe, Row, any::AnyRow};
 
-use crate::{ApiError, AppState, Endpoint, cached_json, options, schools::School};
+use crate::{ApiError, AppState, Endpoint, cached_json, login, options, schools::School};
 
 pub(crate) const TOURNAMENT_COLUMNS: &str =
     "CAST(t.id AS BIGINT) AS id, t.name, t.season, CAST(t.date AS TEXT) AS date,
@@ -35,6 +36,22 @@ const QUERY: &str = "
 const NOTES: [&str; 2] = [
     "COTY points and qual points describe the same scoring buckets.",
     "Most schools abstain from competing at tournaments they host, but this rarely affects yearlong awards.",
+];
+
+const GOOGLE_CALENDAR_URL: &str = "https://calendar.google.com/calendar/u/0/r?cid=75c0a7a61b2f214f797f33a1095dda182d1db609bafcad3ddf1878bf42184656@group.calendar.google.com";
+const SCHEDULE_SHEET_2026_URL: &str = "https://docs.google.com/spreadsheets/d/17HIG5h8DuLlQP2J2oR9R-weq4-eMwQyBBlvCtBj9__8/edit?usp=sharing";
+
+pub(crate) const KNOWN_TAGS: [(&str, &str); 10] = [
+    ("Open", "open"),
+    ("Semi-Open", "semi-open"),
+    ("Novice", "novice"),
+    ("ProAms", "proams"),
+    ("Online", "online"),
+    ("Motions", "motions"),
+    ("WGM", "wgm"),
+    ("BIPOC", "bipoc"),
+    ("BP", "bp"),
+    ("Nationals", "nationals"),
 ];
 
 pub(crate) fn season_display(season: i32) -> String {
@@ -104,6 +121,84 @@ struct Week {
     date: u32,
     one_more: u32,
     tournaments: Vec<Entry>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct TagBadge {
+    pub(crate) label: String,
+    pub(crate) slug: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub(crate) struct ScheduleEntryRecord {
+    pub(crate) id: i64,
+    pub(crate) season: String,
+    pub(crate) start_date: String,
+    pub(crate) end_date: String,
+    pub(crate) date_label: String,
+    pub(crate) name: String,
+    pub(crate) entry_kind: String,
+    pub(crate) tournament_id: Option<i64>,
+    pub(crate) invite_url: String,
+    pub(crate) tags: String,
+    pub(crate) date_note: String,
+    pub(crate) sort_order: i64,
+}
+
+#[derive(Clone, Debug)]
+struct TournamentSummary {
+    id: i64,
+    name: String,
+    host_name: String,
+    date: NaiveDate,
+    qual_type: i64,
+    num_teams: i64,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct UnifiedItem {
+    name: String,
+    start_date: String,
+    end_date: String,
+    primary_url: String,
+    primary_external: bool,
+    secondary_invite_url: String,
+    has_results: bool,
+    num_teams: i64,
+    is_non_sanctioned: bool,
+    date_note: String,
+    tags: Vec<TagBadge>,
+    tag_slugs: String,
+    #[serde(skip)]
+    sort_order: i64,
+    #[serde(skip)]
+    qual_order: (bool, i64),
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct UnifiedWeek {
+    start_date: String,
+    end_date: String,
+    date_label: String,
+    weekend_events: Vec<String>,
+    tournaments: Vec<UnifiedItem>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct UnifiedMonth {
+    year: i32,
+    month: u32,
+    display: String,
+    weeks: Vec<UnifiedWeek>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+struct TournamentOption {
+    id: i64,
+    name: String,
+    date: String,
+    num_teams: i64,
+    linked: bool,
 }
 
 pub(crate) fn qualification_label(code: i64) -> Value {
@@ -312,17 +407,641 @@ pub(crate) async fn schedule_options() -> Response {
     )
 }
 
+pub(crate) async fn redirect_schedule(OriginalUri(uri): OriginalUri) -> Response {
+    let mut location = String::from("/core/schedules/");
+    if let Some(query) = uri.query().filter(|q| !q.is_empty()) {
+        location.push('?');
+        location.push_str(query);
+    }
+    (
+        StatusCode::MOVED_PERMANENTLY,
+        [
+            (header::LOCATION, location),
+            (header::CONTENT_TYPE, "text/html; charset=utf-8".to_owned()),
+        ],
+    )
+        .into_response()
+}
+
+pub(crate) async fn ensure_schedule_table(pool: &AnyPool) -> Result<(), sqlx::Error> {
+    let mut conn = pool.acquire().await?;
+    let ddl = if crate::bulk::is_postgres(&conn) {
+        "CREATE TABLE IF NOT EXISTS core_scheduleentry (
+            id BIGSERIAL PRIMARY KEY,
+            season VARCHAR(16) NOT NULL,
+            start_date VARCHAR(10) NOT NULL,
+            end_date VARCHAR(10) NOT NULL DEFAULT '',
+            date_label VARCHAR(40) NOT NULL DEFAULT '',
+            name VARCHAR(200) NOT NULL,
+            entry_kind VARCHAR(24) NOT NULL DEFAULT 'tournament',
+            tournament_id BIGINT NULL,
+            invite_url VARCHAR(500) NOT NULL DEFAULT '',
+            tags VARCHAR(200) NOT NULL DEFAULT '',
+            date_note VARCHAR(64) NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0
+        )"
+    } else {
+        "CREATE TABLE IF NOT EXISTS core_scheduleentry (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            season VARCHAR(16) NOT NULL,
+            start_date VARCHAR(10) NOT NULL,
+            end_date VARCHAR(10) NOT NULL DEFAULT '',
+            date_label VARCHAR(40) NOT NULL DEFAULT '',
+            name VARCHAR(200) NOT NULL,
+            entry_kind VARCHAR(24) NOT NULL DEFAULT 'tournament',
+            tournament_id BIGINT NULL,
+            invite_url VARCHAR(500) NOT NULL DEFAULT '',
+            tags VARCHAR(200) NOT NULL DEFAULT '',
+            date_note VARCHAR(64) NOT NULL DEFAULT '',
+            sort_order INTEGER NOT NULL DEFAULT 0
+        )"
+    };
+    sqlx::query(ddl).execute(&mut *conn).await?;
+    sqlx::query(
+        "CREATE INDEX IF NOT EXISTS core_scheduleentry_season_date_idx
+         ON core_scheduleentry (season, start_date, sort_order, id)",
+    )
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
+async fn load_schedule_entries(
+    pool: &AnyPool,
+    season: &str,
+) -> Result<Vec<ScheduleEntryRecord>, sqlx::Error> {
+    let result = sqlx::query(
+        "SELECT CAST(id AS BIGINT) AS id, season, start_date, end_date, date_label, name,
+                entry_kind, CAST(tournament_id AS BIGINT) AS tournament_id, invite_url, tags,
+                date_note, CAST(sort_order AS BIGINT) AS sort_order
+         FROM core_scheduleentry
+         WHERE season = $1
+         ORDER BY start_date, sort_order, id",
+    )
+    .bind(season)
+    .fetch_all(pool)
+    .await;
+    let rows = match result {
+        Ok(rows) => rows,
+        Err(sqlx::Error::Database(db_err))
+            if db_err.message().contains("no such table")
+                || db_err.message().contains("does not exist") =>
+        {
+            return Ok(Vec::new());
+        }
+        Err(err) => return Err(err),
+    };
+    rows.into_iter()
+        .map(|row| {
+            Ok(ScheduleEntryRecord {
+                id: row.try_get("id")?,
+                season: row.try_get("season")?,
+                start_date: row.try_get("start_date")?,
+                end_date: row.try_get("end_date")?,
+                date_label: row.try_get("date_label")?,
+                name: row.try_get("name")?,
+                entry_kind: row.try_get("entry_kind")?,
+                tournament_id: row.try_get("tournament_id")?,
+                invite_url: row.try_get("invite_url")?,
+                tags: row.try_get("tags")?,
+                date_note: row.try_get("date_note")?,
+                sort_order: row.try_get("sort_order")?,
+            })
+        })
+        .collect()
+}
+
+async fn load_tournaments(
+    pool: &AnyPool,
+    season: &str,
+) -> Result<Vec<TournamentSummary>, ApiError> {
+    let rows = sqlx::query(
+        "SELECT CAST(t.id AS BIGINT) AS id, t.name, CAST(t.date AS TEXT) AS date,
+                CAST(t.qual_type AS BIGINT) AS qual_type,
+                CAST(t.num_teams AS BIGINT) AS num_teams,
+                COALESCE(s.name, '') AS host_name
+         FROM core_tournament t
+         LEFT JOIN core_school s ON s.id = t.host_id
+         WHERE t.season = $1
+         ORDER BY t.date, t.id",
+    )
+    .bind(season)
+    .fetch_all(pool)
+    .await?;
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        let name: String = row.try_get("name")?;
+        if is_synthetic_tournament(&name) {
+            continue;
+        }
+        let date_str: String = row.try_get("date")?;
+        let date = NaiveDate::parse_from_str(&date_str, "%Y-%m-%d")
+            .map_err(|_| ApiError::InvalidStoredDate)?;
+        out.push(TournamentSummary {
+            id: row.try_get("id")?,
+            name,
+            host_name: row.try_get("host_name")?,
+            date,
+            qual_type: row.try_get("qual_type")?,
+            num_teams: row.try_get("num_teams")?,
+        });
+    }
+    Ok(out)
+}
+
+fn is_synthetic_tournament(name: &str) -> bool {
+    let lower = name.trim().to_ascii_lowercase();
+    lower.starts_with("miscellaneous ")
+}
+
+fn ordinal(day: u32) -> String {
+    let suffix = match (day % 100, day % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{day}{suffix}")
+}
+
+fn format_date_range(start: NaiveDate, end: NaiveDate) -> String {
+    if end <= start {
+        return ordinal(start.day());
+    }
+    if start.month() == end.month() && start.year() == end.year() {
+        format!("{}–{}", ordinal(start.day()), ordinal(end.day()))
+    } else {
+        format!("{} – {}", start.format("%b %-d"), end.format("%b %-d"))
+    }
+}
+
+fn parse_tag_badge(raw: &str) -> Option<TagBadge> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return None;
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    let (label, slug) = match lower.as_str() {
+        "open" => ("Open", "open"),
+        "semi-open" | "semi open" | "semiopen" => ("Semi-Open", "semi-open"),
+        "novice" | "nov" => ("Novice", "novice"),
+        "proams" | "pro-ams" | "pro ams" | "proam" => ("ProAms", "proams"),
+        "online" => ("Online", "online"),
+        "motions" | "motion" => ("Motions", "motions"),
+        "wgm" | "gm" | "gender minority" => ("WGM", "wgm"),
+        "bipoc" => ("BIPOC", "bipoc"),
+        "bp" | "expansion" | "iv" => ("BP", "bp"),
+        "nationals" | "nats" => ("Nationals", "nationals"),
+        _ => {
+            return Some(TagBadge {
+                label: trimmed.to_owned(),
+                slug: "custom".to_owned(),
+            });
+        }
+    };
+    Some(TagBadge {
+        label: label.to_owned(),
+        slug: slug.to_owned(),
+    })
+}
+
+fn parse_tags(raw: &str) -> Vec<TagBadge> {
+    let mut badges = Vec::new();
+    let mut seen = HashSet::new();
+    for piece in raw.split(',') {
+        if let Some(badge) = parse_tag_badge(piece)
+            && seen.insert(badge.label.to_ascii_lowercase())
+        {
+            badges.push(badge);
+        }
+    }
+    badges
+}
+
+fn derived_tags_for_tournament(qual_type: i64, name: &str) -> Vec<TagBadge> {
+    let mut labels: Vec<&str> = Vec::new();
+    match qual_type {
+        1..=6 | 16 => labels.push("BP"),
+        7 => labels.push("ProAms"),
+        8 => labels.push("Nationals"),
+        9 => labels.push("Novice"),
+        10 => labels.push("WGM"),
+        11 | 12 => labels.push("Online"),
+        13 => {
+            labels.push("Online");
+            labels.push("ProAms");
+        }
+        14 => {
+            labels.push("Online");
+            labels.push("WGM");
+        }
+        15 => labels.push("BIPOC"),
+        _ => {}
+    }
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("bipoc") && !labels.contains(&"BIPOC") {
+        labels.push("BIPOC");
+    }
+    if (lower.contains("gender minority")
+        || lower.split_whitespace().any(|w| w == "gm" || w == "wgm"))
+        && !labels.contains(&"WGM")
+    {
+        labels.push("WGM");
+    }
+    if lower.contains("nationals") && !labels.contains(&"Nationals") {
+        labels.push("Nationals");
+    }
+    labels.into_iter().filter_map(parse_tag_badge).collect()
+}
+
+fn normalize_schedule_name(raw: &str) -> String {
+    let base = raw
+        .split('(')
+        .next()
+        .unwrap_or(raw)
+        .trim()
+        .to_ascii_lowercase();
+    let cleaned: String = base
+        .chars()
+        .map(|ch| {
+            if ch.is_ascii_alphanumeric() || ch.is_whitespace() {
+                ch
+            } else {
+                ' '
+            }
+        })
+        .collect();
+    let collapsed = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let expanded = match collapsed.as_str() {
+        "uva" => "virginia",
+        "gw" | "gwu" => "george washington",
+        "cmu" => "carnegie mellon",
+        "nyu" => "new york",
+        "upenn" | "penn" => "pennsylvania",
+        "jhu" => "johns hopkins",
+        "umd" => "maryland",
+        "unc" => "north carolina",
+        "uconn" => "connecticut",
+        "uchicago" => "chicago",
+        "bu" => "boston",
+        "wustl" | "washu" => "washington st louis",
+        "sju" => "st joseph",
+        "wm" | "w m" => "william mary",
+        other => other,
+    };
+    let mut words: Vec<&str> = expanded.split_whitespace().collect();
+    while matches!(words.first().copied(), Some("the" | "university" | "of")) {
+        words.remove(0);
+    }
+    while matches!(
+        words.last().copied(),
+        Some(
+            "university"
+                | "college"
+                | "debate"
+                | "union"
+                | "society"
+                | "invitational"
+                | "open"
+                | "tournament"
+                | "classic"
+                | "proams"
+                | "novice"
+        )
+    ) {
+        if words.len() <= 1 {
+            break;
+        }
+        words.pop();
+    }
+    words.join(" ")
+}
+
+fn names_match(entry_name: &str, tournament: &TournamentSummary) -> bool {
+    let a = normalize_schedule_name(entry_name);
+    if a.is_empty() {
+        return false;
+    }
+    let b = normalize_schedule_name(&tournament.name);
+    let h = normalize_schedule_name(&tournament.host_name);
+    let matches_norm = |candidate: &str| {
+        !candidate.is_empty()
+            && (a == candidate
+                || (a.len() >= 4 && candidate.contains(&a))
+                || (candidate.len() >= 4 && a.contains(candidate)))
+    };
+    matches_norm(&b) || matches_norm(&h)
+}
+
+fn division_match_score(entry: &ScheduleEntryRecord, tournament: &TournamentSummary) -> i32 {
+    let lower_tags = entry.tags.to_ascii_lowercase();
+    let lower_name = format!("{} {}", entry.name, tournament.name).to_ascii_lowercase();
+    let mut score = 0;
+    if (lower_tags.contains("novice") || lower_name.contains("novice")) && tournament.qual_type == 9
+    {
+        score += 3;
+    }
+    if (lower_tags.contains("proams") || lower_name.contains("proam"))
+        && matches!(tournament.qual_type, 7 | 13)
+    {
+        score += 3;
+    }
+    if lower_tags.contains("wgm") && matches!(tournament.qual_type, 10 | 14) {
+        score += 3;
+    }
+    if lower_tags.contains("bipoc") && tournament.qual_type == 15 {
+        score += 3;
+    }
+    if lower_tags.contains("nationals") && tournament.qual_type == 8 {
+        score += 3;
+    }
+    if lower_tags.contains("bp") && matches!(tournament.qual_type, 1..=6 | 16) {
+        score += 2;
+    }
+    score
+}
+
+fn build_unified_months(
+    entries: &[ScheduleEntryRecord],
+    tournaments: &[TournamentSummary],
+) -> Result<Vec<UnifiedMonth>, ApiError> {
+    let by_id: BTreeMap<i64, &TournamentSummary> = tournaments.iter().map(|t| (t.id, t)).collect();
+    let mut matched_tournaments: HashSet<i64> = HashSet::new();
+    let mut entry_matches: Vec<Option<&TournamentSummary>> = vec![None; entries.len()];
+
+    // Pass 1: explicit tournament_id links.
+    for (idx, item) in entries.iter().enumerate() {
+        if item.entry_kind == "weekend_event" {
+            continue;
+        }
+        if let Some(tid) = item.tournament_id
+            && let Some(&t) = by_id.get(&tid)
+        {
+            entry_matches[idx] = Some(t);
+            matched_tournaments.insert(tid);
+        }
+    }
+
+    // Pass 2: automatic date (±3 days) + normalized host/name match.
+    for (idx, item) in entries.iter().enumerate() {
+        if item.entry_kind == "weekend_event" || entry_matches[idx].is_some() {
+            continue;
+        }
+        let Ok(start) = NaiveDate::parse_from_str(&item.start_date, "%Y-%m-%d") else {
+            continue;
+        };
+        let mut best: Option<(i32, i64, &TournamentSummary)> = None;
+        for t in tournaments {
+            if matched_tournaments.contains(&t.id) {
+                continue;
+            }
+            let delta = (t.date - start).num_days().abs();
+            if delta > 3 {
+                continue;
+            }
+            if !names_match(&item.name, t) {
+                continue;
+            }
+            let score = division_match_score(item, t) * 10 - (delta as i32);
+            if best.is_none_or(|(best_score, _, _)| score > best_score) {
+                best = Some((score, t.id, t));
+            }
+        }
+        if let Some((_, tid, t)) = best {
+            entry_matches[idx] = Some(t);
+            matched_tournaments.insert(tid);
+        }
+    }
+
+    struct WeekBucket {
+        start: NaiveDate,
+        end: NaiveDate,
+        custom_label: Option<String>,
+        weekend_events: Vec<String>,
+        items: Vec<UnifiedItem>,
+    }
+
+    let mut months: BTreeMap<(i32, u32), BTreeMap<NaiveDate, WeekBucket>> = BTreeMap::new();
+
+    for (idx, item) in entries.iter().enumerate() {
+        let start = NaiveDate::parse_from_str(&item.start_date, "%Y-%m-%d")
+            .map_err(|_| ApiError::InvalidStoredDate)?;
+        let end = if !item.end_date.trim().is_empty() {
+            NaiveDate::parse_from_str(item.end_date.trim(), "%Y-%m-%d")
+                .unwrap_or(start + Days::new(1))
+        } else {
+            start + Days::new(1)
+        };
+        let weeks = months.entry((start.year(), start.month())).or_default();
+        let bucket = weeks.entry(start).or_insert_with(|| WeekBucket {
+            start,
+            end,
+            custom_label: None,
+            weekend_events: Vec::new(),
+            items: Vec::new(),
+        });
+        if end > bucket.end {
+            bucket.end = end;
+        }
+        if !item.date_label.trim().is_empty() && bucket.custom_label.is_none() {
+            bucket.custom_label = Some(item.date_label.trim().to_owned());
+        }
+
+        if item.entry_kind == "weekend_event" {
+            if !bucket
+                .weekend_events
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(&item.name))
+            {
+                bucket.weekend_events.push(item.name.clone());
+            }
+            continue;
+        }
+
+        let matched = entry_matches[idx];
+        let mut tags = parse_tags(&item.tags);
+        if tags.is_empty()
+            && let Some(t) = matched
+        {
+            tags = derived_tags_for_tournament(t.qual_type, &t.name);
+        }
+        let is_non_sanctioned = item.entry_kind == "non_sanctioned";
+        let mut slug_parts: Vec<String> = tags.iter().map(|t| t.slug.clone()).collect();
+        if is_non_sanctioned {
+            slug_parts.push("non-sanctioned".to_owned());
+        }
+        let invite = item.invite_url.trim().to_owned();
+        let (
+            primary_url,
+            primary_external,
+            secondary_invite_url,
+            has_results,
+            num_teams,
+            qual_order,
+        ) = if let Some(t) = matched {
+            let results_url = format!("/core/tournaments/{}", t.id);
+            (
+                results_url,
+                false,
+                invite,
+                t.num_teams > 0,
+                t.num_teams,
+                (matches!(t.qual_type, 1 | 2), t.qual_type),
+            )
+        } else if !invite.is_empty() {
+            (
+                invite,
+                true,
+                String::new(),
+                false,
+                0,
+                (is_non_sanctioned, 0),
+            )
+        } else {
+            (
+                String::new(),
+                false,
+                String::new(),
+                false,
+                0,
+                (is_non_sanctioned, 0),
+            )
+        };
+
+        bucket.items.push(UnifiedItem {
+            name: item.name.clone(),
+            start_date: start.format("%Y-%m-%d").to_string(),
+            end_date: end.format("%Y-%m-%d").to_string(),
+            primary_url,
+            primary_external,
+            secondary_invite_url,
+            has_results,
+            num_teams,
+            is_non_sanctioned,
+            date_note: item.date_note.trim().to_owned(),
+            tags,
+            tag_slugs: slug_parts.join(" "),
+            sort_order: item.sort_order,
+            qual_order,
+        });
+    }
+
+    // Add any unmatched core_tournament rows (historical seasons or newly posted results).
+    for t in tournaments {
+        if matched_tournaments.contains(&t.id) {
+            continue;
+        }
+        let start = t.date;
+        let end = start + Days::new(1);
+        let weeks = months.entry((start.year(), start.month())).or_default();
+        // If a weekend bucket already exists for the previous day (e.g. Friday of the same weekend),
+        // fold this Saturday tournament into that weekend bucket so the calendar stays unified.
+        let target_key = start
+            .checked_sub_days(Days::new(1))
+            .filter(|prev| weeks.contains_key(prev))
+            .unwrap_or(start);
+        let bucket = weeks.entry(target_key).or_insert_with(|| WeekBucket {
+            start,
+            end,
+            custom_label: None,
+            weekend_events: Vec::new(),
+            items: Vec::new(),
+        });
+        let tags = derived_tags_for_tournament(t.qual_type, &t.name);
+        let tag_slugs = tags
+            .iter()
+            .map(|tag| tag.slug.as_str())
+            .collect::<Vec<_>>()
+            .join(" ");
+        bucket.items.push(UnifiedItem {
+            name: t.name.clone(),
+            start_date: start.format("%Y-%m-%d").to_string(),
+            end_date: end.format("%Y-%m-%d").to_string(),
+            primary_url: format!("/core/tournaments/{}", t.id),
+            primary_external: false,
+            secondary_invite_url: String::new(),
+            has_results: t.num_teams > 0,
+            num_teams: t.num_teams,
+            is_non_sanctioned: false,
+            date_note: String::new(),
+            tags,
+            tag_slugs,
+            sort_order: 1000,
+            qual_order: (matches!(t.qual_type, 1 | 2), t.qual_type),
+        });
+    }
+
+    let mut out = Vec::with_capacity(months.len());
+    for ((year, month), weeks_map) in months {
+        let first_day =
+            NaiveDate::from_ymd_opt(year, month, 1).ok_or(ApiError::InvalidStoredDate)?;
+        let mut weeks = Vec::with_capacity(weeks_map.len());
+        for (_, mut bucket) in weeks_map {
+            bucket.items.sort_by(|a, b| {
+                a.sort_order
+                    .cmp(&b.sort_order)
+                    .then_with(|| a.qual_order.cmp(&b.qual_order))
+                    .then_with(|| a.name.cmp(&b.name))
+            });
+            let date_label = bucket
+                .custom_label
+                .unwrap_or_else(|| format_date_range(bucket.start, bucket.end));
+            weeks.push(UnifiedWeek {
+                start_date: bucket.start.format("%Y-%m-%d").to_string(),
+                end_date: bucket.end.format("%Y-%m-%d").to_string(),
+                date_label,
+                weekend_events: bucket.weekend_events,
+                tournaments: bucket.items,
+            });
+        }
+        out.push(UnifiedMonth {
+            year,
+            month,
+            display: first_day.format("%B").to_string(),
+            weeks,
+        });
+    }
+    Ok(out)
+}
+
+fn collect_active_tags(months: &[UnifiedMonth]) -> Vec<TagBadge> {
+    let mut present: HashSet<String> = HashSet::new();
+    let mut has_non_sanctioned = false;
+    for m in months {
+        for w in &m.weeks {
+            for t in &w.tournaments {
+                for tag in &t.tags {
+                    present.insert(tag.slug.clone());
+                }
+                if t.is_non_sanctioned {
+                    has_non_sanctioned = true;
+                }
+            }
+        }
+    }
+    let mut badges: Vec<TagBadge> = KNOWN_TAGS
+        .iter()
+        .filter(|(_, slug)| present.contains(*slug))
+        .map(|(label, slug)| TagBadge {
+            label: (*label).to_owned(),
+            slug: (*slug).to_owned(),
+        })
+        .collect();
+    if has_non_sanctioned {
+        badges.push(TagBadge {
+            label: "Non-Sanctioned".to_owned(),
+            slug: "non-sanctioned".to_owned(),
+        });
+    }
+    badges
+}
+
 pub(crate) async fn page(
     State(state): State<AppState>,
     OriginalUri(uri): OriginalUri,
     headers: HeaderMap,
 ) -> Response {
-    use axum::{
-        http::{StatusCode, header},
-        response::{Html, IntoResponse},
-    };
-    use minijinja::context;
-
     let raw = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
         .filter(|(key, _)| key == "season")
         .map(|(_, value)| value)
@@ -336,30 +1055,62 @@ pub(crate) async fn page(
     else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let rows = sqlx::query(
-        "SELECT CAST(id AS BIGINT) AS id, name, CAST(date AS TEXT) AS date,
-                CAST(qual_type AS BIGINT) AS qual_type
-         FROM core_tournament WHERE season = $1 ORDER BY date",
-    )
-    .bind(&raw)
-    .fetch_all(&state.pool)
-    .await;
-    let tournaments = match rows {
-        Ok(rows) => page_months(&rows),
-        Err(error) => Err(error.into()),
+    let entries = match load_schedule_entries(&state.pool, &raw).await {
+        Ok(entries) => entries,
+        Err(error) => {
+            eprintln!("Schedule entries query failed: {error:?}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
     };
-    let tournaments = match tournaments {
-        Ok(tournaments) => tournaments,
+    let tournaments = match load_tournaments(&state.pool, &raw).await {
+        Ok(rows) => rows,
+        Err(error) => {
+            eprintln!("Schedule tournaments query failed: {error:?}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let months = match build_unified_months(&entries, &tournaments) {
+        Ok(months) => months,
         Err(error) => {
             eprintln!("Schedule page failed: {error:?}");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
+    let active_tags = collect_active_tags(&months);
+    let can_manage = user.is_staff || user.is_superuser;
+    let total_tournaments: usize = months
+        .iter()
+        .flat_map(|m| m.weeks.iter())
+        .map(|w| w.tournaments.len())
+        .sum();
+    let has_non_sanctioned = months
+        .iter()
+        .flat_map(|m| m.weeks.iter())
+        .flat_map(|w| w.tournaments.iter())
+        .any(|t| t.is_non_sanctioned);
+    let sheet_url = if year == 2026 {
+        SCHEDULE_SHEET_2026_URL
+    } else {
+        ""
+    };
     let common = crate::web::base_context(&state, &user, &uri);
     match crate::web::render(
         "tournaments/schedule.html",
         context! {
-            ..common, ..context! { current_season => raw, season_display => season_display(year), tournaments, }
+            ..common,
+            ..context! {
+                current_season => raw,
+                season_display => season_display(year),
+                tournaments => months,
+                active_tags,
+                can_manage,
+                total_tournaments,
+                has_non_sanctioned,
+                google_calendar_url => GOOGLE_CALENDAR_URL,
+                ics_url => format!("/core/schedules/apda.ics?season={year}"),
+                manage_url => format!("/core/schedules/manage/?season={year}"),
+                sheet_url,
+            }
         },
     ) {
         Ok(html) => ([(header::VARY, "Cookie")], Html(html)).into_response(),
@@ -370,6 +1121,555 @@ pub(crate) async fn page(
     }
 }
 
+fn escape_ics(value: &str) -> String {
+    value
+        .replace('\\', "\\\\")
+        .replace('\r', "")
+        .replace('\n', "\\n")
+        .replace(';', "\\;")
+        .replace(',', "\\,")
+}
+
+fn slugify_uid(value: &str) -> String {
+    let mut out = String::with_capacity(value.len());
+    let mut prev_dash = false;
+    for ch in value.chars() {
+        if ch.is_ascii_alphanumeric() {
+            out.push(ch.to_ascii_lowercase());
+            prev_dash = false;
+        } else if !prev_dash && !out.is_empty() {
+            out.push('-');
+            prev_dash = true;
+        }
+    }
+    out.trim_end_matches('-').to_owned()
+}
+
+fn render_ics(season: i32, origin: &str, months: &[UnifiedMonth]) -> String {
+    let mut out = String::new();
+    let display = season_display(season);
+    out.push_str("BEGIN:VCALENDAR\r\n");
+    out.push_str("VERSION:2.0\r\n");
+    out.push_str("PRODID:-//APDA//Unified Schedule//EN\r\n");
+    out.push_str("CALSCALE:GREGORIAN\r\n");
+    out.push_str("METHOD:PUBLISH\r\n");
+    out.push_str(&format!("X-WR-CALNAME:APDA Schedule {display}\r\n"));
+    let dtstamp = format!("{season}0901T000000Z");
+
+    let mut seen_uids: HashSet<String> = HashSet::new();
+    let mut next_uid = |date_key: &str, name: &str| {
+        let base = format!("apda-sched-{season}-{date_key}-{}", slugify_uid(name));
+        let mut candidate = base.clone();
+        let mut n = 2;
+        while !seen_uids.insert(candidate.clone()) {
+            candidate = format!("{base}-{n}");
+            n += 1;
+        }
+        format!("{candidate}@results.apda.online")
+    };
+
+    for month in months {
+        for week in &month.weeks {
+            let Ok(week_start) = NaiveDate::parse_from_str(&week.start_date, "%Y-%m-%d") else {
+                continue;
+            };
+            let week_end = NaiveDate::parse_from_str(&week.end_date, "%Y-%m-%d")
+                .unwrap_or(week_start + Days::new(1));
+            for event_name in &week.weekend_events {
+                let uid = next_uid(&week.start_date, event_name);
+                let dtstart = week_start.format("%Y%m%d");
+                let dtend = (week_end + Days::new(1)).format("%Y%m%d");
+                out.push_str("BEGIN:VEVENT\r\n");
+                out.push_str(&format!("UID:{uid}\r\n"));
+                out.push_str(&format!("DTSTAMP:{dtstamp}\r\n"));
+                out.push_str(&format!("DTSTART;VALUE=DATE:{dtstart}\r\n"));
+                out.push_str(&format!("DTEND;VALUE=DATE:{dtend}\r\n"));
+                out.push_str(&format!("SUMMARY:{}\r\n", escape_ics(event_name)));
+                out.push_str(&format!("URL:{origin}/core/schedules/?season={season}\r\n"));
+                out.push_str("END:VEVENT\r\n");
+            }
+            for item in &week.tournaments {
+                let start =
+                    NaiveDate::parse_from_str(&item.start_date, "%Y-%m-%d").unwrap_or(week_start);
+                let end = NaiveDate::parse_from_str(&item.end_date, "%Y-%m-%d")
+                    .unwrap_or(start + Days::new(1));
+                let dtstart = start.format("%Y%m%d");
+                let dtend = (end + Days::new(1)).format("%Y%m%d");
+                let uid = next_uid(&item.start_date, &item.name);
+                let summary = if item.is_non_sanctioned {
+                    format!("{} (Non-Sanctioned)", item.name)
+                } else {
+                    item.name.clone()
+                };
+                let mut desc_parts: Vec<String> = Vec::new();
+                if !item.tags.is_empty() {
+                    let labels: Vec<&str> = item.tags.iter().map(|t| t.label.as_str()).collect();
+                    desc_parts.push(format!("Format: {}", labels.join(", ")));
+                }
+                if !item.date_note.is_empty() {
+                    desc_parts.push(format!("Dates: {}", item.date_note));
+                }
+                let abs_url = if item.primary_url.starts_with('/') {
+                    format!("{origin}{}", item.primary_url)
+                } else if !item.primary_url.is_empty() {
+                    item.primary_url.clone()
+                } else {
+                    format!("{origin}/core/schedules/?season={season}")
+                };
+                if !item.secondary_invite_url.is_empty() {
+                    desc_parts.push(format!("Invite: {}", item.secondary_invite_url));
+                }
+                desc_parts.push(format!("Link: {abs_url}"));
+                out.push_str("BEGIN:VEVENT\r\n");
+                out.push_str(&format!("UID:{uid}\r\n"));
+                out.push_str(&format!("DTSTAMP:{dtstamp}\r\n"));
+                out.push_str(&format!("DTSTART;VALUE=DATE:{dtstart}\r\n"));
+                out.push_str(&format!("DTEND;VALUE=DATE:{dtend}\r\n"));
+                out.push_str(&format!("SUMMARY:{}\r\n", escape_ics(&summary)));
+                out.push_str(&format!(
+                    "DESCRIPTION:{}\r\n",
+                    escape_ics(&desc_parts.join("\n"))
+                ));
+                out.push_str(&format!("URL:{abs_url}\r\n"));
+                out.push_str("END:VEVENT\r\n");
+            }
+        }
+    }
+    out.push_str("END:VCALENDAR\r\n");
+    out
+}
+
+pub(crate) async fn ics(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+) -> Response {
+    let season = requested_season(uri.query().unwrap_or_default(), state.current_season);
+    let raw = season.to_string();
+    let origin = state
+        .origin(&headers)
+        .unwrap_or_else(|| "https://results.apda.online".to_owned());
+    let entries = match load_schedule_entries(&state.pool, &raw).await {
+        Ok(entries) => entries,
+        Err(error) => {
+            eprintln!("Schedule ICS entries query failed: {error:?}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let tournaments = match load_tournaments(&state.pool, &raw).await {
+        Ok(rows) => rows,
+        Err(error) => {
+            eprintln!("Schedule ICS tournaments query failed: {error:?}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let months = match build_unified_months(&entries, &tournaments) {
+        Ok(months) => months,
+        Err(error) => {
+            eprintln!("Schedule ICS build failed: {error:?}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let body = render_ics(season, &origin, &months);
+    let filename = format!("apda-schedule-{}.ics", season_display(season));
+    (
+        [
+            (
+                header::CONTENT_TYPE,
+                "text/calendar; charset=utf-8".to_owned(),
+            ),
+            (
+                header::CONTENT_DISPOSITION,
+                format!("attachment; filename=\"{filename}\""),
+            ),
+            (header::CACHE_CONTROL, "public, max-age=300".to_owned()),
+        ],
+        body,
+    )
+        .into_response()
+}
+
+fn valid_invite_url(raw: &str) -> Result<String, &'static str> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return Ok(String::new());
+    }
+    if trimmed.len() > 500 {
+        return Err("Invite URL must be 500 characters or fewer.");
+    }
+    let parsed = url::Url::parse(trimmed).map_err(|_| "Invite URL must be a valid http(s) URL.")?;
+    if !matches!(parsed.scheme(), "http" | "https") || !parsed.has_host() {
+        return Err("Invite URL must start with http:// or https://.");
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn valid_entry_kind(raw: &str) -> &'static str {
+    match raw.trim() {
+        "non_sanctioned" => "non_sanctioned",
+        "weekend_event" => "weekend_event",
+        _ => "tournament",
+    }
+}
+
+fn normalize_tags_input(raw: &str) -> String {
+    parse_tags(raw)
+        .into_iter()
+        .map(|badge| badge.label)
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
+async fn render_manage_page(
+    state: &AppState,
+    user: &crate::session::User,
+    uri: &axum::http::Uri,
+    headers: &HeaderMap,
+    season: i32,
+    notice: Option<&str>,
+    error: Option<&str>,
+) -> Response {
+    let raw = season.to_string();
+    if let Err(err) = ensure_schedule_table(&state.pool).await {
+        eprintln!("Schedule table init failed: {err:?}");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let entries = match load_schedule_entries(&state.pool, &raw).await {
+        Ok(entries) => entries,
+        Err(err) => {
+            eprintln!("Schedule manage load failed: {err:?}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let tournaments = match load_tournaments(&state.pool, &raw).await {
+        Ok(rows) => rows,
+        Err(err) => {
+            eprintln!("Schedule manage tournaments load failed: {err:?}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let linked_ids: HashSet<i64> = entries.iter().filter_map(|e| e.tournament_id).collect();
+    let tournament_options: Vec<TournamentOption> = tournaments
+        .iter()
+        .map(|t| TournamentOption {
+            id: t.id,
+            name: t.name.clone(),
+            date: t.date.format("%Y-%m-%d").to_string(),
+            num_teams: t.num_teams,
+            linked: linked_ids.contains(&t.id),
+        })
+        .collect();
+    let Ok((csrf_secret, csrf_token)) = login::csrf_tokens(headers) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let secure = state
+        .origin(headers)
+        .is_some_and(|origin| origin.starts_with("https://"));
+    let common = crate::web::base_context(state, user, uri);
+    let known_tags: Vec<(&str, &str)> = KNOWN_TAGS.to_vec();
+    let html = match crate::web::render(
+        "tournaments/schedule_manage.html",
+        context! {
+            ..common,
+            ..context! {
+                csrf => csrf_token,
+                current_season => raw,
+                season_display => season_display(season),
+                entries,
+                tournament_options,
+                known_tags,
+                notice => notice.unwrap_or_default(),
+                error => error.unwrap_or_default(),
+                schedule_url => format!("/core/schedules/?season={season}"),
+            }
+        },
+    ) {
+        Ok(html) => html,
+        Err(err) => {
+            eprintln!("Schedule manage template failed: {err}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+    };
+    let mut response = Html(html).into_response();
+    crate::routing::protect_private_response(response.headers_mut());
+    login::set_csrf_cookie(&mut response, &csrf_secret, secure);
+    response
+}
+
+pub(crate) async fn manage_page(
+    State(state): State<AppState>,
+    OriginalUri(uri): OriginalUri,
+    headers: HeaderMap,
+) -> Response {
+    let Ok(user) = crate::session::user(&state.pool, &headers, state.secret.as_deref()).await
+    else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if !user.is_authenticated {
+        return login::redirect_to_login(&uri);
+    }
+    if !user.is_staff && !user.is_superuser {
+        return crate::web::permission_denied(&state, &user, &uri);
+    }
+    let query = uri.query().unwrap_or_default();
+    let season = requested_season(query, state.current_season);
+    let params = login::form_values(query.as_bytes());
+    let notice = match params.get("saved").map(String::as_str) {
+        Some("added") => Some("Added schedule entry."),
+        Some("updated") => Some("Saved schedule entry."),
+        Some("deleted") => Some("Deleted schedule entry."),
+        _ => None,
+    };
+    render_manage_page(&state, &user, &uri, &headers, season, notice, None).await
+}
+
+pub(crate) async fn manage_submit(State(state): State<AppState>, request: Request) -> Response {
+    let Some(origin) = state.origin(request.headers()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let (parts, body) = request.into_parts();
+    let headers = parts.headers;
+    let uri = parts.uri;
+    let Ok(user) = crate::session::user(&state.pool, &headers, state.secret.as_deref()).await
+    else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    if !user.is_authenticated {
+        return login::redirect_to_login(&uri);
+    }
+    if !user.is_staff && !user.is_superuser {
+        return crate::web::permission_denied(&state, &user, &uri);
+    }
+    let form = match login::parse_form(&headers, body, 128 * 1024).await {
+        Ok(form) => form,
+        Err(status) => return status.into_response(),
+    };
+    let field = |name: &str| form.get(name).map(|v| v.as_str()).unwrap_or_default();
+    if !login::csrf_valid(
+        &headers,
+        form.get("csrfmiddlewaretoken").map(String::as_str),
+        &origin,
+    ) {
+        return login::csrf_failure();
+    }
+    if let Err(err) = ensure_schedule_table(&state.pool).await {
+        eprintln!("Schedule table init failed: {err:?}");
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let season = field("season")
+        .trim()
+        .parse::<i32>()
+        .ok()
+        .filter(|s| (2004..=state.current_season).contains(s))
+        .unwrap_or_else(|| requested_season(uri.query().unwrap_or_default(), state.current_season));
+    let season_str = season.to_string();
+    let action = field("action").trim();
+
+    if action == "delete" {
+        let Ok(id) = field("id").trim().parse::<i64>() else {
+            return render_manage_page(
+                &state,
+                &user,
+                &uri,
+                &headers,
+                season,
+                None,
+                Some("Invalid schedule entry ID."),
+            )
+            .await;
+        };
+        if let Err(err) = sqlx::query("DELETE FROM core_scheduleentry WHERE id = $1")
+            .bind(id)
+            .execute(&state.pool)
+            .await
+        {
+            eprintln!("Schedule delete failed: {err:?}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        let mut response = (
+            StatusCode::SEE_OTHER,
+            [(
+                header::LOCATION,
+                format!("/core/schedules/manage/?season={season}&saved=deleted"),
+            )],
+        )
+            .into_response();
+        crate::routing::protect_private_response(response.headers_mut());
+        return response;
+    }
+
+    let name = field("name").trim();
+    if name.is_empty() || name.len() > 200 {
+        return render_manage_page(
+            &state,
+            &user,
+            &uri,
+            &headers,
+            season,
+            None,
+            Some("Name is required and must be 200 characters or fewer."),
+        )
+        .await;
+    }
+    let start_date_raw = field("start_date").trim();
+    let Ok(start_date) = NaiveDate::parse_from_str(start_date_raw, "%Y-%m-%d") else {
+        return render_manage_page(
+            &state,
+            &user,
+            &uri,
+            &headers,
+            season,
+            None,
+            Some("Start date must use YYYY-MM-DD format."),
+        )
+        .await;
+    };
+    let end_date_raw = field("end_date").trim();
+    let end_date = if end_date_raw.is_empty() {
+        String::new()
+    } else {
+        match NaiveDate::parse_from_str(end_date_raw, "%Y-%m-%d") {
+            Ok(end) if end >= start_date => end.format("%Y-%m-%d").to_string(),
+            Ok(_) => {
+                return render_manage_page(
+                    &state,
+                    &user,
+                    &uri,
+                    &headers,
+                    season,
+                    None,
+                    Some("End date cannot be before start date."),
+                )
+                .await;
+            }
+            Err(_) => {
+                return render_manage_page(
+                    &state,
+                    &user,
+                    &uri,
+                    &headers,
+                    season,
+                    None,
+                    Some("End date must use YYYY-MM-DD format."),
+                )
+                .await;
+            }
+        }
+    };
+    let invite_url = match valid_invite_url(field("invite_url")) {
+        Ok(url) => url,
+        Err(msg) => {
+            return render_manage_page(&state, &user, &uri, &headers, season, None, Some(msg))
+                .await;
+        }
+    };
+    let entry_kind = valid_entry_kind(field("entry_kind"));
+    let tags = normalize_tags_input(field("tags"));
+    let date_label: String = field("date_label").trim().chars().take(40).collect();
+    let date_note: String = field("date_note").trim().chars().take(64).collect();
+    let sort_order: i64 = field("sort_order").trim().parse().unwrap_or(0);
+    let tournament_id: Option<i64> = {
+        let raw_tid = field("tournament_id").trim();
+        if raw_tid.is_empty() {
+            None
+        } else {
+            match raw_tid.parse::<i64>() {
+                Ok(tid) if tid > 0 => Some(tid),
+                _ => {
+                    return render_manage_page(
+                        &state,
+                        &user,
+                        &uri,
+                        &headers,
+                        season,
+                        None,
+                        Some("Tournament ID must be a positive integer."),
+                    )
+                    .await;
+                }
+            }
+        }
+    };
+
+    let saved_code = if action == "update" {
+        let Ok(id) = field("id").trim().parse::<i64>() else {
+            return render_manage_page(
+                &state,
+                &user,
+                &uri,
+                &headers,
+                season,
+                None,
+                Some("Invalid schedule entry ID."),
+            )
+            .await;
+        };
+        if let Err(err) = sqlx::query(
+            "UPDATE core_scheduleentry
+             SET season = $1, start_date = $2, end_date = $3, date_label = $4, name = $5,
+                 entry_kind = $6, tournament_id = $7, invite_url = $8, tags = $9,
+                 date_note = $10, sort_order = $11
+             WHERE id = $12",
+        )
+        .bind(&season_str)
+        .bind(start_date.format("%Y-%m-%d").to_string())
+        .bind(&end_date)
+        .bind(&date_label)
+        .bind(name)
+        .bind(entry_kind)
+        .bind(tournament_id)
+        .bind(&invite_url)
+        .bind(&tags)
+        .bind(&date_note)
+        .bind(sort_order)
+        .bind(id)
+        .execute(&state.pool)
+        .await
+        {
+            eprintln!("Schedule update failed: {err:?}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        "updated"
+    } else {
+        if let Err(err) = sqlx::query(
+            "INSERT INTO core_scheduleentry
+             (season, start_date, end_date, date_label, name, entry_kind, tournament_id,
+              invite_url, tags, date_note, sort_order)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)",
+        )
+        .bind(&season_str)
+        .bind(start_date.format("%Y-%m-%d").to_string())
+        .bind(&end_date)
+        .bind(&date_label)
+        .bind(name)
+        .bind(entry_kind)
+        .bind(tournament_id)
+        .bind(&invite_url)
+        .bind(&tags)
+        .bind(&date_note)
+        .bind(sort_order)
+        .execute(&state.pool)
+        .await
+        {
+            eprintln!("Schedule insert failed: {err:?}");
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        "added"
+    };
+
+    let mut response = (
+        StatusCode::SEE_OTHER,
+        [(
+            header::LOCATION,
+            format!("/core/schedules/manage/?season={season}&saved={saved_code}"),
+        )],
+    )
+        .into_response();
+    crate::routing::protect_private_response(response.headers_mut());
+    response
+}
+
+#[allow(dead_code)]
 fn page_months(rows: &[AnyRow]) -> Result<Vec<Value>, ApiError> {
     let mut months = BTreeMap::new();
     for row in rows {
