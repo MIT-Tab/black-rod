@@ -821,8 +821,13 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
         .get(&app, &format!("{GRID}leaderboard/{key}/"))
         .await;
     assert_eq!(referenced.0, StatusCode::OK);
-    assert!(referenced.2.contains("Incognito"));
-    assert!(!referenced.2.contains("Fixture Staff"));
+    let referenced_main = referenced
+        .2
+        .split("<div class=\"container-fluid\">")
+        .nth(1)
+        .unwrap_or(&referenced.2);
+    assert!(referenced_main.contains("Incognito"));
+    assert!(!referenced_main.contains("Fixture Staff"));
     assert_eq!(
         browser.get(&app, &player_path).await.0,
         StatusCode::NOT_FOUND

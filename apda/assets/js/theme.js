@@ -12,7 +12,9 @@
 
   function readSharedCookie() {
     try {
-      const m = document.cookie.match(/(?:^|;\s*)apda_theme=(light|dark)(?:;|$)/);
+      const m = document.cookie.match(
+        /(?:^|;\s*)apda_theme=(light|dark)(?:;|$)/,
+      );
       return m ? m[1] : null;
     } catch {
       return null;
@@ -101,6 +103,20 @@
   });
 
   // Sync mobile nav drawer backdrop & close on outside tap or Escape.
+  function closeNavDrawer() {
+    const drawer = document.getElementById("navbarSupportedContent");
+    if (drawer && drawer.classList.contains("show")) {
+      drawer.classList.remove("show");
+      document
+        .querySelectorAll('[data-ui-collapse="navbarSupportedContent"]')
+        .forEach((btn) => btn.setAttribute("aria-expanded", "false"));
+    }
+    const backdrop = document.getElementById("apda-mobile-backdrop");
+    if (backdrop) {
+      backdrop.classList.remove("is-open");
+    }
+  }
+
   function syncDrawerBackdrop() {
     const drawer = document.getElementById("navbarSupportedContent");
     if (!drawer) return;
@@ -112,17 +128,6 @@
       document.body.appendChild(backdrop);
     }
     backdrop.classList.toggle("is-open", drawer.classList.contains("show"));
-  }
-
-  function closeNavDrawer() {
-    const drawer = document.getElementById("navbarSupportedContent");
-    if (drawer && drawer.classList.contains("show")) {
-      drawer.classList.remove("show");
-      document
-        .querySelectorAll('[data-ui-collapse="navbarSupportedContent"]')
-        .forEach((btn) => btn.setAttribute("aria-expanded", "false"));
-    }
-    syncDrawerBackdrop();
   }
 
   document.addEventListener("DOMContentLoaded", () => {
