@@ -250,7 +250,7 @@ pub struct AppState {
     page_html: Cache<PageHtmlKey, Arc<CachedHtml>>,
     page_html_generation: Arc<AtomicU64>,
     stats: Cache<(), Arc<stats::CachedStats>>,
-    recent_results: Cache<(), Arc<String>>,
+    recent_results: Cache<bool, Arc<String>>,
     search_marker: Option<Arc<str>>,
     search: Cache<search::SearchGeneration, Arc<search::SearchIndex>>,
     partnership_stats: Arc<partnership::stats::Cache>,
@@ -309,7 +309,7 @@ impl AppState {
                 } else {
                     Duration::from_secs(86_400)
                 })
-                .max_capacity(1)
+                .max_capacity(2)
                 .build(),
             home: Cache::builder()
                 .time_to_live(lifetime)

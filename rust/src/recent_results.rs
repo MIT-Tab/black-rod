@@ -1,26 +1,34 @@
 use std::sync::Arc;
 
 use axum::{
-    extract::State,
+    extract::{Query, State},
     http::StatusCode,
     response::{Html, IntoResponse, Response},
 };
 use chrono::{Days, Utc};
 use minijinja::context;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::{AnyConnection, Row};
 
 use crate::{ApiError, AppState, web};
 
-const WIDGET_KEY: &str = ":1:recent_results_widget_html";
+const WIDGET_KEY: &str = ":2:recent_results_widget_html";
+const EMBED_KEY: &str = ":2:recent_results_embed_html";
 const WIDGET_TTL: u32 = 24 * 60 * 60;
+const PUBLIC_RESULTS_ORIGIN: &str = "https://results.apda.online";
+
+#[derive(Deserialize, Default)]
+pub(crate) struct WidgetQuery {
+    embed: Option<String>,
+}
 
 pub(crate) async fn invalidate(state: &AppState) {
     state.invalidate_page_html();
     if let Some(cache) = &state.memcached {
         cache.invalidate_raw(WIDGET_KEY).await;
+        cache.invalidate_raw(EMBED_KEY).await;
     } else {
-        state.recent_results.invalidate(&()).await;
+        state.recent_results.invalidate_all();
     }
 }
 
@@ -138,7 +146,7 @@ async fn team(conn: &mut AnyConnection, id: i64) -> Result<Team, ApiError> {
     })
 }
 
-async fn render(state: &AppState) -> Result<String, ApiError> {
+async fn render(state: &AppState, embed: bool) -> Result<String, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let today = Utc::now().date_naive();
     let start = today - Days::new(6);
@@ -175,10 +183,19 @@ async fn render(state: &AppState) -> Result<String, ApiError> {
             speakers,
         });
     }
+    let template = if embed {
+        "tournaments/_recent_results_embed.html"
+    } else {
+        "tournaments/recent_results_widget.html"
+    };
+    let link_origin = if embed { PUBLIC_RESULTS_ORIGIN } else { "" };
     web::render_direct(
-        "tournaments/recent_results_widget.html",
+        template,
         context! {
-            has_results => !tournaments.is_empty(), tournaments,
+            has_results => !tournaments.is_empty(),
+            tournaments,
+            embed,
+            link_origin,
         },
     )
     .map_err(|error| {
@@ -187,19 +204,24 @@ async fn render(state: &AppState) -> Result<String, ApiError> {
     })
 }
 
-pub(crate) async fn page(State(state): State<AppState>) -> Response {
+pub(crate) async fn page(
+    State(state): State<AppState>,
+    Query(query): Query<WidgetQuery>,
+) -> Response {
+    let embed = matches!(query.embed.as_deref(), Some("1" | "true" | "yes"));
+    let cache_key = if embed { EMBED_KEY } else { WIDGET_KEY };
     if let Some(cache) = &state.memcached {
         // Django stores the response body as bytes using pymemcache's zero flag.
-        if let Some((0, bytes)) = cache.read_raw(WIDGET_KEY).await
+        if let Some((0, bytes)) = cache.read_raw(cache_key).await
             && let Ok(html) = String::from_utf8(bytes)
             && !html.is_empty()
         {
             return Html(html).into_response();
         }
-        return match render(&state).await {
+        return match render(&state, embed).await {
             Ok(html) => {
                 cache
-                    .write_raw(WIDGET_KEY, 0, html.as_bytes(), WIDGET_TTL, false)
+                    .write_raw(cache_key, 0, html.as_bytes(), WIDGET_TTL, false)
                     .await;
                 Html(html).into_response()
             }
@@ -211,7 +233,7 @@ pub(crate) async fn page(State(state): State<AppState>) -> Response {
     }
     match state
         .recent_results
-        .try_get_with((), async { render(&state).await.map(Arc::new) })
+        .try_get_with(embed, async { render(&state, embed).await.map(Arc::new) })
         .await
     {
         Ok(html) => Html((*html).clone()).into_response(),
