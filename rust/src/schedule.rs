@@ -182,6 +182,7 @@ struct UnifiedWeek {
     date_label: String,
     weekend_events: Vec<String>,
     tournaments: Vec<UnifiedItem>,
+    empty_slots: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -189,6 +190,7 @@ struct UnifiedMonth {
     year: i32,
     month: u32,
     display: String,
+    max_cols: usize,
     weeks: Vec<UnifiedWeek>,
 }
 
@@ -993,12 +995,24 @@ fn build_unified_months(
                 date_label,
                 weekend_events: bucket.weekend_events,
                 tournaments: bucket.items,
+                empty_slots: Vec::new(),
             });
+        }
+        let max_cols = weeks
+            .iter()
+            .map(|w| w.tournaments.len())
+            .max()
+            .unwrap_or(1)
+            .max(3);
+        for week in &mut weeks {
+            let pad = max_cols.saturating_sub(week.tournaments.len());
+            week.empty_slots = (0..pad).collect();
         }
         out.push(UnifiedMonth {
             year,
             month,
             display: first_day.format("%B").to_string(),
+            max_cols,
             weeks,
         });
     }

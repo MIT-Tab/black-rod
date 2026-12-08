@@ -3,7 +3,7 @@
 {% block extra_head %}
 <style>
 .apda-sched-card {
-    max-width: 1040px;
+    max-width: 1120px;
     margin: 1.5rem auto 2.5rem;
     border-radius: 10px;
     overflow: hidden;
@@ -115,7 +115,7 @@
     font-weight: 600;
 }
 .apda-sched-month {
-    font-size: 0.92rem;
+    font-size: 0.94rem;
     font-weight: 600;
     letter-spacing: 0.02em;
     margin: 1.35rem 0 0.45rem;
@@ -131,12 +131,13 @@
 }
 .apda-sched-table {
     width: 100%;
+    table-layout: fixed;
     border-collapse: separate;
     border-spacing: 0;
-    margin-bottom: 0.5rem;
+    margin-bottom: 0.6rem;
     border-radius: 7px;
     overflow: hidden;
-    border: 1px solid rgba(15, 23, 42, 0.09);
+    border: 1px solid rgba(15, 23, 42, 0.1);
 }
 .apda-sched-table tbody tr {
     background: #ffffff;
@@ -148,24 +149,25 @@
     background: #f1f5fa;
 }
 .apda-sched-table td {
-    padding: 0.6rem 0.85rem;
+    padding: 0.62rem 0.8rem;
     vertical-align: top;
-    border-top: 1px solid rgba(15, 23, 42, 0.06);
-    border-left: none;
+    border-top: 1px solid rgba(15, 23, 42, 0.08);
+    border-left: 1px solid rgba(15, 23, 42, 0.07);
     border-right: none;
     border-bottom: none;
 }
 .apda-sched-table tbody tr:first-child td {
     border-top: none;
 }
+.apda-sched-table td:first-child {
+    border-left: none;
+}
 .apda-sched-date {
-    width: 155px;
-    min-width: 140px;
+    width: 145px;
     font-weight: 600;
-    font-size: 0.86rem;
+    font-size: 0.85rem;
     color: #334155;
     white-space: nowrap;
-    border-right: 1px solid rgba(15, 23, 42, 0.07) !important;
 }
 .apda-sched-weekend-events {
     display: flex;
@@ -186,27 +188,14 @@
     border: 1px solid rgba(30, 73, 118, 0.14);
     white-space: normal;
 }
-.apda-sched-events {
-    padding: 0.32rem 0.85rem !important;
-}
 .apda-sched-item {
     display: flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    justify-content: space-between;
-    gap: 0.25rem 0.75rem;
-    padding: 0.3rem 0;
-}
-.apda-sched-item + .apda-sched-item {
-    border-top: 1px solid rgba(15, 23, 42, 0.06);
+    flex-direction: column;
+    gap: 0.24rem;
 }
 .apda-sched-item-main {
-    display: inline-flex;
-    flex-wrap: wrap;
-    align-items: baseline;
-    gap: 0.35rem;
-    font-size: 0.93rem;
-    line-height: 1.38;
+    font-size: 0.91rem;
+    line-height: 1.35;
 }
 .apda-sched-link {
     font-weight: 500;
@@ -222,22 +211,23 @@
     color: #1e293b;
 }
 .apda-sched-note {
-    font-size: 0.8rem;
+    font-size: 0.79rem;
     color: #64748b;
     font-weight: 400;
+    margin-left: 0.22rem;
 }
 .apda-sched-meta {
-    display: inline-flex;
+    display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 0.35rem;
+    gap: 0.28rem 0.35rem;
 }
 .apda-sched-pill {
     display: inline-flex;
     align-items: center;
-    padding: 0.08rem 0.42rem;
+    padding: 0.06rem 0.38rem;
     border-radius: 4px;
-    font-size: 0.71rem;
+    font-size: 0.7rem;
     font-weight: 600;
     line-height: 1.3;
     letter-spacing: 0.01em;
@@ -255,12 +245,12 @@
 .apda-pill-nationals { background: rgba(153, 27, 27, 0.08); color: #8f2424; }
 .apda-pill-custom { background: rgba(51, 65, 85, 0.07); color: #475569; }
 .apda-sched-teams {
-    font-size: 0.76rem;
+    font-size: 0.74rem;
     color: #64748b;
     white-space: nowrap;
 }
 .apda-sched-invite-link {
-    font-size: 0.76rem;
+    font-size: 0.74rem;
     font-weight: 500;
     text-decoration: none;
     color: #475569;
@@ -272,7 +262,7 @@
 }
 .apda-sched-sep {
     color: #cbd5e1;
-    font-size: 0.74rem;
+    font-size: 0.72rem;
     user-select: none;
 }
 .apda-sched-footer {
@@ -362,16 +352,12 @@ body.dark-mode .apda-sched-table tbody tr:hover {
 }
 html[data-theme="dark"] .apda-sched-table td,
 body.dark-mode .apda-sched-table td {
-    border-top-color: rgba(148, 163, 184, 0.1);
+    border-top-color: rgba(148, 163, 184, 0.12);
+    border-left-color: rgba(148, 163, 184, 0.1);
 }
 html[data-theme="dark"] .apda-sched-date,
 body.dark-mode .apda-sched-date {
     color: #cbd5e1;
-    border-right-color: rgba(148, 163, 184, 0.1) !important;
-}
-html[data-theme="dark"] .apda-sched-item + .apda-sched-item,
-body.dark-mode .apda-sched-item + .apda-sched-item {
-    border-top-color: rgba(148, 163, 184, 0.1);
 }
 html[data-theme="dark"] .apda-sched-link,
 body.dark-mode .apda-sched-link {
@@ -432,12 +418,15 @@ body.dark-mode .apda-pill-nationals { background: rgba(248, 113, 113, 0.13); col
 html[data-theme="dark"] .apda-pill-custom,
 body.dark-mode .apda-pill-custom { background: rgba(148, 163, 184, 0.12); color: #cbd5e1; }
 
-@media (max-width: 680px) {
+@media (max-width: 720px) {
     .apda-sched-card {
         margin: 0.75rem 0.25rem 1.75rem;
     }
     .apda-sched-card > .card-body {
         padding: 1.1rem 1rem;
+    }
+    .apda-sched-table {
+        table-layout: auto;
     }
     .apda-sched-table,
     .apda-sched-table tbody,
@@ -446,11 +435,16 @@ body.dark-mode .apda-pill-custom { background: rgba(148, 163, 184, 0.12); color:
         display: block;
         width: 100%;
     }
+    .apda-sched-table td {
+        border-left: none;
+    }
+    .apda-sched-cell-empty,
+    .apda-sched-cell.is-filtered-empty {
+        display: none;
+    }
     .apda-sched-date {
         width: 100%;
-        min-width: 0;
-        border-right: none !important;
-        padding-bottom: 0.25rem;
+        padding-bottom: 0.3rem;
         display: flex;
         flex-wrap: wrap;
         align-items: center;
@@ -461,9 +455,14 @@ body.dark-mode .apda-pill-custom { background: rgba(148, 163, 184, 0.12); color:
         flex-wrap: wrap;
         margin-top: 0;
     }
-    .apda-sched-events {
-        padding-top: 0.1rem !important;
-        padding-bottom: 0.55rem !important;
+    .apda-sched-cell {
+        border-top: 1px dashed rgba(15, 23, 42, 0.08);
+        padding-top: 0.42rem;
+        padding-bottom: 0.45rem;
+    }
+    html[data-theme="dark"] .apda-sched-cell,
+    body.dark-mode .apda-sched-cell {
+        border-top-color: rgba(148, 163, 184, 0.12);
     }
 }
 </style>
@@ -546,8 +545,8 @@ body.dark-mode .apda-pill-custom { background: rgba(148, 163, 184, 0.12); color:
                                         </div>
                                     {% endif %}
                                 </td>
-                                <td class="apda-sched-events">
-                                    {% for item in week.tournaments %}
+                                {% for item in week.tournaments %}
+                                    <td class="apda-sched-cell">
                                         <div class="apda-sched-item" data-tags="{{ item.tag_slugs }}">
                                             <div class="apda-sched-item-main">
                                                 {% if item.primary_url %}
@@ -585,8 +584,11 @@ body.dark-mode .apda-pill-custom { background: rgba(148, 163, 184, 0.12); color:
                                                 </div>
                                             {% endif %}
                                         </div>
-                                    {% endfor %}
-                                </td>
+                                    </td>
+                                {% endfor %}
+                                {% for _ in week.empty_slots %}
+                                    <td class="apda-sched-cell apda-sched-cell-empty"></td>
+                                {% endfor %}
                             </tr>
                         {% endfor %}
                     </tbody>
@@ -632,6 +634,8 @@ body.dark-mode .apda-pill-custom { background: rgba(148, 163, 184, 0.12); color:
                     var tags = (item.getAttribute('data-tags') || '').split(/\s+/).filter(Boolean);
                     var show = slug === 'all' || tags.indexOf(slug) !== -1;
                     item.classList.toggle('is-hidden', !show);
+                    var cell = item.closest('.apda-sched-cell');
+                    if (cell) cell.classList.toggle('is-filtered-empty', !show);
                     if (show) visibleItems += 1;
                 });
                 var hasMeetingOnly = items.length === 0 && slug === 'all';
