@@ -619,6 +619,10 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/tournaments/schedule.html"),
     ),
     (
+        "tournaments/schedule_manage.html",
+        include_str!("../templates/tournaments/schedule_manage.html"),
+    ),
+    (
         "schools/detail.html",
         include_str!("../templates/schools/detail.html"),
     ),
@@ -1038,6 +1042,7 @@ pub(crate) fn menu(user: &User, path: &str) -> Vec<MenuItem> {
             &[
                 ("Django Admin", "/admin/"),
                 ("Admin Tools", "/core/admin-tools/"),
+                ("Manage Schedule", "/core/schedules/manage/"),
                 ("Scheduling Workspace", "/core/admin/scheduling/"),
                 (
                     "Tournament Data Audit",
