@@ -1,0 +1,879 @@
+/* =====================================================================
+   APDA Unified Navigation Chrome — Canonical Single Source of Truth
+   Rendered identically across:
+     - Home      (https://apda.online/)
+     - Forum     (https://apda.online/forum/)
+     - Standings (https://results.apda.online/)
+   Self-contained: immune to BlogHash, Bootstrap 4, and Forum CSS.
+   ===================================================================== */
+
+:root {
+  --apda-nav-bg: #045fb0;
+  --apda-nav-border: rgba(255, 255, 255, 0.14);
+  --apda-nav-surface: #ffffff;
+  --apda-nav-surface-hover: #edf3fa;
+  --apda-nav-ink: #16202a;
+  --apda-nav-muted: #596677;
+  --apda-nav-line: #d8e1ec;
+  --apda-nav-link: #045fb0;
+  --apda-nav-font: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+}
+
+html[data-darkmode="dark"],
+html[data-theme="dark"] {
+  --apda-nav-bg: #172e49;
+  --apda-nav-border: rgba(255, 255, 255, 0.12);
+  --apda-nav-surface: #19212c;
+  --apda-nav-surface-hover: #2a3848;
+  --apda-nav-ink: #e5ebf4;
+  --apda-nav-muted: #aebccc;
+  --apda-nav-line: #3c4a5b;
+  --apda-nav-link: #8bc4ff;
+}
+
+/* =====================================================================
+   Top Unified Navigation Bar (54px desktop / 52px mobile)
+   ===================================================================== */
+.apda-unified-nav {
+  background: var(--apda-nav-bg) !important;
+  color: #ffffff;
+  border: 0 !important;
+  border-bottom: 1px solid var(--apda-nav-border) !important;
+  border-radius: 0 !important;
+  box-shadow: 0 2px 10px rgba(9, 34, 59, 0.14);
+  font-family: var(--apda-nav-font);
+  font-size: 15px;
+  line-height: 1.5;
+  letter-spacing: 0;
+  height: 54px;
+  min-height: 54px;
+  width: 100%;
+  margin: 0 !important;
+  padding: 0 16px !important;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: nowrap;
+  box-sizing: border-box;
+  position: relative;
+  z-index: 1040;
+}
+
+.apda-unified-nav *,
+.apda-unified-nav *::before,
+.apda-unified-nav *::after,
+#apda-mobile-drawer *,
+#apda-mobile-drawer *::before,
+#apda-mobile-drawer *::after {
+  box-sizing: border-box;
+}
+
+.apda-nav-left {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 auto;
+  min-width: 0;
+}
+
+.apda-nav-toggler {
+  display: none;
+  width: 34px;
+  height: 34px;
+  min-width: 34px;
+  margin: 0;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  box-shadow: none;
+  transition: background-color 0.14s ease;
+}
+
+.apda-nav-toggler:hover {
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.apda-nav-toggler svg {
+  width: 18px;
+  height: 18px;
+  display: block;
+  stroke: currentColor;
+}
+
+.apda-brand-home {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0;
+  padding: 0;
+  color: #ffffff !important;
+  font-family: var(--apda-nav-font);
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  text-decoration: none !important;
+  white-space: nowrap;
+}
+
+.apda-brand-home:hover {
+  opacity: 0.92;
+  color: #ffffff !important;
+  text-decoration: none !important;
+}
+
+.apda-nav-crest {
+  width: 24px !important;
+  height: 24px !important;
+  min-width: 24px !important;
+  max-width: 24px !important;
+  max-height: 24px !important;
+  border-radius: 5px;
+  background: #ffffff;
+  padding: 2px;
+  object-fit: contain;
+  display: block;
+  flex: 0 0 auto;
+}
+
+.apda-pillar-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  margin-left: 2px;
+}
+
+.apda-pillar-link {
+  display: inline-flex;
+  align-items: center;
+  padding: 6px 10px;
+  border-radius: 7px;
+  font-family: var(--apda-nav-font);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.15;
+  color: rgba(255, 255, 255, 0.84) !important;
+  text-decoration: none !important;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.apda-pillar-link:hover {
+  color: #ffffff !important;
+  background: rgba(255, 255, 255, 0.12);
+  text-decoration: none !important;
+}
+
+.apda-pillar-link.is-active {
+  color: #ffffff !important;
+  background: rgba(255, 255, 255, 0.2);
+}
+
+.apda-nav-sep {
+  width: 1px;
+  height: 18px;
+  background: rgba(255, 255, 255, 0.24);
+  margin: 0 4px;
+  flex: 0 0 auto;
+}
+
+/* =====================================================================
+   Desktop Inline Menu, Dropdown Cards & Compact Search
+   ===================================================================== */
+.apda-desktop-nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.apda-nav-menu {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  margin: 0 auto 0 0 !important;
+  padding: 0 !important;
+  list-style: none !important;
+  min-width: 0;
+}
+
+.apda-nav-item {
+  position: relative;
+  margin: 0 !important;
+  padding: 0 !important;
+  list-style: none !important;
+}
+
+.apda-nav-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  font-family: var(--apda-nav-font);
+  font-size: 13.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: rgba(255, 255, 255, 0.88) !important;
+  text-decoration: none !important;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color 0.14s ease, color 0.14s ease;
+}
+
+.apda-nav-link:hover,
+.apda-nav-item.is-current > .apda-nav-link,
+.apda-nav-item.current-menu-item > .apda-nav-link,
+.apda-nav-item.is-open > .apda-nav-link {
+  color: #ffffff !important;
+  background: rgba(255, 255, 255, 0.14);
+  text-decoration: none !important;
+}
+
+.apda-live-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 5px;
+  border-radius: 4px;
+  background: #f59e0b;
+  color: #111827;
+  font-family: var(--apda-nav-font);
+  font-size: 10.5px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.apda-nav-caret {
+  width: 11px;
+  height: 11px;
+  opacity: 0.78;
+  flex: 0 0 auto;
+  display: block;
+}
+
+.apda-dropdown-menu {
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 210px;
+  max-height: 75vh;
+  overflow-y: auto;
+  background: var(--apda-nav-surface);
+  border: 1px solid var(--apda-nav-line);
+  border-radius: 10px;
+  box-shadow: 0 12px 28px rgba(9, 34, 59, 0.18);
+  padding: 6px;
+  z-index: 1060;
+}
+
+.apda-dropdown-menu::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -8px;
+  height: 8px;
+}
+
+html[data-darkmode="dark"] .apda-dropdown-menu,
+html[data-theme="dark"] .apda-dropdown-menu {
+  box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
+}
+
+.apda-nav-item:last-child .apda-dropdown-menu {
+  left: auto;
+  right: 0;
+}
+
+.apda-nav-item.has-dropdown:hover > .apda-dropdown-menu,
+.apda-nav-item.has-dropdown:focus-within > .apda-dropdown-menu,
+.apda-nav-item.is-open > .apda-dropdown-menu {
+  display: block;
+}
+
+.apda-dropdown-item {
+  display: block;
+  padding: 8px 12px;
+  border-radius: 6px;
+  font-family: var(--apda-nav-font);
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--apda-nav-ink) !important;
+  text-decoration: none !important;
+  white-space: nowrap;
+}
+
+.apda-dropdown-item.is-nested {
+  padding-left: 22px;
+  font-size: 13px;
+  color: var(--apda-nav-muted) !important;
+}
+
+.apda-dropdown-item:hover,
+.apda-dropdown-item.is-active {
+  background: var(--apda-nav-surface-hover);
+  color: var(--apda-nav-link) !important;
+  text-decoration: none !important;
+}
+
+.apda-desktop-search {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex: 0 1 195px;
+  min-width: 135px;
+  margin: 0 !important;
+  padding: 0 !important;
+}
+
+.apda-desktop-search input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: 0;
+  height: 32px !important;
+  min-height: 32px !important;
+  margin: 0 !important;
+  padding: 0 10px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+  color: #ffffff !important;
+  font-family: var(--apda-nav-font) !important;
+  font-size: 13px !important;
+  line-height: 1.2 !important;
+  outline: none;
+  box-shadow: none !important;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+.apda-desktop-search input::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
+  opacity: 1;
+}
+
+.apda-desktop-search input:focus {
+  background: rgba(255, 255, 255, 0.22) !important;
+  border-color: rgba(255, 255, 255, 0.48) !important;
+  box-shadow: none !important;
+}
+
+.apda-desktop-search button {
+  height: 32px !important;
+  min-height: 32px !important;
+  margin: 0 !important;
+  padding: 0 10px !important;
+  border-radius: 6px !important;
+  border: 1px solid rgba(255, 255, 255, 0.3) !important;
+  background: transparent !important;
+  color: #ffffff !important;
+  font-family: var(--apda-nav-font) !important;
+  font-size: 12.5px !important;
+  font-weight: 600 !important;
+  line-height: 1 !important;
+  text-transform: none !important;
+  cursor: pointer;
+  white-space: nowrap;
+  box-shadow: none !important;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: background-color 0.14s ease;
+}
+
+.apda-desktop-search button:hover {
+  background: rgba(255, 255, 255, 0.16) !important;
+}
+
+/* =====================================================================
+   Right-Side Unified Controls (Theme Toggle + Account Pill)
+   ===================================================================== */
+.apda-hdr-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+
+.apda-theme-btn {
+  width: 32px;
+  height: 32px;
+  min-width: 32px;
+  margin: 0;
+  padding: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  color: #ffffff;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  box-shadow: none;
+  transition: background-color 0.14s ease;
+}
+
+.apda-theme-btn:hover {
+  background: rgba(255, 255, 255, 0.24);
+}
+
+.apda-theme-btn svg {
+  width: 16px;
+  height: 16px;
+  display: block;
+  stroke: currentColor;
+}
+
+/* Sun in light mode, Moon in dark mode */
+.apda-theme-btn .apda-ico-sun {
+  display: block;
+}
+
+.apda-theme-btn .apda-ico-moon {
+  display: none;
+}
+
+html[data-darkmode="dark"] .apda-theme-btn .apda-ico-sun,
+html[data-theme="dark"] .apda-theme-btn .apda-ico-sun {
+  display: none;
+}
+
+html[data-darkmode="dark"] .apda-theme-btn .apda-ico-moon,
+html[data-theme="dark"] .apda-theme-btn .apda-ico-moon {
+  display: block;
+}
+
+.apda-hdr-auth {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  flex: 0 0 auto;
+}
+
+.apda-hdr-user {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #ffffff !important;
+  text-decoration: none !important;
+  font-family: var(--apda-nav-font);
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.2;
+  max-width: 140px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.apda-hdr-user:hover {
+  opacity: 0.92;
+  color: #ffffff !important;
+  text-decoration: none !important;
+}
+
+.apda-hdr-avatar {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.38);
+  color: #ffffff;
+  font-family: var(--apda-nav-font);
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+}
+
+.apda-hdr-username {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.apda-hdr-btn {
+  display: inline-flex;
+  align-items: center;
+  padding: 5px 11px;
+  border-radius: 999px;
+  font-family: var(--apda-nav-font);
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #ffffff !important;
+  background: rgba(255, 255, 255, 0.16);
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  text-decoration: none !important;
+  white-space: nowrap;
+  transition: background-color 0.14s ease;
+}
+
+.apda-hdr-btn:hover {
+  background: rgba(255, 255, 255, 0.26);
+  color: #ffffff !important;
+  text-decoration: none !important;
+}
+
+@media (max-width: 1249.98px) {
+  .apda-hdr-username {
+    display: none !important;
+  }
+}
+
+/* =====================================================================
+   Mobile Slide-Out Drawer (< 992px)
+   ===================================================================== */
+#apda-mobile-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.45);
+  z-index: 100040;
+}
+
+#apda-mobile-backdrop.is-open {
+  display: block;
+}
+
+#apda-mobile-drawer {
+  position: fixed;
+  inset: 0 auto 0 0;
+  width: min(336px, calc(100vw - 48px));
+  height: 100vh;
+  height: 100dvh;
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-start;
+  align-items: stretch;
+  gap: 12px;
+  padding: 0 16px 20px;
+  margin: 0;
+  background: var(--apda-nav-bg);
+  color: #ffffff;
+  font-family: var(--apda-nav-font);
+  font-size: 16px;
+  line-height: 1.4;
+  border-top-right-radius: 24px;
+  border-bottom-right-radius: 24px;
+  box-shadow: 4px 0 18px rgba(0, 0, 0, 0.32);
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  transform: translateX(-104%);
+  transition: transform 160ms cubic-bezier(0.33, 1, 0.68, 1);
+  pointer-events: none;
+  visibility: hidden;
+  z-index: 100050;
+  box-sizing: border-box;
+}
+
+#apda-mobile-drawer.is-open {
+  transform: translateX(0);
+  pointer-events: auto;
+  visibility: visible;
+}
+
+#apda-mobile-drawer .apda-dr-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 14px 0 12px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
+  flex: 0 0 auto;
+}
+
+#apda-mobile-drawer .apda-dr-brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: #ffffff !important;
+  font-family: var(--apda-nav-font);
+  font-size: 16px;
+  font-weight: 700;
+  text-decoration: none !important;
+}
+
+#apda-mobile-drawer .apda-dr-close {
+  width: 34px;
+  height: 34px;
+  margin: 0;
+  padding: 0;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  background: rgba(255, 255, 255, 0.1);
+  color: #ffffff;
+  font-size: 22px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+#apda-mobile-drawer .apda-dr-close:hover {
+  background: rgba(255, 255, 255, 0.2);
+}
+
+#apda-mobile-drawer .apda-dr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin: 0 !important;
+  padding: 0 !important;
+  list-style: none !important;
+  flex: 0 0 auto;
+}
+
+#apda-mobile-drawer .apda-dr-list > li {
+  margin: 0 !important;
+  padding: 0 !important;
+  list-style: none !important;
+}
+
+#apda-mobile-drawer .apda-dr-link,
+#apda-mobile-drawer .apda-dr-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin: 0;
+  padding: 12px 16px;
+  font-family: var(--apda-nav-font);
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+  color: #ffffff !important;
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  text-decoration: none !important;
+  text-align: left;
+  text-transform: none;
+  cursor: pointer;
+  appearance: none;
+  -webkit-appearance: none;
+  transition: background-color 140ms ease;
+}
+
+#apda-mobile-drawer .apda-dr-link-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+#apda-mobile-drawer .apda-dr-link:hover,
+#apda-mobile-drawer .apda-dr-link.is-active,
+#apda-mobile-drawer .apda-dr-toggle:hover {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+#apda-mobile-drawer .apda-dr-chev {
+  width: 15px;
+  height: 15px;
+  flex: 0 0 auto;
+  opacity: 0.72;
+  transition: transform 140ms ease;
+}
+
+#apda-mobile-drawer .apda-dr-group.is-open > .apda-dr-toggle .apda-dr-chev {
+  transform: rotate(180deg);
+}
+
+#apda-mobile-drawer .apda-dr-sub {
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px;
+  margin: 4px 0 6px;
+  background: rgba(0, 0, 0, 0.18);
+  border-radius: 12px;
+}
+
+#apda-mobile-drawer .apda-dr-group.is-open > .apda-dr-sub {
+  display: flex;
+}
+
+#apda-mobile-drawer .apda-dr-sublink {
+  display: block;
+  padding: 11px 15px;
+  font-family: var(--apda-nav-font);
+  font-size: 15px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: rgba(255, 255, 255, 0.95) !important;
+  border-radius: 8px;
+  text-decoration: none !important;
+}
+
+#apda-mobile-drawer .apda-dr-sublink.is-nested {
+  padding-left: 26px;
+  font-size: 14px;
+  color: rgba(255, 255, 255, 0.84) !important;
+}
+
+#apda-mobile-drawer .apda-dr-sublink:hover,
+#apda-mobile-drawer .apda-dr-sublink.is-active {
+  background: rgba(255, 255, 255, 0.12);
+}
+
+#apda-mobile-drawer .apda-dr-search {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 !important;
+  padding: 0 !important;
+  flex: 0 0 auto;
+}
+
+#apda-mobile-drawer .apda-dr-search input {
+  width: 100%;
+  margin: 0 !important;
+  padding: 10px 14px !important;
+  border-radius: 8px !important;
+  border: 1px solid rgba(255, 255, 255, 0.26) !important;
+  background: rgba(0, 0, 0, 0.22) !important;
+  color: #ffffff !important;
+  font-family: var(--apda-nav-font) !important;
+  font-size: 16px !important;
+  line-height: 1.3 !important;
+  outline: none;
+  box-shadow: none !important;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+#apda-mobile-drawer .apda-dr-search input::placeholder {
+  color: rgba(255, 255, 255, 0.72) !important;
+  opacity: 1;
+}
+
+#apda-mobile-drawer .apda-dr-search button {
+  width: 100%;
+  margin: 0 !important;
+  padding: 10px 14px !important;
+  border-radius: 8px !important;
+  border: 1px solid rgba(255, 255, 255, 0.45) !important;
+  background: transparent !important;
+  color: #ffffff !important;
+  font-family: var(--apda-nav-font) !important;
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  line-height: 1.3 !important;
+  text-transform: none !important;
+  cursor: pointer;
+  box-shadow: none !important;
+  appearance: none;
+  -webkit-appearance: none;
+}
+
+#apda-mobile-drawer .apda-dr-search button:hover {
+  background: rgba(255, 255, 255, 0.14) !important;
+}
+
+#apda-mobile-drawer .apda-dr-auth {
+  margin-top: auto;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.16);
+  flex: 0 0 auto;
+}
+
+#apda-mobile-drawer .apda-dr-auth-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  padding: 11px 16px;
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  color: #ffffff !important;
+  font-family: var(--apda-nav-font);
+  font-size: 15px;
+  font-weight: 600;
+  text-decoration: none !important;
+}
+
+#apda-mobile-drawer .apda-dr-auth-btn:hover {
+  background: rgba(255, 255, 255, 0.22);
+  color: #ffffff !important;
+}
+
+/* =====================================================================
+   Responsive Breakpoints (identical across all 3 sites)
+   ===================================================================== */
+@media (min-width: 992px) {
+  #apda-mobile-drawer,
+  #apda-mobile-backdrop {
+    display: none !important;
+  }
+}
+
+@media (max-width: 991.98px) {
+  .apda-unified-nav {
+    height: 52px;
+    min-height: 52px;
+    padding: 0 10px !important;
+    gap: 6px;
+  }
+
+  .apda-nav-toggler {
+    display: inline-flex;
+  }
+
+  .apda-desktop-nav,
+  .apda-brand-text,
+  .apda-nav-sep {
+    display: none !important;
+  }
+
+  .apda-pillar-link {
+    padding: 5px 8px;
+    font-size: 13px;
+  }
+}
+
+@media (max-width: 480px) {
+  .apda-hdr-btn-logout {
+    display: none !important;
+  }
+
+  .apda-pillar-link {
+    padding: 5px 7px;
+    font-size: 12.5px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .apda-nav-toggler,
+  .apda-pillar-link,
+  .apda-nav-link,
+  .apda-theme-btn,
+  .apda-hdr-btn,
+  #apda-mobile-drawer,
+  #apda-mobile-drawer .apda-dr-link,
+  #apda-mobile-drawer .apda-dr-toggle,
+  #apda-mobile-drawer .apda-dr-chev {
+    transition-duration: 0.01ms !important;
+  }
+}
