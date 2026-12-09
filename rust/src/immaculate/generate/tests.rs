@@ -288,7 +288,7 @@ fn score_curve_preserves_the_archived_range_and_discounts_frequent_answers() {
     assert_eq!(scores["frequent"].frequencies[1].discount, 0.0);
     assert!(scores["frequent"].score() < scores["once"].score());
 
-    let returning_career = super::super::catalog::rarity(4, 150.0, 4, 36.0).total() - 2.0;
+    let returning_career = super::super::catalog::rarity(4, 150.0, 4, 36).total() - 2.0;
     let score = curve(returning_career).round_ties_even() as i64;
     assert!((25..=35).contains(&score));
 }
@@ -312,6 +312,17 @@ fn qualifying_tournament_weights_change_the_discount_without_changing_match_coun
     assert_eq!(small_field.matches, 1);
     assert_eq!(nationals.discount, 2.0 * 2.5_f64.log2());
     assert_eq!(small_field.discount, 0.0);
+
+    let date = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+    let mut weighted_board = self::catalog(CLUES, 15, 10, [20.5, 16.0]);
+    weighted_board
+        .clues
+        .get_mut("host:1:8")
+        .unwrap()
+        .weighted_matches
+        .insert("d10".into(), 2.0);
+    // The weighted accomplishment discount drops d10 below the 20.0 compatibility threshold.
+    assert!(build(date, weighted_board, &[], None).is_none());
 }
 
 #[test]

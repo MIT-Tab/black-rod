@@ -442,8 +442,8 @@ fn tournament_weight(teams: i64, kind: i64) -> f64 {
     field * if kind == NATIONALS { 2.0 } else { 1.0 }
 }
 
-fn weighted_tournaments<'a>(
-    tournaments: impl Iterator<Item = &'a i64>,
+fn weighted_tournaments(
+    tournaments: impl Iterator<Item = i64>,
     weights: &HashMap<i64, f64>,
 ) -> f64 {
     // Keep the floating-point sum independent of hash iteration order.
@@ -451,14 +451,16 @@ fn weighted_tournaments<'a>(
     tournaments.sort_unstable();
     tournaments
         .into_iter()
-        .map(|id| weights.get(id).copied().unwrap_or(1.0))
+        .map(|id| weights.get(&id).copied().unwrap_or(1.0))
         .sum()
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 struct Attendance {
     tournaments: usize,
-    weighted: f64,
+    // Historical snapshots stored weighted tournament attendance here.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    weighted: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
@@ -501,7 +503,7 @@ pub(super) fn rarity(
     seasons_since_active: i32,
     points: f64,
     span: i32,
-    attended: f64,
+    attended: usize,
 ) -> CareerRarity {
     let age = f64::from(seasons_since_active.max(0));
     let rise = AGE
@@ -514,7 +516,7 @@ pub(super) fn rarity(
     let discount = 70.0 * points / (points + 120.0);
     let career_discount = (1.5 * f64::from(span)).clamp(0.0, 12.0);
     let recent = ((8.0 - f64::from(seasons_since_active)) / 4.0).clamp(0.0, 1.0);
-    let activity = (1.0 + attended / 5.0).log2();
+    let activity = (1.0 + attended as f64 / 5.0).log2();
     CareerRarity {
         base: 64.0,
         inactivity: rise,
@@ -897,7 +899,7 @@ async fn speaker_results(
                 }
             }
         }
-        if rank == 1 {
+        if rank == 1 && matches!(event.division, 0 | 1) {
             career.winning_speaker_divisions.insert(event.division);
             career
                 .winning_speaker_tournaments
@@ -1329,11 +1331,16 @@ pub(super) async fn load(
         attendance_clues(&mut catalog, person, &career.attended);
         let latest = career.latest_season.unwrap_or(end);
         let span = latest - career.first_season.unwrap_or(end);
-        let attended = weighted_tournaments(career.attended.keys(), &weights);
-        let mut rarity = rarity(end - latest, career.points.values().sum(), span, attended);
+        let tournaments = career.attended.len();
+        let mut rarity = rarity(
+            end - latest,
+            career.points.values().sum(),
+            span,
+            tournaments,
+        );
         rarity.attendance = Some(Attendance {
-            tournaments: career.attended.len(),
-            weighted: attended,
+            tournaments,
+            weighted: None,
         });
         catalog.rarity.insert(person.clone(), rarity);
         if career
@@ -1364,25 +1371,32 @@ pub(super) async fn load(
             .is_none_or(|date| date >= host_cutoff)
     });
     for clue in catalog.clues.values_mut() {
-        if matches!(
-            clue.kind().0,
+        let division_encoded = match clue.kind().0 {
             "placement"
-                | "speaker"
-                | "top_speaker"
-                | "hybrid"
-                | TOURNAMENT_WIN
-                | RECENT_TOP_SPEAKER
-                | NOVICE_SPEAKER
-                | TOP_SPEAKER_TEAM_ROUND
-        ) {
+            | "speaker"
+            | "top_speaker"
+            | "hybrid"
+            | TOURNAMENT_WIN
+            | RECENT_TOP_SPEAKER
+            | NOVICE_SPEAKER
+            | TOP_SPEAKER_TEAM_ROUND => Some(false),
+            "both_divisions" => Some(true),
+            _ => None,
+        };
+        if let Some(division_encoded) = division_encoded {
             clue.weighted_matches = clue
                 .occurrences
                 .iter()
                 .map(|(person, matches)| {
-                    (
-                        person.clone(),
-                        weighted_tournaments(matches.as_slice().iter(), &weights),
-                    )
+                    let total = if division_encoded {
+                        weighted_tournaments(
+                            matches.as_slice().iter().map(|id| id.div_euclid(2)),
+                            &weights,
+                        )
+                    } else {
+                        weighted_tournaments(matches.as_slice().iter().copied(), &weights)
+                    };
+                    (person.clone(), total)
                 })
                 .collect();
         }

@@ -94,18 +94,26 @@ async fn linked_careers_keep_private_awards_and_count_distinct_qualifying_events
     assert!(!catalog.clues.contains_key("attendance_semester:5"));
     assert_eq!(
         catalog.rarity["a1"].total(),
-        super::rarity(1, 20.0, 0, 4.5).total()
+        super::rarity(1, 20.0, 0, 5).total()
     );
     let attendance = catalog.rarity["a1"].attendance.unwrap();
     assert_eq!(attendance.tournaments, 5);
-    assert_eq!(attendance.weighted, 4.5);
+    assert!(attendance.weighted.is_none());
     assert_eq!(
         catalog.clues["event:Nationals:1"].weighted_matches["a1"],
         1.5
     );
     assert_eq!(catalog.clues["top_speaker"].weighted_matches["a1"], 1.5);
-    assert!(catalog.clues["partner:a1"].weighted_matches.is_empty());
-    assert!(catalog.clues["SOTY:10"].weighted_matches.is_empty());
+    assert_eq!(catalog.clues["both_divisions"].weighted_matches["a1"], 2.25);
+    for key in [
+        "school:1",
+        "partner:a1",
+        "partner_school:1",
+        "attendance_semester:3",
+        "SOTY:10",
+    ] {
+        assert!(catalog.clues[key].weighted_matches.is_empty(), "{key}");
+    }
 }
 
 #[test]
@@ -133,6 +141,35 @@ fn existing_breakdowns_keep_their_original_rarity_total() {
     assert_eq!(saved.total(), 50.4);
     assert_eq!(saved.legacy_award_discount, Some(3.6));
     assert!(saved.attendance.is_none());
+
+    let weighted_attendance: CareerRarity = serde_json::from_value(serde_json::json!({
+        "base": 64.0,
+        "inactivity": 12.0,
+        "standings_discount": 10.0,
+        "career_discount": 4.0,
+        "attendance_discount": 8.0,
+        "attendance": {
+            "tournaments": 16,
+            "weighted": 17.32
+        }
+    }))
+    .unwrap();
+    let attendance = weighted_attendance.attendance.unwrap();
+    assert_eq!(attendance.tournaments, 16);
+    assert_eq!(attendance.weighted, Some(17.32));
+
+    let unweighted_json = serde_json::to_value(CareerRarity {
+        attendance: Some(Attendance {
+            tournaments: 5,
+            weighted: None,
+        }),
+        ..CareerRarity::default()
+    })
+    .unwrap();
+    assert_eq!(
+        unweighted_json["attendance"],
+        serde_json::json!({"tournaments": 5})
+    );
 }
 
 #[tokio::test]
@@ -159,7 +196,7 @@ async fn linked_rarity_combines_career_spans_and_counts_seasonal_points_once() {
     .unwrap();
     assert_eq!(
         catalog.rarity["a1"].total(),
-        super::rarity(1, 150.0, 4, 4.5).total()
+        super::rarity(1, 150.0, 4, 5).total()
     );
     assert_eq!(catalog.clues["SOTY:10"].frequency("a1"), 1.0);
     assert_eq!(catalog.clues["TOTY:10"].frequency("a1"), 1.0);
@@ -226,14 +263,14 @@ fn attendance_clues_count_qualifying_semesters_years_and_careers_separately() {
 
 #[test]
 fn rarity_rises_with_time_away_and_drops_with_standings_points_and_attendance() {
-    let reference = rarity(4, 20.0, 0, 0.0).total();
-    assert!(rarity(5, 20.0, 0, 0.0).total() > reference);
-    assert!(rarity(4, 10.0, 0, 0.0).total() > reference);
-    assert!(rarity(2, 100.0, 8, 0.0).total() < rarity(2, 100.0, 4, 0.0).total());
-    assert!(rarity(2, 100.0, 4, 0.0).total() < rarity(2, 100.0, 1, 0.0).total());
+    let reference = rarity(4, 20.0, 0, 0).total();
+    assert!(rarity(5, 20.0, 0, 0).total() > reference);
+    assert!(rarity(4, 10.0, 0, 0).total() > reference);
+    assert!(rarity(2, 100.0, 8, 0).total() < rarity(2, 100.0, 4, 0).total());
+    assert!(rarity(2, 100.0, 4, 0).total() < rarity(2, 100.0, 1, 0).total());
 
     let scores: Vec<_> = (0..=16)
-        .map(|age| rarity(age, 100.0, 0, 0.0).total())
+        .map(|age| rarity(age, 100.0, 0, 0).total())
         .collect();
     assert!((scores[2] - scores[0] - 1.0).abs() < 1e-9);
     assert!(scores[4] - scores[0] > 25.0);
@@ -241,8 +278,8 @@ fn rarity_rises_with_time_away_and_drops_with_standings_points_and_attendance() 
     assert!(scores[13] - scores[6] > 30.0);
     assert!(scores.windows(2).all(|pair| pair[0] <= pair[1]));
 
-    let recent_discount = rarity(2, 0.0, 0, 0.0).total() - rarity(2, 0.0, 0, 20.0).total();
-    let historical_discount = rarity(15, 0.0, 0, 0.0).total() - rarity(15, 0.0, 0, 20.0).total();
+    let recent_discount = rarity(2, 0.0, 0, 0).total() - rarity(2, 0.0, 0, 20).total();
+    let historical_discount = rarity(15, 0.0, 0, 0).total() - rarity(15, 0.0, 0, 20).total();
     assert!(recent_discount > 15.0);
     assert!(historical_discount > 0.0);
     assert!(historical_discount < recent_discount / 2.0);

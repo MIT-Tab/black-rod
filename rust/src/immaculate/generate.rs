@@ -645,7 +645,12 @@ pub(super) fn build(
             for person in &clue.people {
                 let pid = person_ids[person.as_str()];
                 bits[pid >> 6] |= 1_u64 << (pid & 63);
-                let frequency = clue.frequency(person);
+                let frequency = clue
+                    .weighted_matches
+                    .get(person)
+                    .copied()
+                    .unwrap_or_else(|| clue.frequency(person))
+                    .max(1.0);
                 if frequency > 1.0 {
                     discounts.insert(pid, scale * frequency.log2());
                 }

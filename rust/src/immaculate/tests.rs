@@ -384,7 +384,8 @@ async fn hiding_a_linked_partner_generates_a_new_daily_board() {
     let estimate = &legacy["answers"][0];
     assert_eq!(estimate["score"], answer["score"]);
     assert!(estimate["recalculated_score"].is_i64());
-    assert!(estimate["explanation"]["career"]["attendance"]["weighted"].is_number());
+    assert!(estimate["explanation"]["career"]["attendance"]["tournaments"].is_u64());
+    assert!(estimate["explanation"]["career"]["attendance"]["weighted"].is_null());
     assert!(estimate["explanation"]["career"]["legacy_award_discount"].is_null());
     assert!(!estimate["explanation"].is_null());
 }

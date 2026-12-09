@@ -90,6 +90,20 @@ function renderScoreExplanation(answer) {
   const legacyAdjustment =
     career.legacy_award_discount ?? career.prestige_discount ?? 0;
   const { attendance } = career;
+  const attendanceWeighted = attendance?.weighted != null;
+  const attendanceDetail = attendance
+    ? (() => {
+        const count = `${attendance.tournaments} ${attendance.tournaments === 1 ? "tournament" : "tournaments"}`;
+        return attendanceWeighted
+          ? `${count} · ${scoreNumber.format(attendance.weighted)} weighted`
+          : count;
+      })()
+    : null;
+  const hasWeightedClue = frequencies.some(
+    ({ matches, weighted_matches: weighted }) =>
+      weighted != null &&
+      scoreNumber.format(weighted) !== scoreNumber.format(matches),
+  );
   const rows = [
     ["Starting rarity", career.base],
     ["Time since last active season", career.inactivity, true],
@@ -103,8 +117,7 @@ function renderScoreExplanation(answer) {
       "Tournament attendance",
       -career.attendance_discount,
       true,
-      attendance &&
-        `${attendance.tournaments} tournaments · ${scoreNumber.format(attendance.weighted)} weighted`,
+      attendanceDetail,
     ],
     ...frequencies.map(
       ({ matches, discount, weighted_matches: weighted }, index) => {
@@ -160,8 +173,12 @@ function renderScoreExplanation(answer) {
     breakdown.append(row);
   });
   panel.append(breakdown);
-  if (attendance) {
+  if (attendanceWeighted) {
     addNote("Larger fields count more. Nationals count double.");
+  } else if (hasWeightedClue) {
+    addNote(
+      "Larger fields count more for tournament accomplishments. Nationals count double.",
+    );
   }
   if (minimum) addNote("This square’s minimum raised the score.");
   if (capped) addNote(`This answer reached its ${cap}-point cap.`);
