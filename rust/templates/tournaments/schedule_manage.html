@@ -14,14 +14,6 @@
     gap: 0.75rem;
     margin-bottom: 1rem;
 }
-.apda-sm-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-    gap: 0.75rem;
-}
-.apda-sm-grid .apda-sm-wide {
-    grid-column: span 2;
-}
 .apda-sm-table input[type="text"],
 .apda-sm-table input[type="url"],
 .apda-sm-table input[type="date"],
@@ -41,23 +33,15 @@
     background: transparent;
     color: inherit;
 }
-@media (max-width: 720px) {
-    .apda-sm-grid .apda-sm-wide {
-        grid-column: span 1;
-    }
-}
 </style>
 {% endblock extra_head %}
 
 {% block content %}
 <div class="apda-sm-wrap">
-    <div class="card shadow-sm mb-4">
+    <div class="card mb-4">
         <div class="card-body">
             <div class="apda-sm-head">
-                <div>
-                    <h3 class="mb-1">Manage Schedule · {{ season_display }}</h3>
-                    <p class="text-muted mb-0">Add tournaments, drop in invite links, tag formats, or post APDA Meeting / Elections weekends.</p>
-                </div>
+                <h3 class="mb-0">Manage Schedule · {{ season_display }}</h3>
                 <div class="d-flex flex-wrap align-items-center" style="gap: 0.5rem;">
                     <a class="btn btn-outline-secondary btn-sm" href="{{ schedule_url }}">&larr; Back to Schedule</a>
                     <ul class="nav nav-pills mb-0">
@@ -91,20 +75,12 @@
                 <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">
                 <input type="hidden" name="action" value="create">
                 <input type="hidden" name="season" value="{{ current_season }}">
-                <div class="apda-sm-grid">
-                    <div class="apda-sm-wide">
+                <div class="form-row">
+                    <div class="form-group col-md-6">
                         <label class="small font-weight-bold mb-1" for="add-name">Tournament / Event Name</label>
                         <input id="add-name" class="form-control form-control-sm" type="text" name="name" required maxlength="200" placeholder="e.g. Columbia University or APDA Meeting">
                     </div>
-                    <div>
-                        <label class="small font-weight-bold mb-1" for="add-start">Start Date</label>
-                        <input id="add-start" class="form-control form-control-sm" type="date" name="start_date" required>
-                    </div>
-                    <div>
-                        <label class="small font-weight-bold mb-1" for="add-end">End Date (optional)</label>
-                        <input id="add-end" class="form-control form-control-sm" type="date" name="end_date">
-                    </div>
-                    <div>
+                    <div class="form-group col-md-3">
                         <label class="small font-weight-bold mb-1" for="add-kind">Type</label>
                         <select id="add-kind" class="form-control form-control-sm" name="entry_kind">
                             <option value="tournament">Sanctioned Tournament</option>
@@ -112,20 +88,7 @@
                             <option value="weekend_event">Weekend Event (Meeting / Elections)</option>
                         </select>
                     </div>
-                    <div class="apda-sm-wide">
-                        <label class="small font-weight-bold mb-1" for="add-invite">Invite URL (Facebook / Registration)</label>
-                        <input id="add-invite" class="form-control form-control-sm" type="url" name="invite_url" maxlength="500" placeholder="https://www.facebook.com/events/...">
-                    </div>
-                    <div class="apda-sm-wide">
-                        <label class="small font-weight-bold mb-1" for="add-tags">Tags (comma-separated)</label>
-                        <input id="add-tags" class="form-control form-control-sm" type="text" name="tags" maxlength="200" placeholder="Open, Motions">
-                        <div class="mt-1">
-                            {% for tag in known_tags %}
-                                <button type="button" class="apda-sm-chip" data-append-tag="{{ tag.0 }}" data-target="add-tags">+ {{ tag.0 }}</button>
-                            {% endfor %}
-                        </div>
-                    </div>
-                    <div>
+                    <div class="form-group col-md-3">
                         <label class="small font-weight-bold mb-1" for="add-tid">Link Results Tournament</label>
                         <select id="add-tid" class="form-control form-control-sm" name="tournament_id">
                             <option value="">Auto-match by date &amp; name</option>
@@ -134,27 +97,52 @@
                             {% endfor %}
                         </select>
                     </div>
-                    <div>
+                </div>
+                <div class="form-row">
+                    <div class="form-group col-md-3">
+                        <label class="small font-weight-bold mb-1" for="add-start">Start Date</label>
+                        <input id="add-start" class="form-control form-control-sm" type="date" name="start_date" required>
+                    </div>
+                    <div class="form-group col-md-3">
+                        <label class="small font-weight-bold mb-1" for="add-end">End Date (optional)</label>
+                        <input id="add-end" class="form-control form-control-sm" type="date" name="end_date">
+                    </div>
+                    <div class="form-group col-md-2">
                         <label class="small font-weight-bold mb-1" for="add-note">Date Note (optional)</label>
                         <input id="add-note" class="form-control form-control-sm" type="text" name="date_note" maxlength="64" placeholder="e.g. (16–17th)">
                     </div>
-                    <div>
+                    <div class="form-group col-md-2">
                         <label class="small font-weight-bold mb-1" for="add-label">Custom Date Label (optional)</label>
                         <input id="add-label" class="form-control form-control-sm" type="text" name="date_label" maxlength="40" placeholder="e.g. Dec 27 – Jan 4">
                     </div>
-                    <div>
-                        <label class="small font-weight-bold mb-1" for="add-order">Sort Order</label>
+                    <div class="form-group col-md-2">
+                        <label class="small font-weight-bold mb-1" for="add-order">Display Order</label>
                         <input id="add-order" class="form-control form-control-sm" type="number" name="sort_order" value="0">
                     </div>
                 </div>
-                <div class="mt-3">
+                <div class="form-row">
+                    <div class="form-group col-md-6">
+                        <label class="small font-weight-bold mb-1" for="add-invite">Invite URL (Facebook / Registration)</label>
+                        <input id="add-invite" class="form-control form-control-sm" type="url" name="invite_url" maxlength="500" placeholder="https://www.facebook.com/events/...">
+                    </div>
+                    <div class="form-group col-md-6">
+                        <label class="small font-weight-bold mb-1" for="add-tags">Tags (comma-separated)</label>
+                        <input id="add-tags" class="form-control form-control-sm" type="text" name="tags" maxlength="200" placeholder="Open, Motions">
+                        <div class="mt-1">
+                            {% for tag in known_tags %}
+                                <button type="button" class="apda-sm-chip" data-append-tag="{{ tag.0 }}" data-target="add-tags">+ {{ tag.0 }}</button>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+                <div class="mt-2">
                     <button type="submit" class="btn btn-primary btn-sm">Add Entry</button>
                 </div>
             </form>
         </div>
     </div>
 
-    <div class="card shadow-sm">
+    <div class="card">
         <div class="card-body">
             <h5 class="mb-3">Scheduled Entries ({{ entries|length }})</h5>
             {% if entries %}
@@ -224,7 +212,7 @@
                     </table>
                 </div>
             {% else %}
-                <p class="text-muted mb-0">No custom schedule entries for {{ season_display }}. Historical tournaments from results are still shown automatically on the schedule page.</p>
+                <p class="text-muted mb-0">No manual schedule entries for {{ season_display }}.</p>
             {% endif %}
         </div>
     </div>

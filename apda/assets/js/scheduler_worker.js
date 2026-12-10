@@ -340,7 +340,7 @@ function buildMatching(schools, dates, seed, settings) {
 
   if (edges.length === 0) {
     throw new Error(
-      "The uploaded inputs do not produce any valid scheduling edges.",
+      "The uploaded inputs do not produce any valid school-to-date pairings.",
     );
   }
 
@@ -524,7 +524,7 @@ workerScope.onmessage = (event) => {
 
     if (type === "runBatch") {
       if (!workerState) {
-        throw new Error("Worker state is not initialized.");
+        throw new Error("Scheduler is not initialized.");
       }
       const batchResult = runSeedBatch(payload.startSeed, payload.endSeed);
       workerScope.postMessage({

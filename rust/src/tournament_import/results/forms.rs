@@ -138,7 +138,8 @@ fn extract_person(value: Option<&String>, errors: &mut Vec<String>) -> Option<i6
 }
 
 pub(super) fn submitted(values: &FormValues, reviewing: bool) -> Vec<Panel> {
-    const FORM_TAMPERED: &str = "ManagementForm data is missing or has been tampered with.";
+    const FORM_TAMPERED: &str =
+        "Form data is incomplete or invalid. Reload the page and try again.";
     [SCHOOL, DEBATER]
         .into_iter()
         .filter(|_| reviewing)
@@ -152,17 +153,11 @@ pub(super) fn submitted(values: &FormValues, reviewing: bool) -> Vec<Panel> {
                     .map(|value| value.max(0) as usize)
             };
             let Some(total) = count("TOTAL_FORMS") else {
-                panel.errors.push(format!(
-                    "{FORM_TAMPERED} Missing fields: {}-TOTAL_FORMS.",
-                    tab.key
-                ));
+                panel.errors.push(FORM_TAMPERED.to_owned());
                 return panel;
             };
             let Some(initial) = count("INITIAL_FORMS") else {
-                panel.errors.push(format!(
-                    "{FORM_TAMPERED} Missing fields: {}-INITIAL_FORMS.",
-                    tab.key
-                ));
+                panel.errors.push(FORM_TAMPERED.to_owned());
                 return panel;
             };
             panel.initial_count = initial;

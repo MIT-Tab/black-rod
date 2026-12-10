@@ -6,16 +6,12 @@
     <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 {% endblock extra_head %}
-{% block font_awesome %}
-    {% include "base/_font_awesome.html" %}
-{% endblock font_awesome %}
 {% block content %}
     <div class="row mt-lg-5 ml-lg-2 mr-lg-2 mb-lg-5 m-1">
         <div class="col-lg-12">
             <div class="card m-2">
                 <div class="card-body">
-                    <h5 class="card-title">Admin Tools</h5>
-                    <p class="card-text">Welcome to the APDA Admin Tools page. This is a central location for administrative functions.</p>
+                    <h5 class="card-title mb-3">Admin Tools</h5>
                     {% for message in messages %}
                         <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
                             {{ message }}
@@ -31,176 +27,140 @@
                     {% endif %}
                     <div class="row">
                         <div class="col-md-6">
-                            <h6>Quick Links</h6>
+                            <h6>Tools</h6>
                             <ul class="list-group list-group-flush">
-                                <li class="list-group-item">
+                                <li class="list-group-item px-0">
                                     <a href="{% url 'core:doty' %}"
                                        class="btn btn-outline-primary btn-sm">DOTY Preview</a>
                                     <span class="text-muted ml-2">Hypothetical seasonal debater standings</span>
                                 </li>
-                                <li class="list-group-item">
+                                <li class="list-group-item px-0">
                                     <a href="{% url 'core:speaks_statistics' %}"
                                        class="btn btn-outline-primary btn-sm">Speaks Statistics</a>
                                     <span class="text-muted ml-2">Seasonal speaks percentiles and sample sizes</span>
                                 </li>
-                                <li class="list-group-item">
-                                    <a href="/admin/" class="btn btn-outline-primary btn-sm">Django Admin</a>
-                                    <span class="text-muted ml-2">Manage database records</span>
+                                <li class="list-group-item px-0">
+                                    <a href="/admin/" class="btn btn-outline-primary btn-sm">Site Admin</a>
+                                    <span class="text-muted ml-2">Browse and edit records</span>
                                 </li>
-                                <li class="list-group-item">
+                                <li class="list-group-item px-0">
                                     <a href="{% url 'core:tournament_dataentry' %}"
-                                       class="btn btn-outline-success btn-sm">Enter Results</a>
-                                    <span class="text-muted ml-2">Add tournament results</span>
+                                       class="btn btn-outline-primary btn-sm">Enter Results</a>
                                 </li>
-                                <li class="list-group-item">
+                                <li class="list-group-item px-0">
                                     <a href="{% url 'core:mittab_dashboard' %}"
-                                       class="btn btn-outline-danger btn-sm">Mit-Tab Dashboard</a>
-                                    <span class="text-muted ml-2">View the Mit-Tab Dashboard</span>
+                                       class="btn btn-outline-primary btn-sm">Mit-Tab Dashboard</a>
+                                    <span class="text-muted ml-2">Active tournaments on nu-tab.com</span>
                                 </li>
-                                <li class="list-group-item">
+                                <li class="list-group-item px-0">
                                     <a href="{% url 'core:rankings_recompute' %}"
-                                       class="btn btn-outline-warning btn-sm">Rankings Recompute</a>
-                                    <span class="text-muted ml-2">Recompute TOTY, SOTY, or NOTY rankings</span>
+                                       class="btn btn-outline-primary btn-sm">Rankings Recompute</a>
+                                    <span class="text-muted ml-2">Rebuild TOTY, SOTY, or NOTY standings</span>
                                 </li>
-                                <li class="list-group-item">
+                                <li class="list-group-item px-0">
                                     <a href="{% url 'core:scheduling_dashboard' %}"
-                                       class="btn btn-outline-info btn-sm">Scheduling Workspace</a>
-                                    <span class="text-muted ml-2">Upload scheduling CSVs, tune rules, and run the scheduler</span>
+                                       class="btn btn-outline-primary btn-sm">Scheduling</a>
+                                    <span class="text-muted ml-2">Upload CSVs, adjust rules, and run the scheduler</span>
                                 </li>
-                                <li class="list-group-item">
+                                <li class="list-group-item px-0">
                                     <a href="{% url 'core:tournament_pipeline_audit' %}"
                                        class="btn btn-outline-primary btn-sm">Tournament Data Audit</a>
                                     <span class="text-muted ml-2">Review round completeness and edit individual ballots</span>
                                 </li>
-                                <li class="list-group-item">
+                                <li class="list-group-item px-0">
                                     <a href="{% url 'core:school_short_name_audit' %}"
                                        class="btn btn-outline-primary btn-sm">School Short Names</a>
-                                    <span class="text-muted ml-2">Review missing or duplicate school short names</span>
+                                    <span class="text-muted ml-2">Review missing or duplicate short names</span>
                                 </li>
-                                <li class="list-group-item">
-                                    <a href="#elo-cache"
-                                       class="btn btn-outline-secondary btn-sm">Invalidate ELO Cache</a>
-                                    <span class="text-muted ml-2">Clear cached ELO dashboard and runtime pipeline data</span>
-                                </li>
-                                <li class="list-group-item">
-                                    <a href="#synthetic-resolution"
-                                       class="btn btn-outline-dark btn-sm">Synthetic Resolver</a>
-                                    <span class="text-muted ml-2">Resolve synthetic debaters, schools, or teams into canonical records</span>
-                                </li>
-                                <li class="list-group-item">
-                                    <a href="#round-amendments"
-                                       class="btn btn-outline-dark btn-sm">Round Amendments</a>
-                                    <span class="text-muted ml-2">Upload JSON amendments for imported round data and tournament import fixes</span>
-                                </li>
-                                <li class="list-group-item">
+                                <li class="list-group-item px-0">
                                     <a href="{% url 'core:synthetic_resolution_suggestions' %}"
-                                       class="btn btn-outline-dark btn-sm">Synthetic Suggestions</a>
-                                    <span class="text-muted ml-2">Review suggested synthetic debater to canonical debater resolutions</span>
+                                       class="btn btn-outline-primary btn-sm">Synthetic Suggestions</a>
+                                    <span class="text-muted ml-2">Match synthetic records to canonical profiles</span>
                                 </li>
-                                <li class="list-group-item">
+                                <li class="list-group-item px-0">
                                     <a href="{% url 'core:synthetic_cleanup' %}"
-                                       class="btn btn-outline-dark btn-sm">Synthetic Cleanup</a>
-                                    <span class="text-muted ml-2">Delete synthetic schools, debaters, or teams that have no remaining references anywhere else in the DB</span>
+                                       class="btn btn-outline-primary btn-sm">Synthetic Cleanup</a>
+                                    <span class="text-muted ml-2">Delete unreferenced synthetic schools, debaters, or teams</span>
+                                </li>
+                                <li class="list-group-item px-0">
+                                    <a href="#round-amendments"
+                                       class="btn btn-outline-primary btn-sm">Round Amendments</a>
+                                    <span class="text-muted ml-2">Apply batch round and import updates from JSON</span>
                                 </li>
                             </ul>
                         </div>
-                        <div class="col-md-6">
-                            <h6>System Information</h6>
-                            <div class="card">
-                                <div class="card-body">
-                                    <p>
-                                        <strong>Current User:</strong> {{ user.username }}
-                                    </p>
-                                    <p>
-                                        <strong>User Type:</strong>
-                                        {% if user.is_superuser %}
-                                            <span class="badge badge-danger">Superuser</span>
-                                        {% else %}
-                                            <span class="badge badge-secondary">Regular User</span>
+                        <div class="col-md-6 mt-4 mt-md-0">
+                            <section id="elo-cache" class="pb-3 mb-3 border-bottom">
+                                <h6>ELO Cache</h6>
+                                <p class="text-muted small mb-2">Clear cached ELO rankings after updating rounds, quals, or debater profiles.</p>
+                                <form method="post" action="{% url 'core:invalidate_elo_cache' %}">
+                                    {% csrf_token %}
+                                    <button class="btn btn-outline-secondary btn-sm" type="submit">Clear ELO Cache</button>
+                                </form>
+                            </section>
+                            <section id="synthetic-resolution" class="pb-3 mb-3 border-bottom">
+                                <h6>Resolve Synthetic Entity</h6>
+                                <form method="post" action="{% url 'core:synthetic_resolution' %}">
+                                    {% csrf_token %}
+                                    <div class="form-group">
+                                        <label for="entity_type">Entity Type</label>
+                                        <select class="form-control" name="entity_type" id="entity_type" required>
+                                            <option value="debater">Debater</option>
+                                            <option value="school">School</option>
+                                            <option value="team">Team</option>
+                                        </select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="synthetic_id">Synthetic ID</label>
+                                        <input class="form-control" type="number" name="synthetic_id" id="synthetic_id" required>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="synthetic_search">Find Synthetic Record</label>
+                                        <select class="form-control resolver-search"
+                                                id="synthetic_search"
+                                                data-target-input="synthetic_id"
+                                                data-synthetic="true"></select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="target_id">Target ID</label>
+                                        <input class="form-control" type="number" name="target_id" id="target_id" required>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="target_search">Find Target Record</label>
+                                        <select class="form-control resolver-search"
+                                                id="target_search"
+                                                data-target-input="target_id"
+                                                data-synthetic="false"></select>
+                                    </div>
+                                    <div class="form-group">
+                                        <label for="reason">Reason</label>
+                                        <input class="form-control" type="text" name="reason" id="reason" placeholder="Manual reconciliation">
+                                    </div>
+                                    <button class="btn btn-outline-dark btn-sm" type="submit">Resolve</button>
+                                </form>
+                            </section>
+                            <section id="round-amendments">
+                                <h6>Round Amendments</h6>
+                                <p class="text-muted small">Upload a JSON file to apply synthetic resolutions, update imported rounds, or move tournament imports.</p>
+                                <form method="post"
+                                      action="{% url 'core:round_amendments_upload' %}"
+                                      enctype="multipart/form-data">
+                                    {% csrf_token %}
+                                    <div class="form-group">
+                                        <label for="{{ round_amendment_form.amendment_file.id_for_label }}">{{ round_amendment_form.amendment_file.label }}</label>
+                                        {{ round_amendment_form.amendment_file }}
+                                        {% if round_amendment_form.amendment_file.help_text %}
+                                            <small class="form-text text-muted">{{ round_amendment_form.amendment_file.help_text }}</small>
                                         {% endif %}
-                                    </p>
-                                </div>
-                            </div>
-                            <div class="card mt-3" id="elo-cache">
-                                <div class="card-body">
-                                    <h6 class="card-title">Invalidate ELO Cache</h6>
-                                    <p class="card-text text-muted">Use this after updating rounds, quals, or debater identity data when you need the ELO dashboard to recompute from fresh state.</p>
-                                    <form method="post" action="{% url 'core:invalidate_elo_cache' %}">
-                                        {% csrf_token %}
-                                        <button class="btn btn-outline-secondary btn-sm" type="submit">Invalidate ELO Cache</button>
-                                    </form>
-                                </div>
-                            </div>
-                            <div class="card mt-3" id="synthetic-resolution">
-                                <div class="card-body">
-                                    <h6 class="card-title">Resolve Synthetic Entity</h6>
-                                    <form method="post" action="{% url 'core:synthetic_resolution' %}">
-                                        {% csrf_token %}
-                                        <div class="form-group">
-                                            <label for="entity_type">Entity Type</label>
-                                            <select class="form-control" name="entity_type" id="entity_type" required>
-                                                <option value="debater">Debater</option>
-                                                <option value="school">School</option>
-                                                <option value="team">Team</option>
-                                            </select>
-                                        </div>
-                                        <div class="form-group">
-                                            <label for="synthetic_id">Synthetic ID</label>
-                                            <input class="form-control" type="number" name="synthetic_id" id="synthetic_id" required>
-                                            <small class="form-text text-muted">Type an ID directly, or use the synthetic-only search below.</small>
-                                        </div>
-                                        <div class="form-group">
-                                            <label for="synthetic_search">Synthetic Search</label>
-                                            <select class="form-control resolver-search"
-                                                    id="synthetic_search"
-                                                    data-target-input="synthetic_id"
-                                                    data-synthetic="true"></select>
-                                            <small class="form-text text-muted">Search by ID or by the current entity's name fields. Results are restricted to synthetic records.</small>
-                                        </div>
-                                        <div class="form-group">
-                                            <label for="target_id">Target ID</label>
-                                            <input class="form-control" type="number" name="target_id" id="target_id" required>
-                                            <small class="form-text text-muted">Type an ID directly, or use the canonical-only search below.</small>
-                                        </div>
-                                        <div class="form-group">
-                                            <label for="target_search">Target Search</label>
-                                            <select class="form-control resolver-search"
-                                                    id="target_search"
-                                                    data-target-input="target_id"
-                                                    data-synthetic="false"></select>
-                                            <small class="form-text text-muted">Search by ID or by the current entity's name fields. Results are restricted to non-synthetic records.</small>
-                                        </div>
-                                        <div class="form-group">
-                                            <label for="reason">Reason</label>
-                                            <input class="form-control" type="text" name="reason" id="reason" placeholder="Manual reconciliation">
-                                        </div>
-                                        <button class="btn btn-outline-dark btn-sm" type="submit">Resolve</button>
-                                    </form>
-                                </div>
-                            </div>
-                            <div class="card mt-3" id="round-amendments">
-                                <div class="card-body">
-                                    <h6 class="card-title">Round Amendments</h6>
-                                    <p class="card-text text-muted">Upload a JSON file to apply synthetic resolutions, create/update/delete imported rounds, delete tournament imports, or move imports between tournaments.</p>
-                                    <form method="post"
-                                          action="{% url 'core:round_amendments_upload' %}"
-                                          enctype="multipart/form-data">
-                                        {% csrf_token %}
-                                        <div class="form-group">
-                                            <label for="{{ round_amendment_form.amendment_file.id_for_label }}">{{ round_amendment_form.amendment_file.label }}</label>
-                                            {{ round_amendment_form.amendment_file }}
-                                            {% if round_amendment_form.amendment_file.help_text %}
-                                                <small class="form-text text-muted">{{ round_amendment_form.amendment_file.help_text }}</small>
-                                            {% endif %}
-                                            {% for error in round_amendment_form.amendment_file.errors %}
-                                                <div class="text-danger small mt-1">{{ error }}</div>
-                                            {% endfor %}
-                                        </div>
-                                        <button class="btn btn-outline-dark btn-sm" type="submit">Upload and Apply</button>
-                                    </form>
-                                    <div class="small text-muted mt-3">
-                                        <strong>Accepted schema:</strong>
-                                        <pre class="mb-0 mt-2"><code>{
+                                        {% for error in round_amendment_form.amendment_file.errors %}
+                                            <div class="text-danger small mt-1">{{ error }}</div>
+                                        {% endfor %}
+                                    </div>
+                                    <button class="btn btn-outline-dark btn-sm" type="submit">Upload and Apply</button>
+                                </form>
+                                <div class="small text-muted mt-3">
+                                    <strong>Accepted schema:</strong>
+                                    <pre class="mb-0 mt-2"><code>{
   "rounds": {
     "update": [{"tournament_id": 1, "import_key": "round-123", "round_label": "R4"}]
   },
@@ -211,9 +171,8 @@
     {"entity_type": "debater", "synthetic_id": 501, "target_id": 77}
   ]
 }</code></pre>
-                                    </div>
                                 </div>
-                            </div>
+                            </section>
                         </div>
                     </div>
                 </div>

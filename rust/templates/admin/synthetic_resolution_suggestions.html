@@ -6,9 +6,6 @@
     <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet">
     <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 {% endblock extra_head %}
-{% block font_awesome %}
-    {% include "base/_font_awesome.html" %}
-{% endblock font_awesome %}
 
 {% block content %}
     <div class="row mt-lg-5 ml-lg-2 mr-lg-2 mb-lg-5 m-1">
@@ -16,25 +13,22 @@
             <div class="d-flex justify-content-between align-items-center mb-2">
                 <a class="btn btn-sm btn-outline-secondary" href="{% url 'core:admin_tools' %}">Back to Admin Tools</a>
             </div>
-            <div class="card shadow-lg rounded-l5">
+            <div class="card">
                 <div class="card-body">
                     <div class="d-flex justify-content-between align-items-center mb-3">
                         <div>
                             <h5 class="card-title mb-1">Synthetic Resolution Suggestions</h5>
                             <p class="text-muted mb-0">
-                                Select synthetic debaters or synthetic schools, then run matching on demand.
+                                Match synthetic debaters and schools to existing records.
                                 {% if cached %}
-                                    <span class="badge badge-info ml-2">Cached</span>
-                                    <a href="?{{ refresh_query }}" class="btn btn-sm btn-outline-secondary ml-2">
-                                        <i class="fas fa-sync-alt"></i> Refresh
-                                    </a>
+                                    <a href="?{{ refresh_query }}" class="btn btn-sm btn-outline-secondary ml-2">Refresh</a>
                                 {% endif %}
                             </p>
                         </div>
-                        <span class="badge badge-pill badge-secondary" id="suggestion-count">{{ suggestion_total }} suggestions</span>
+                        <span class="text-muted small" id="suggestion-count">{{ suggestion_total }} suggestions</span>
                     </div>
 
-                    <form method="get" class="border rounded p-3 mb-4 bg-light">
+                    <form method="get" class="pb-3 mb-4 border-bottom">
                         <input type="hidden" name="run" value="1">
                         <div class="form-row">
                             <div class="form-group col-lg-6">
@@ -69,9 +63,7 @@
                             </div>
                         </div>
                         <div class="d-flex align-items-center">
-                            <button class="btn btn-dark btn-sm mr-2" type="submit">
-                                <i class="fas fa-play mr-1"></i> Run
-                            </button>
+                            <button class="btn btn-dark btn-sm mr-2" type="submit">Run</button>
                             <a class="btn btn-outline-secondary btn-sm" href="{% url 'core:synthetic_resolution_suggestions' %}">Clear</a>
                         </div>
                     </form>
@@ -91,9 +83,7 @@
                     {% endif %}
 
                     {% if not ran %}
-                        <div class="alert alert-info mb-0" role="alert">
-                            No suggestions have been loaded yet. Choose synthetic schools or debaters and click <strong>Run</strong>.
-                        </div>
+                        <p class="text-muted mb-0">Select synthetic schools or debaters above and click <strong>Run</strong>.</p>
                     {% elif not suggestion_total %}
                         <div class="alert alert-success mb-0" role="alert">
                             No synthetic resolution candidates found for the current scope.
@@ -103,11 +93,11 @@
                             <div class="suggestion-section mb-4" data-entity-type="debater">
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <h6 class="mb-0">Debater Suggestions</h6>
-                                    <span class="badge badge-light" data-section-count>{{ debater_suggestions|length }}</span>
+                                    <span class="text-muted small" data-section-count>{{ debater_suggestions|length }}</span>
                                 </div>
                                 <div class="table-responsive">
                                     <table class="table table-sm table-hover align-middle mb-0">
-                                        <thead class="thead-light text-uppercase small">
+                                        <thead class="thead-light small">
                                             <tr>
                                                 <th style="min-width: 240px;">Synthetic Debater</th>
                                                 <th style="min-width: 240px;">Canonical Debater</th>
@@ -122,7 +112,7 @@
                                                     data-synthetic-id="{{ pair.synthetic_debater.id }}"
                                                     data-target-id="{{ pair.canonical_debater.id }}">
                                                     <td class="align-middle py-2">
-                                                        <div class="font-weight-bold text-dark">{{ pair.synthetic_debater.name }}</div>
+                                                        <div class="font-weight-bold">{{ pair.synthetic_debater.name }}</div>
                                                         <div class="text-muted small">
                                                             ID {{ pair.synthetic_debater.id }}
                                                             &middot;
@@ -134,12 +124,11 @@
                                                             &middot;
                                                             {{ pair.synthetic_debater.first_season|default:"?" }} – {{ pair.synthetic_debater.latest_season|default:"?" }}
                                                             &middot;
-                                                            <span class="badge badge-dark">Synthetic</span>
-                                                            <span class="badge badge-info">{{ pair.synthetic_debater.total_results }} results</span>
+                                                            {{ pair.synthetic_debater.total_results }} results
                                                         </div>
                                                     </td>
                                                     <td class="align-middle py-2">
-                                                        <div class="font-weight-bold text-dark">{{ pair.canonical_debater.name }}</div>
+                                                        <div class="font-weight-bold">{{ pair.canonical_debater.name }}</div>
                                                         <div class="text-muted small">
                                                             ID {{ pair.canonical_debater.id }}
                                                             &middot;
@@ -151,45 +140,40 @@
                                                             &middot;
                                                             {{ pair.canonical_debater.first_season|default:"?" }} – {{ pair.canonical_debater.latest_season|default:"?" }}
                                                             &middot;
-                                                            <span class="badge badge-success">Canonical</span>
-                                                            <span class="badge badge-info">{{ pair.canonical_debater.total_results }} results</span>
+                                                            {{ pair.canonical_debater.total_results }} results
                                                         </div>
                                                     </td>
-                                                    <td class="align-middle py-2">
-                                                        <div class="d-flex flex-column gap-1">
+                                                    <td class="align-middle py-2 small">
+                                                        <div>
                                                             {% if pair.same_school %}
-                                                                <span class="badge badge-warning px-2 py-1 text-uppercase small">
-                                                                    <i class="fas fa-school mr-1"></i> Same School
-                                                                </span>
+                                                                <span class="badge badge-warning">Same school</span>
                                                             {% else %}
-                                                                <span class="badge badge-light px-2 py-1 text-uppercase small">Different Schools</span>
+                                                                <span class="text-muted">Different schools</span>
                                                             {% endif %}
                                                             {% if pair.min_results <= 5 and pair.max_results > 5 %}
-                                                                <span class="badge badge-danger px-2 py-1 text-uppercase small mt-1">
-                                                                    <i class="fas fa-exclamation-triangle mr-1"></i> Low Results
-                                                                </span>
+                                                                <span class="badge badge-danger ml-1">Low results</span>
                                                             {% endif %}
-                                                            <span class="badge badge-secondary px-2 py-1 small mt-1">
-                                                                {% widthratio pair.name_similarity 1 100 %}% Match
-                                                            </span>
+                                                        </div>
+                                                        <div class="text-muted">
+                                                            {% widthratio pair.name_similarity 1 100 %}% match
                                                         </div>
                                                     </td>
                                                     <td class="text-right align-middle py-2">
                                                         <button type="button"
-                                                                class="btn btn-dark btn-sm shadow-sm px-3 synthetic-action-btn"
+                                                                class="btn btn-dark btn-sm px-3 synthetic-action-btn"
                                                                 data-action="resolve"
                                                                 data-entity-type="debater"
                                                                 data-synthetic-id="{{ pair.synthetic_debater.id }}"
                                                                 data-target-id="{{ pair.canonical_debater.id }}">
-                                                            <i class="fas fa-check mr-1"></i> Resolve
+                                                            Resolve
                                                         </button>
                                                         <button type="button"
-                                                                class="btn btn-outline-secondary btn-sm shadow-sm px-3 synthetic-action-btn ml-1"
+                                                                class="btn btn-outline-secondary btn-sm px-3 synthetic-action-btn ml-1"
                                                                 data-action="reject"
                                                                 data-entity-type="debater"
                                                                 data-synthetic-id="{{ pair.synthetic_debater.id }}"
                                                                 data-target-id="{{ pair.canonical_debater.id }}">
-                                                            <i class="fas fa-times mr-1"></i> Reject
+                                                            Reject
                                                         </button>
                                                     </td>
                                                 </tr>
@@ -207,11 +191,11 @@
                             <div class="suggestion-section" data-entity-type="school">
                                 <div class="d-flex justify-content-between align-items-center mb-2">
                                     <h6 class="mb-0">School Suggestions</h6>
-                                    <span class="badge badge-light" data-section-count>{{ school_suggestions|length }}</span>
+                                    <span class="text-muted small" data-section-count>{{ school_suggestions|length }}</span>
                                 </div>
                                 <div class="table-responsive">
                                     <table class="table table-sm table-hover align-middle mb-0">
-                                        <thead class="thead-light text-uppercase small">
+                                        <thead class="thead-light small">
                                             <tr>
                                                 <th style="min-width: 240px;">Synthetic School</th>
                                                 <th style="min-width: 240px;">Canonical School</th>
@@ -226,57 +210,51 @@
                                                     data-synthetic-id="{{ pair.synthetic_school.id }}"
                                                     data-target-id="{{ pair.canonical_school.id }}">
                                                     <td class="align-middle py-2">
-                                                        <div class="font-weight-bold text-dark">{{ pair.synthetic_school.name }}</div>
+                                                        <div class="font-weight-bold">{{ pair.synthetic_school.name }}</div>
                                                         <div class="text-muted small">
                                                             ID {{ pair.synthetic_school.id }}
-                                                            &middot;
-                                                            <span class="badge badge-dark">Synthetic</span>
                                                             {% if pair.synthetic_school.short_name %}
-                                                                <span class="badge badge-info">{{ pair.synthetic_school.short_name }}</span>
+                                                                &middot; {{ pair.synthetic_school.short_name }}
                                                             {% endif %}
                                                         </div>
                                                     </td>
                                                     <td class="align-middle py-2">
-                                                        <div class="font-weight-bold text-dark">{{ pair.canonical_school.name }}</div>
+                                                        <div class="font-weight-bold">{{ pair.canonical_school.name }}</div>
                                                         <div class="text-muted small">
                                                             ID {{ pair.canonical_school.id }}
-                                                            &middot;
-                                                            <span class="badge badge-success">Canonical</span>
                                                             {% if pair.canonical_school.short_name %}
-                                                                <span class="badge badge-info">{{ pair.canonical_school.short_name }}</span>
+                                                                &middot; {{ pair.canonical_school.short_name }}
                                                             {% endif %}
                                                         </div>
                                                     </td>
-                                                    <td class="align-middle py-2">
-                                                        <div class="d-flex flex-column gap-1">
+                                                    <td class="align-middle py-2 small">
+                                                        <div>
                                                             {% if pair.same_short_name %}
-                                                                <span class="badge badge-warning px-2 py-1 text-uppercase small">
-                                                                    <i class="fas fa-tag mr-1"></i> Same Short Name
-                                                                </span>
+                                                                <span class="badge badge-warning">Same short name</span>
                                                             {% else %}
-                                                                <span class="badge badge-light px-2 py-1 text-uppercase small">Short Names Differ</span>
+                                                                <span class="text-muted">Short names differ</span>
                                                             {% endif %}
-                                                            <span class="badge badge-secondary px-2 py-1 small mt-1">
-                                                                {% widthratio pair.name_similarity 1 100 %}% Match
-                                                            </span>
+                                                        </div>
+                                                        <div class="text-muted">
+                                                            {% widthratio pair.name_similarity 1 100 %}% match
                                                         </div>
                                                     </td>
                                                     <td class="text-right align-middle py-2">
                                                         <button type="button"
-                                                                class="btn btn-dark btn-sm shadow-sm px-3 synthetic-action-btn"
+                                                                class="btn btn-dark btn-sm px-3 synthetic-action-btn"
                                                                 data-action="resolve"
                                                                 data-entity-type="school"
                                                                 data-synthetic-id="{{ pair.synthetic_school.id }}"
                                                                 data-target-id="{{ pair.canonical_school.id }}">
-                                                            <i class="fas fa-check mr-1"></i> Resolve
+                                                            Resolve
                                                         </button>
                                                         <button type="button"
-                                                                class="btn btn-outline-secondary btn-sm shadow-sm px-3 synthetic-action-btn ml-1"
+                                                                class="btn btn-outline-secondary btn-sm px-3 synthetic-action-btn ml-1"
                                                                 data-action="reject"
                                                                 data-entity-type="school"
                                                                 data-synthetic-id="{{ pair.synthetic_school.id }}"
                                                                 data-target-id="{{ pair.canonical_school.id }}">
-                                                            <i class="fas fa-times mr-1"></i> Reject
+                                                            Reject
                                                         </button>
                                                     </td>
                                                 </tr>
@@ -421,10 +399,8 @@
                 }
 
                 btn.disabled = true;
-                const originalHTML = btn.innerHTML;
-                btn.innerHTML = action === 'reject'
-                    ? '<i class="fas fa-spinner fa-spin mr-1"></i> Rejecting...'
-                    : '<i class="fas fa-spinner fa-spin mr-1"></i> Resolving...';
+                const originalText = btn.textContent;
+                btn.textContent = action === 'reject' ? 'Rejecting…' : 'Resolving…';
 
                 const csrfToken = document.querySelector('[name=csrfmiddlewaretoken]')?.value ||
                     document.cookie.split('; ').find(row => row.startsWith('csrftoken='))?.split('=')[1];
@@ -469,7 +445,7 @@
                             'danger'
                         );
                         btn.disabled = false;
-                        btn.innerHTML = originalHTML;
+                        btn.textContent = originalText;
                     })
                     .catch(() => {
                         showAlert(
@@ -479,7 +455,7 @@
                             'danger'
                         );
                         btn.disabled = false;
-                        btn.innerHTML = originalHTML;
+                        btn.textContent = originalText;
                     });
             });
         });

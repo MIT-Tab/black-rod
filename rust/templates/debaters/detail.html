@@ -27,47 +27,39 @@
     {% if object.user == request.user or request.user.is_superuser %}
         <div class="mb-3">
             <a href="{% url 'core:debater_profile_edit' object.pk %}" class="btn btn-primary btn-sm">
-                ✎ Edit Profile
+                Edit Profile
             </a>
         </div>
     {% endif %}
     
     <div class="table-responsive" tabindex="0" role="region" aria-label="Tournament results">
         <table class="table table-bordered">
-            <thead>
-                <th>Field</th>
-                <th>Value</th>
-            </thead>
             <tbody>
                 <tr>
-                    <td>ID</td>
-                    <td>{{ object.id }}</td>
-                </tr>
-                <tr>
-                    <td>Name</td>
+                    <th scope="row">Name</th>
                     <td>{{ object.name }}</td>
                 </tr>
                 <tr>
-                    <td>School</td>
+                    <th scope="row">School</th>
                     <td>
                         <a href={% url 'core:school_detail' pk=object.school.id %}>{{ object.school.name }}</a>
                     </td>
                 </tr>
                 <tr>
-                    <td>First Season</td>
+                    <th scope="row">First Season</th>
                     <td>
                         {{ object.first_season }}-{{ object.first_season|add:"1"|stringformat:"s"|slice:"2:4" }}
                     </td>
                 </tr>
                 <tr>
-                    <td>Latest Season</td>
+                    <th scope="row">Latest Season</th>
                     <td>
                         {{ object.latest_season }}-{{ object.latest_season|add:"1"|stringformat:"s"|slice:"2:4" }}
                     </td>
                 </tr>
                 {% if object.paradigm and user.is_authenticated and user.can_view_private_videos %}
                 <tr>
-                    <td>Paradigm</td>
+                    <th scope="row">Paradigm</th>
                     <td>
                         <a href="{{ object.paradigm }}" target="_blank" rel="noopener noreferrer">
                             View Paradigm ↗
@@ -77,7 +69,7 @@
                 {% endif %}
                 {% if object.dino_to_contact_opt_in %}
                 <tr>
-                    <td>TO Outreach</td>
+                    <th scope="row">TO Outreach</th>
                     <td>
                         <span class="outreach-available">Open to TO outreach.</span>
                     </td>
@@ -85,7 +77,7 @@
                 {% endif %}
                 {% if object.is_dino and object.dino_judge_contact_opt_in %}
                 <tr>
-                    <td>Judge Outreach</td>
+                    <th scope="row">Judge Outreach</th>
                     <td>
                         <span class="outreach-available">Open to judging outreach.</span>
                     </td>
@@ -93,7 +85,7 @@
                 {% endif %}
                 {% if object.show_region %}
                 <tr>
-                    <td>Region</td>
+                    <th scope="row">Region</th>
                     <td>{{ object.get_region_display }}</td>
                 </tr>
                 {% endif %}
@@ -102,7 +94,7 @@
     </div>
     {% if also_debated_under %}
         <div class="mt-3">
-            <h6 class="text-uppercase text-muted">Also Debated Under</h6>
+            <h6 class="text-muted">Also Debated Under</h6>
             <ul class="pl-3">
                 {% for alias in also_debated_under %}
                     <li>
@@ -118,7 +110,7 @@
 {% endblock detail_view %}
 {% block left_column %}
     {% if totys|length > 0 or sotys|length > 0 or notys|length > 0 %}
-        <div class="card mt-3 mb-3 rounded-l5 shadow-lg">
+        <div class="card mt-3 mb-3">
             <div class="card-body">
                 <h5 class="card-title pb-2">
                     <ul class="nav nav-pills nav-fill" id="otys_pills" role="tablist">
@@ -244,7 +236,7 @@
             </div>
         </div>
     {% endif %}
-    <div class="card mb-2 rounded-l5 shadow-lg">
+    <div class="card mb-2">
         <div class="card-body">
             <h5 class="card-title">Partners</h5>
             <hr />
@@ -255,13 +247,9 @@
                     </li>
                 {% endfor %}
             </ul>
-        </div>
-    </div>
-    {% if partner_breakdown %}
-        <div class="card mb-2 rounded-l5 shadow-lg">
-            <div class="card-body">
-                <h5 class="card-title">Partner Breakdown</h5>
+            {% if partner_breakdown %}
                 <hr />
+                <h6 class="mb-3">Partner Breakdown</h6>
                 <div
                     style="
                         width: 220px;
@@ -290,12 +278,12 @@
                         </li>
                     {% endfor %}
                 </ul>
-            </div>
+            {% endif %}
         </div>
-    {% endif %}
+    </div>
 {% endblock left_column %}
 {% block added_information_view %}
-    <div class="card mb-3 rounded-l5 shadow-lg">
+    <div class="card mb-3">
         <div class="card-body">
             <h5 class="card-title pb-2">
                 Results
@@ -435,7 +423,7 @@
             </div>
         </div>
     </div>
-    <div class="card rounded-l5 shadow-lg">
+    <div class="card">
         <div class="card-body">
             <h5 class="card-title pb-2">Videos</h5>
             <div class="table-responsive" tabindex="0" role="region" aria-label="Judged rounds">

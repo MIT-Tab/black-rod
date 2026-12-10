@@ -9,21 +9,13 @@
 {% endblock title %}
 {% block detail_view %}
     <table class="table table-bordered">
-        <thead>
-            <th>Field</th>
-            <th>Value</th>
-        </thead>
         <tbody>
             <tr>
-                <td>ID</td>
-                <td>{{ object.id }}</td>
-            </tr>
-            <tr>
-                <td>Name</td>
+                <th scope="row">Name</th>
                 <td>{{ object.name }}</td>
             </tr>
             <tr>
-                <td>Debaters</td>
+                <th scope="row">Debaters</th>
                 <td>
                     <ul>
                         {% for debater in visible_debaters %}
@@ -40,7 +32,7 @@
     </table>
 {% endblock detail_view %}
 {% block added_information_view %}
-    <div class="card mb-2 rounded-l5 shadow-lg">
+    <div class="card mb-2">
         <div class="card-body">
             <h5 class="card-title pb-2">
                 Team Results
@@ -67,7 +59,7 @@
 {% endblock added_information_view %}
     {% block left_column %}
         {% if not object.hybrid and totys|length > 0 %}
-            <div class="card shadow-lg rounded-l5">
+            <div class="card">
                 <div class="card-body">
                     <h5 class="card-title pb-2">
                         <a href="{% url 'core:index' %}?default=toty">TOTY</a>

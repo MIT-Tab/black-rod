@@ -129,7 +129,7 @@ async fn admin_tools_links_to_maintenance_and_configures_both_resolver_searches(
             "form",
             "action",
             "/core/admin/elo-cache/invalidate/",
-            "Invalidate ELO Cache",
+            "Clear ELO Cache",
         ),
         (
             "form",
@@ -139,12 +139,7 @@ async fn admin_tools_links_to_maintenance_and_configures_both_resolver_searches(
         ),
         ("a", "href", SUGGESTIONS, "Synthetic Suggestions"),
         ("a", "href", CLEANUP, "Synthetic Cleanup"),
-        (
-            "a",
-            "href",
-            "/core/admin/scheduling/",
-            "Scheduling Workspace",
-        ),
+        ("a", "href", "/core/admin/scheduling/", "Scheduling"),
         (
             "a",
             "href",
@@ -307,7 +302,11 @@ async fn synthetic_suggestions_match_selected_records_and_preserve_resolution_hi
     let unloaded = admin.get(&app, SUGGESTIONS).await;
     assert_eq!(unloaded.0, StatusCode::OK);
     assert!(unloaded.2.contains("Synthetic Resolution Suggestions"));
-    assert!(unloaded.2.contains("No suggestions have been loaded yet"));
+    assert!(
+        unloaded
+            .2
+            .contains("Select synthetic schools or debaters above and click")
+    );
     assert!(!unloaded.2.contains("Casey Brown"));
     let school_only = admin
         .get(

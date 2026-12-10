@@ -30,7 +30,7 @@ const RUNS: &str = "
     FROM core_schedulingrun r LEFT JOIN core_user u ON u.id=r.created_by_id WHERE r.workspace_id=$1
 ";
 const SETTINGS: &[(&str, &str, i64)] = &[
-    ("max_workers", "Parallel workers", 4),
+    ("max_workers", "Concurrent checks", 4),
     (
         "already_scheduled_penalty",
         "Already scheduled score",
@@ -332,7 +332,8 @@ pub(crate) async fn save_run(State(state): State<AppState>, request: Request) ->
         Ok(workspace) => workspace,
         Err(error) => return failed(error),
     };
-    let conflict = "The shared scheduler workspace changed before this run could be saved. Reload the page and run it again.";
+    let conflict =
+        "Scheduling data changed before this run could be saved. Reload the page and try again.";
     if payload["workspace_version"].as_i64() != Some(workspace.version) {
         return error(StatusCode::CONFLICT, conflict);
     }

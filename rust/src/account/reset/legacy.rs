@@ -86,7 +86,7 @@ fn view(
         user,
         "account/legacy_passwords.html",
         visit,
-        context! {title,mode,site_title=>"Django site admin",site_header=>"Django administration",..extra},
+        context! {title,mode,site_title=>"Site admin",site_header=>"Site administration",..extra},
     )?;
     response.headers_mut().insert(
         header::CACHE_CONTROL,

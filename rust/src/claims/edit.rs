@@ -304,7 +304,7 @@ impl Profile {
                 "ELO Inclusion Override",
                 "select",
                 &self.text["elo_manual_opt"],
-                "Override the default ELO inclusion heuristic for this profile.",
+                "Override default ELO eligibility for this profile.",
                 0,
                 pairs(&ELO),
             ),
@@ -316,13 +316,23 @@ impl Profile {
                 "I'm open to TO outreach",
                 "checkbox",
                 if self.outreach { "on" } else { "" },
-                "Check this if you'd like tournaments to reach out when they need TOs.",
+                "",
                 0,
                 Vec::new(),
             ),
         );
-        form.insert("dino_judge_contact_opt_in".into(),field("dino_judge_contact_opt_in","I'm open to judging outreach","checkbox",
-            if self.judging {"on"} else {""},"Check this if you'd like tournaments to reach out when they need judges. (Dinos only)",0,Vec::new()));
+        form.insert(
+            "dino_judge_contact_opt_in".into(),
+            field(
+                "dino_judge_contact_opt_in",
+                "I'm open to judging outreach",
+                "checkbox",
+                if self.judging { "on" } else { "" },
+                "Dinos only.",
+                0,
+                Vec::new(),
+            ),
+        );
         let mut region = field(
             "region",
             "Where are you located?",

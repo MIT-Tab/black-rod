@@ -7,7 +7,7 @@
         <div class="col-lg-3">
             {% for message in messages %}<div class="alert alert-info m-2">{{ message }}</div>{% endfor %}
             {% if warning %}<div class="alert {% if motion_warning %}alert-info{% else %}alert-warning{% endif %} m-2" role="alert">{{ warning }}</div>{% endif %}
-            <div class="rounded-l5 shadow-lg card m-2 ">
+            <div class="card m-2">
                 <div class="card-body">
                     <h5 class="card-title">Search</h5>
                     <form action="" method="GET">
@@ -43,7 +43,6 @@
                                             {% for value, label in field.options %}<option value="{{ value }}"{% if field.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                         </select>
                                     {% endfor %}
-                                    <small id="hint_id_season_filter" class="form-text text-muted">Select filter type and season</small>
                                 </div>
                             </div>
                         {% endif %}
@@ -57,7 +56,7 @@
             </div>
         </div>
         <div class="col-lg-9">
-            <div class="shadow-lg card m-2 rounded-l5">
+            <div class="card m-2">
                 <div class="card-body">
                     <h5 class="card-title">{{ title }}{% include "base/_buttons.html" %}</h5>
                     <div class="table-container">

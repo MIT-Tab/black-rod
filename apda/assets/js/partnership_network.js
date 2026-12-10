@@ -121,8 +121,6 @@ async function initPartnershipNetwork() {
     let axes = null;
     let freePositions = null;
     let worker = null;
-    let animationFrame = null;
-    let animationBounds = null;
     const refreshSizes = () => {
       const scale = Math.max(0.02, network.getScale());
       network.setOptions({
@@ -175,9 +173,9 @@ async function initPartnershipNetwork() {
         network.moveTo({ scale: network.getScale() / 1.5 });
         refreshSizes();
       });
-    const fit = () => {
+    const fit = (overridePositions = null) => {
       const base =
-        animationBounds ||
+        overridePositions ||
         (motion?.getPositions().length
           ? motion.getPositions()
           : Object.values(network.getPositions()));
@@ -209,16 +207,11 @@ async function initPartnershipNetwork() {
       () => theme,
       () => {
         if (!freePositions || worker !== null) return;
-        if (animationFrame !== null)
-          window.cancelAnimationFrame(animationFrame);
-        animationFrame = null;
         motion.suspend();
         axes.setBase(freePositions);
         const positions = axes.project(freePositions);
-        animationBounds = positions;
         nodes.update(positions);
-        fit();
-        animationBounds = null;
+        fit(positions);
         motion.start(positions, axes.constraints());
         pause.textContent = "Rearrange";
         pause.disabled = false;
@@ -244,14 +237,15 @@ async function initPartnershipNetwork() {
     network.on("zoom", refreshSizes);
     selectionState = setupSelection(root, network, data, refreshSizes, radii);
     motion = setupMotion(root, network, nodes, refreshSizes);
-    root.querySelector("[data-network-fit]").addEventListener("click", fit);
+    root
+      .querySelector("[data-network-fit]")
+      .addEventListener("click", () => fit());
     labels.addEventListener("change", refreshSizes);
     let interrupted = false;
     let seed = 0;
     const arrange = () => {
       motion.suspend();
       pause.disabled = true;
-      pause.textContent = "Arranging…";
       status.textContent = "Arranging connections…";
       worker = new Worker(
         new URL("./partnership_layout_worker.js", import.meta.url),
@@ -261,53 +255,13 @@ async function initPartnershipNetwork() {
         worker = null;
         freePositions = rawFrames[rawFrames.length - 1];
         axes.setBase(freePositions);
-        const frames = rawFrames.map((frame) => axes.project(frame));
-        const finalPositions = frames[frames.length - 1];
-        animationBounds = finalPositions;
-        nodes.update(frames[0]);
-        fit();
-        pause.textContent = "Settling…";
-        const constraints = axes.constraints();
-        const fixed = constraints.x && constraints.y;
-        const duration =
-          fixed || window.matchMedia("(prefers-reduced-motion: reduce)").matches
-            ? 0
-            : 2800;
-        let start = null;
-        let lastDraw = 0;
-        const animate = (time) => {
-          if (start === null) start = time;
-          const progress = duration
-            ? Math.min(1, (time - start) / duration)
-            : 1;
-          if (time - lastDraw >= 32 || progress === 1) {
-            const frameIndex = progress * (frames.length - 1);
-            const first = frames[Math.floor(frameIndex)];
-            const second =
-              frames[Math.min(frames.length - 1, Math.floor(frameIndex) + 1)];
-            const fraction = frameIndex % 1;
-            nodes.update(
-              first.map((node, index) => ({
-                id: node.id,
-                x: node.x + (second[index].x - node.x) * fraction,
-                y: node.y + (second[index].y - node.y) * fraction,
-              })),
-            );
-            lastDraw = time;
-          }
-          if (progress < 1) {
-            animationFrame = window.requestAnimationFrame(animate);
-          } else {
-            animationFrame = null;
-            animationBounds = null;
-            refreshSizes();
-            motion.start(finalPositions, axes.constraints());
-            status.textContent = `${peopleCount} people · ${pairCount} partnerships`;
-            pause.textContent = "Rearrange";
-            pause.disabled = false;
-          }
-        };
-        animationFrame = window.requestAnimationFrame(animate);
+        const finalPositions = axes.project(freePositions);
+        nodes.update(finalPositions);
+        fit(finalPositions);
+        refreshSizes();
+        motion.start(finalPositions, axes.constraints());
+        status.textContent = `${peopleCount} people · ${pairCount} partnerships`;
+        pause.disabled = false;
       };
       worker.onerror = () => {
         worker.terminate();
@@ -320,11 +274,9 @@ async function initPartnershipNetwork() {
     };
     pause.addEventListener("click", arrange);
     window.addEventListener("pagehide", () => {
-      interrupted = worker !== null || animationFrame !== null;
+      interrupted = worker !== null;
       if (worker) worker.terminate();
-      if (animationFrame !== null) window.cancelAnimationFrame(animationFrame);
       worker = null;
-      animationFrame = null;
     });
     window.addEventListener("pageshow", (event) => {
       if (event.persisted && interrupted) {

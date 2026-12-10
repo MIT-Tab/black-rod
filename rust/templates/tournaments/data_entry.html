@@ -23,7 +23,6 @@
                 <div class="card-body">
                     {% if error_message %}
                     <div class="alert alert-danger" role="alert">
-                        <i class="fas fa-exclamation-circle"></i>
                         {{ error_message }}
                     </div>
                     {% endif %}
@@ -121,11 +120,11 @@
                         {# Submit Button #}
                         <div class="mt-4 pt-3 border-top">
                             <button type="submit" class="btn btn-primary btn-lg float-right">
-                                <i class="fas fa-save"></i> Save All Results
+                                Save All Results
                             </button>
                             <a href="{% url 'core:tournament_detail' pk=tournament.id %}" 
                                class="btn btn-outline-secondary btn-lg">
-                                <i class="fas fa-times"></i> Cancel
+                                Cancel
                             </a>
                         </div>
                     </form>

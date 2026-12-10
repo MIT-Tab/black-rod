@@ -338,23 +338,7 @@ nav.navbar {
 
 .mittab-dashboard {
     .mittab-table-row:hover { background: var(--ui-subtle); }
-
-    .mittab-tournament-icon {
-        width: 2.5rem;
-        height: 2.5rem;
-        flex: 0 0 2.5rem;
-        border-radius: var(--ui-radius);
-        background: var(--ui-subtle);
-        color: var(--ui-accent);
-        display: grid;
-        place-items: center;
-        font-size: 1.1rem;
-    }
-
-    .mittab-stat-item { padding: 1rem; }
 }
-
-.rankings-card .rankings-warning { border-left: 4px solid #a47b19; }
 
 .card {
     overflow: visible !important;

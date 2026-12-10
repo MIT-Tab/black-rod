@@ -80,10 +80,15 @@ pub(crate) async fn resolve(State(state): State<AppState>, request: Request) -> 
         .trim()
         .to_lowercase();
     let id = |field| {
-        inputs.get(field)
-            .ok_or_else(|| "int() argument must be a string, a bytes-like object or a real number, not 'NoneType'".to_owned())
-            .and_then(|value| value.trim().parse::<i64>()
-                .map_err(|_| format!("invalid literal for int() with base 10: {value:?}")))
+        inputs
+            .get(field)
+            .ok_or_else(|| "Enter a valid numeric ID.".to_owned())
+            .and_then(|value| {
+                value
+                    .trim()
+                    .parse::<i64>()
+                    .map_err(|_| "Enter a valid numeric ID.".to_owned())
+            })
     };
     let reason = inputs.get("reason").map_or("", String::as_str).trim();
     let outcome = async {

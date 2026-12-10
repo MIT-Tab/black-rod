@@ -29,15 +29,14 @@
 {{ field("first_season", "First season", "select", true, first_choices) }}
 {{ field("latest_season", "Latest season", "select", true, latest_choices) }}
 {{ field("alias_group", "Alias group", "alias") }}
-{% for name, label, checked, help in [
-    ("dino_to_contact_opt_in", "Open to Dino TO/observer outreach", fields.outreach, "Visible only for Dinos. Enable if this debater wants tournaments to reach out about TOing."),
-    ("dino_judge_contact_opt_in", "Open to Dino judging outreach", fields.judging, "Visible only for Dinos. Enable if this debater is open to judging when tournaments need dinos.")
+{% for name, label, checked in [
+    ("dino_to_contact_opt_in", "Open to Dino TO/observer outreach", fields.outreach),
+    ("dino_judge_contact_opt_in", "Open to Dino judging outreach", fields.judging)
 ] %}
     {% if fields.initial_dino or fields.status == "2" %}
         <div class="form-group"><div id="div_id_{{ name }}" class="form-check">
             <input type="checkbox" name="{{ name }}" class="checkboxinput form-check-input" id="id_{{ name }}"{% if checked %} checked{% endif %}>
             <label for="id_{{ name }}" class="form-check-label">{{ label }}</label>
-            <small class="form-text text-muted">{{ help }}</small>
         </div></div>
     {% else %}
         <input type="hidden" id="id_{{ name }}" name="{{ name }}" value="{{ 'True' if checked else 'False' }}">

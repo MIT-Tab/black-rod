@@ -65,7 +65,7 @@ const TEAM_FIELDS: &[Field] = &[
     },
     Field {
         name: "debaters_display",
-        label: "Debaters display",
+        label: "Debaters",
         order: "first_last, first_first, second_last, second_first, x.id",
     },
 ];
@@ -1448,16 +1448,16 @@ pub(crate) async fn page(
         fields.push(input("tournament__season", "Season", false, seasons));
     } else if matches!(kind, Kind::Resources { .. }) {
         fields.extend([
-            input("title__icontains", "Title contains", false, Vec::new()),
+            input("title__icontains", "Title", false, Vec::new()),
             input(
                 "authors__first_name__icontains",
-                "Authors first name contains",
+                "Author first name",
                 false,
                 Vec::new(),
             ),
             input(
                 "authors__last_name__icontains",
-                "Authors last name contains",
+                "Author last name",
                 false,
                 Vec::new(),
             ),
@@ -1481,10 +1481,10 @@ pub(crate) async fn page(
         fields.push(input("resource_type", "Type", false, types));
     } else if matches!(kind, Kind::Motions) {
         fields = vec![
-            input("text__icontains", "Motion text contains", false, Vec::new()),
+            input("text__icontains", "Motion text", false, Vec::new()),
             input(
                 "tournament__name__icontains",
-                "Tournament name contains",
+                "Tournament name",
                 false,
                 Vec::new(),
             ),
@@ -1525,8 +1525,8 @@ pub(crate) async fn page(
     } else if let Kind::Standing(standing) = kind {
         fields = standing.inputs(&query);
     } else if matches!(kind, Kind::Tournaments) {
-        fields.push(input("name__icontains", "Name contains", false, Vec::new()));
-        let mut types = vec![(String::new(), "---------".to_owned())];
+        fields.push(input("name__icontains", "Name", false, Vec::new()));
+        let mut types = vec![(String::new(), "Any Type".to_owned())];
         types.extend(
             TOURNAMENT_TYPES
                 .iter()
@@ -1545,7 +1545,7 @@ pub(crate) async fn page(
                 .map(|(name, _, label)| input(name, label, true, Vec::new())),
         );
     } else {
-        fields.push(input("name__icontains", "Name contains", false, Vec::new()));
+        fields.push(input("name__icontains", "Name", false, Vec::new()));
     }
     let displayed_order = if order_by.is_empty() && matches!(kind, Kind::Outreach { .. }) {
         &["latest_year"][..]

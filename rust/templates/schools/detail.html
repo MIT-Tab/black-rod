@@ -9,21 +9,13 @@
 {% endblock title %}
 {% block detail_view %}
     <table class="table table-bordered">
-        <thead>
-            <th>Field</th>
-            <th>Value</th>
-        </thead>
         <tbody>
             <tr>
-                <td>ID</td>
-                <td>{{ object.id }}</td>
-            </tr>
-            <tr>
-                <td>Name</td>
+                <th scope="row">Name</th>
                 <td>{{ object.name }}</td>
             </tr>
             <tr>
-                <td>APDA member?</td>
+                <th scope="row">APDA member?</th>
                 <td>{{ object.included_in_oty|yesno:"Yes,No" }}</td>
             </tr>
         </tbody>
@@ -31,7 +23,7 @@
 {% endblock detail_view %}
 {% block left_column %}
     {% if cotys|length > 0 %}
-        <div class="card mb-2 shadow-lg rounded-l5">
+        <div class="card mb-2">
             <div class="card-body">
                 <h5 class="card-title">COTY</h5>
                 <hr />
@@ -56,7 +48,7 @@
             </div>
         </div>
     {% endif %}
-    <div class="card mb-2 shadow-lg rounded-l5">
+    <div class="card mb-2">
         <div class="card-body">
             <h5 class="card-title">Hosted Tournaments</h5>
             <hr />
@@ -89,7 +81,7 @@
     </div>
 {% endblock left_column %}
 {% block added_information_view %}
-    <div class="card shadow-lg rounded-l5">
+    <div class="card">
         <div class="card-body">
             <h5 class="card-title text-white">
                 <ul class="nav nav-pills nav-fill" id="school_info_pills" role="tablist">

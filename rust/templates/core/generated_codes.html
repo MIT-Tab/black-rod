@@ -10,9 +10,6 @@
             <div class="card shadow-sm">
                 <div class="card-body">
                     <h1 class="h3 mb-3">Generate Code</h1>
-                    <p class="text-muted">
-                        Press the button to create a new unique code tied to your account.
-                    </p>
                     <form method="post">
                         {% csrf_token %}
                         <button type="submit" class="btn btn-primary">Generate Code</button>

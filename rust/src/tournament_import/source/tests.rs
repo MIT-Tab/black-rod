@@ -53,7 +53,7 @@ async fn import_snapshot_validates_the_source_response_and_times_out() {
     );
     for (scenario, expected) in [
         ("forbidden", "The tournament import source is unavailable."),
-        ("empty", "Unsupported tournament import snapshot"),
+        ("empty", "Unsupported tournament import data."),
         ("timeout", "The tournament import source is unavailable."),
     ] {
         let actual = fetch_payload(&client, &format!("{base}/{scenario}")).await;

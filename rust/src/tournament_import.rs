@@ -235,7 +235,7 @@ async fn request(state: &AppState, request: Request) -> Result<Response, Error> 
                 &uri,
                 &headers,
                 id,
-                Some("A database constraint prevented this bundle from being imported."),
+                Some("This bundle conflicts with existing tournament records and could not be imported."),
             )
             .await;
         }

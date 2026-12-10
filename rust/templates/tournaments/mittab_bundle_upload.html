@@ -14,13 +14,9 @@
                     <a href="{% url 'core:import_sources' %}" class="alert-link">results import page</a>.
                 </div>
 
-                <p class="text-muted">
-                    Upload a tournament-scoped JSON bundle exported from Mit-Tab. Results must already be imported for this tournament before the round bundle can be ingested.
-                </p>
-
                 {% if not results_ready %}
                     <div class="alert alert-warning">
-                        Results have not been imported for this tournament yet. Import results first, then upload the Mit-Tab bundle.
+                        Import results for this tournament before uploading a Mit-Tab bundle.
                     </div>
                 {% endif %}
 

@@ -957,8 +957,11 @@ async fn review_corrected_result(roster_size: Option<usize>) {
         .collect::<Vec<_>>();
     let missing = browser.submit(&app, ENTRY, &missing_management).await;
     assert_eq!(missing.0, StatusCode::OK);
-    assert!(missing.2.contains("Missing fields: schools-TOTAL_FORMS."));
-    assert!(missing.2.contains("Missing fields: debaters-TOTAL_FORMS."));
+    assert!(
+        missing
+            .2
+            .contains("Form data is incomplete or invalid. Reload the page and try again.")
+    );
     let invalid = browser.submit(&app, ENTRY, &invalid_fields).await;
     assert_eq!(invalid.0, StatusCode::OK);
     assert!(invalid.2.contains("School with this Name already exists."));

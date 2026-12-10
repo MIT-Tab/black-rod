@@ -319,7 +319,7 @@ async fn detail(state: &AppState, id: i64) -> Result<minijinja::Value, ApiError>
             .map_or_else(|_|date.to_owned(),|date|date.format("%Y-%m-%d %H:%M").to_string());
         import_rows.push(json!({
             "id":source,"import_type_label":match import_type {"file_backup"=>"File Backup","forum_post"=>"Forum Post",
-                "mittab_bundle"=>"Mit-Tab Bundle","db_inference"=>"Inferred From DB","other"=>"Other",_=>import_type},
+                "mittab_bundle"=>"Mit-Tab Bundle","db_inference"=>"Inferred","other"=>"Other",_=>import_type},
             "original_file_name":row.try_get::<&str,_>("original_file_name")?,"source_hash":row.try_get::<&str,_>("source_hash")?,
             "imported_at":date,"linked_round_count":row.try_get::<i64,_>("links")?,
             "delete_url":format!("{BASE}/{id}/imports/{source}/delete/"),"move_url":format!("{BASE}/{id}/imports/{source}/move/"),

@@ -37,10 +37,7 @@
                 <li class="apda-nav-item"><a class="apda-nav-link" href="{% url 'core:import_sources' %}">Import results</a></li>
             {% endif %}
             <li class="apda-nav-item{% if request.path == live_standings_url %} is-current{% endif %}">
-                <a class="apda-nav-link" href="{{ live_standings_url }}">
-                    <span class="apda-live-badge">Live</span>
-                    <span>Standings</span>
-                </a>
+                <a class="apda-nav-link" href="{{ live_standings_url }}">Live Standings</a>
             </li>
             {% for item in left_menu %}
                 {% if item.submenu %}
@@ -120,9 +117,7 @@
             <li><a class="apda-dr-link" href="{% url 'core:import_sources' %}">Import results</a></li>
         {% endif %}
         <li>
-            <a class="apda-dr-link{% if request.path == live_standings_url %} is-active{% endif %}" href="{{ live_standings_url }}">
-                <span class="apda-dr-link-label"><span class="apda-live-badge">Live</span><span>Standings</span></span>
-            </a>
+            <a class="apda-dr-link{% if request.path == live_standings_url %} is-active{% endif %}" href="{{ live_standings_url }}">Live Standings</a>
         </li>
         {% for item in left_menu %}
             {% if item.submenu %}
