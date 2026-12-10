@@ -4,7 +4,7 @@ export default function setupMotion(root, network, nodes, onDragEnd) {
   let handle = null;
   let dragging = false;
   let locked = { x: false, y: false };
-  let active = true;
+  let active = false;
   let lastDraw = 0;
 
   function cancel() {
@@ -39,14 +39,15 @@ export default function setupMotion(root, network, nodes, onDragEnd) {
   function schedule() {
     cancel();
     const fixed = locked.x && locked.y;
-    if (active && anchors.length && !fixed)
+    const reduced = window.matchMedia(
+      "(prefers-reduced-motion: reduce)",
+    ).matches;
+    if (active && anchors.length && !fixed && !reduced)
       handle = window.requestAnimationFrame(tick);
-    button.disabled = fixed;
-    button.textContent = active ? "Pause motion" : "Resume motion";
-    if (fixed) button.textContent = "Axes fixed";
-    button.title = fixed
-      ? "Both selected axes fix the dots to their values."
-      : "";
+    button.hidden = fixed || reduced;
+    button.disabled = fixed || reduced;
+    button.textContent = active ? "Pause motion" : "Enable motion";
+    button.title = "";
   }
 
   button.addEventListener("click", () => {

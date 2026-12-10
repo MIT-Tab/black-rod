@@ -38,11 +38,11 @@ impl Error {
         match self {
             Self::Invalid(error) => error.clone(),
             Self::Database(ApiError::Constraint) => {
-                "A database constraint prevented the amendment.".to_owned()
+                "Conflicting records prevented saving this change.".to_owned()
             }
             Self::Database(error) => {
                 eprintln!("Round amendment failed: {error:?}");
-                "The database could not apply the amendment.".to_owned()
+                "Could not save this change. Please try again.".to_owned()
             }
         }
     }

@@ -22,16 +22,14 @@
                         <a class="btn btn-sm btn-outline-dark mb-2" href="{{ tournament.get_absolute_url }}">Open Tournament</a>
                     </div>
                     {% if audit_row %}
-                        <div class="mb-3">
-                            <span class="badge badge-light p-2 mr-2">Teams: {{ audit_row.recorded_team_count }}</span>
-                            <span class="badge badge-light p-2 mr-2">Expected Prelims: {{ audit_row.expected_prelim }}</span>
-                            <span class="badge badge-light p-2 mr-2">Recorded Prelims: {{ audit_row.recorded_prelim }}</span>
-                            <span class="badge badge-light p-2 mr-2">Expected Outrounds: {{ audit_row.expected_outround }}</span>
-                            <span class="badge badge-light p-2 mr-2">Recorded Outrounds: {{ audit_row.recorded_outround }}</span>
-                            <span class="badge badge-info p-2 mr-2">Completeness: {{ audit_row.total_pct }}%</span>
-                            <span class="badge badge-warning p-2 mr-2">Imported Rounds: {{ imported_round_count }}</span>
-                            <span class="badge badge-secondary p-2 mr-2">Manual Rounds: {{ manual_round_count }}</span>
-                            <span class="badge badge-dark p-2">Linked Imports: {{ audit_row.linked_import_count }}</span>
+                        <div class="d-flex flex-wrap small text-muted mb-3" style="gap: 0.25rem 1rem;">
+                            <span>Teams: <strong>{{ audit_row.recorded_team_count }}</strong></span>
+                            <span>Prelims: <strong>{{ audit_row.recorded_prelim }}/{{ audit_row.expected_prelim }}</strong></span>
+                            <span>Outrounds: <strong>{{ audit_row.recorded_outround }}/{{ audit_row.expected_outround }}</strong></span>
+                            <span>Completeness: <strong>{{ audit_row.total_pct }}%</strong></span>
+                            <span>Imported Rounds: <strong>{{ imported_round_count }}</strong></span>
+                            <span>Manual Rounds: <strong>{{ manual_round_count }}</strong></span>
+                            <span>Linked Imports: <strong>{{ audit_row.linked_import_count }}</strong></span>
                         </div>
                     {% endif %}
                     <div class="table-responsive">
@@ -40,7 +38,7 @@
                                 <tr>
                                     <th>Stage</th>
                                     <th>Round #</th>
-                                    <th>Canonical Name</th>
+                                    <th>Round Name</th>
                                     <th>Source Name</th>
                                     <th>Government</th>
                                     <th>Opposition</th>
@@ -70,7 +68,7 @@
                                     </tr>
                                 {% empty %}
                                     <tr>
-                                        <td colspan="9" class="text-center text-muted">No canonical rounds exist for this tournament yet.</td>
+                                        <td colspan="9" class="text-center text-muted">No rounds exist for this tournament yet.</td>
                                     </tr>
                                 {% endfor %}
                             </tbody>

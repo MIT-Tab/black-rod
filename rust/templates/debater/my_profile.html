@@ -1,7 +1,4 @@
 {% extends "base/base.html" %}
-{% block font_awesome %}
-    {% include "base/_font_awesome.html" %}
-{% endblock font_awesome %}
 
 {% block title %}My Debater Profile{% endblock title %}
 
@@ -21,15 +18,12 @@
     {% endif %}
 
     {% if claimed_debaters %}
-        <div class="card shadow-sm mb-4">
+        <div class="card mb-4">
             <div class="card-body">
-                <h2 class="h5 mb-3">
-                    <i class="fas fa-user-check text-success mr-2"></i>
-                    My Claimed Profiles
-                </h2>
-                <div class="list-group">
+                <h2 class="h5 mb-3">My Claimed Profiles</h2>
+                <div class="list-group list-group-flush">
                     {% for debater in claimed_debaters %}
-                    <div class="list-group-item">
+                    <div class="list-group-item px-0">
                         <div class="d-flex w-100 justify-content-between align-items-start">
                             <div>
                                 <h5 class="mb-1">
@@ -72,7 +66,6 @@
                                 {% if debater.paradigm %}
                                     <p class="mb-0">
                                         <small>
-                                            <i class="fas fa-file-alt mr-1"></i>
                                             <a href="{{ debater.paradigm }}" target="_blank" rel="noopener noreferrer">
                                                 View Paradigm
                                             </a>
@@ -82,10 +75,10 @@
                             </div>
                             <div>
                                 <a href="{% url 'core:debater_profile_edit' debater.pk %}" class="btn btn-primary btn-sm">
-                                    <i class="fas fa-edit mr-1"></i> Edit Profile
+                                    Edit Profile
                                 </a>
                                 <a href="{{ debater.get_absolute_url }}" class="btn btn-secondary btn-sm">
-                                    <i class="fas fa-eye mr-1"></i> View Public Profile
+                                    View Public Profile
                                 </a>
                             </div>
                         </div>
@@ -96,7 +89,6 @@
         </div>
     {% else %}
         <div class="alert alert-info">
-            <i class="fas fa-info-circle mr-2"></i>
             You haven't claimed any debater profiles yet.
             <a href="{% url 'core:claim_debater_request_create' %}" class="alert-link">Claim your profile now</a>
         </div>
@@ -104,12 +96,9 @@
 
     <div class="row">
         <div class="col-md-6">
-            <div class="card shadow-sm mb-4">
+            <div class="card mb-4">
                 <div class="card-body">
-                    <h2 class="h5 mb-3">
-                        <i class="fas fa-clock text-warning mr-2"></i>
-                        Pending Claim Requests
-                    </h2>
+                    <h2 class="h5 mb-3">Pending Claim Requests</h2>
                     {% if pending_requests %}
                         <div class="list-group list-group-flush">
                             {% for request in pending_requests %}
@@ -118,12 +107,11 @@
                                     <h6 class="mb-1">{{ request.debater.name }}</h6>
                                     <small class="text-muted">{{ request.created_at|date:"M d, Y" }}</small>
                                 </div>
-                                <p class="mb-1">
+                                <p class="mb-0">
                                     <small>
                                         School: {{ request.debater.school.name|default:"Unknown" }}
                                     </small>
                                 </p>
-                                <span class="badge badge-warning">Pending Review</span>
                             </div>
                             {% endfor %}
                         </div>
@@ -133,7 +121,7 @@
                     
                     <div class="mt-3">
                         <a href="{% url 'core:claim_debater_request_create' %}" class="btn btn-outline-primary btn-sm">
-                            <i class="fas fa-plus mr-1"></i> Submit New Claim Request
+                            Submit New Claim Request
                         </a>
                     </div>
                 </div>
@@ -141,12 +129,9 @@
         </div>
 
         <div class="col-md-6">
-            <div class="card shadow-sm mb-4">
+            <div class="card mb-4">
                 <div class="card-body">
-                    <h2 class="h5 mb-3">
-                        <i class="fas fa-history text-secondary mr-2"></i>
-                        Recent Claim Requests
-                    </h2>
+                    <h2 class="h5 mb-3">Recent Claim Requests</h2>
                     {% if recent_requests %}
                         <div class="list-group list-group-flush">
                             {% for request in recent_requests %}

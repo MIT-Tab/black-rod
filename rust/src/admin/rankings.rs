@@ -67,7 +67,7 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
         .await;
         if let Err(reason) = result {
             eprintln!("Rankings recomputation failed: {reason:?}");
-            return error("The database could not recompute the rankings.");
+            return error("Could not recompute rankings. Please try again.");
         }
         crate::search::invalidate(&state).await;
         let boards = if ranking == "coty" {

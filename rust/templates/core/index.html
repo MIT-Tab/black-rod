@@ -9,7 +9,6 @@
         <div class="alert alert-warning d-flex flex-wrap align-items-center justify-content-between mx-1 mx-lg-5 mt-3 mb-n2"
              role="note">
             <span>
-                <i class="fas fa-bolt mr-1"></i>
                 Results from {{ live_sources|join:", " }} are not in these standings yet.
             </span>
             {% if request.user.is_superuser %}
@@ -18,7 +17,7 @@
             <a class="alert-link" href="{% url 'core:live_standings' %}">See live standings &rarr;</a>
         </div>
     {% endif %}
-    <div class="shadow-lg card m-lg-5 mt-2 m-1 rounded-l8">
+    <div class="card m-lg-5 mt-2 m-1">
         <div class="card-body">
             <h5 class="card-title text-white">
                 <ul class="nav nav-pills nav-fill standings-tabs" id="oty_pills" role="tablist">

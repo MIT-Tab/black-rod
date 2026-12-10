@@ -833,10 +833,10 @@ async fn scheduling_workspace_uploads_versioned_inputs_and_retains_browser_outpu
     let (status, _, page) = browser.get(&router, dashboard).await;
     assert_eq!(status, StatusCode::OK);
     for label in [
-        "Scheduling Workspace",
-        "Config and Instructions",
+        "Scheduling",
+        "Configuration",
         "Scheduling Runs",
-        "Run Scheduler In Browser",
+        "Run Scheduler",
         "Central school on 2-tournament weekend",
         "workspace-data",
         "save-browser-run",
@@ -1725,7 +1725,7 @@ async fn elo_computes_and_reuses_the_rankings_from_canonical_rounds() {
         &browser,
         &invalidated.1,
         "/core/admin-tools/",
-        &["ELO cache invalidated successfully."],
+        &["ELO cache cleared."],
     )
     .await;
     let filtered = browser.submit(&router, path, &controls).await;

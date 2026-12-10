@@ -5,21 +5,17 @@
 {% endblock title %}
 {% block detail_view %}
     <table class="table table-bordered">
-        <thead>
-            <th>Field</th>
-            <th>Value</th>
-        </thead>
         <tbody>
             <tr>
-                <td>Title</td>
+                <th scope="row">Title</th>
                 <td>{{ object.title }}</td>
             </tr>
             <tr>
-                <td>Type</td>
+                <th scope="row">Type</th>
                 <td>{{ object.get_resource_type_display }}</td>
             </tr>
             <tr>
-                <td>Authors</td>
+                <th scope="row">Authors</th>
                 <td>
                     {% for author in object.authors.all %}
                         <a href="{{ author.get_absolute_url }}">{{ author.name }}</a>{% if not forloop.last %}, {% endif %}
@@ -27,22 +23,16 @@
                 </td>
             </tr>
             <tr>
-                <td>Content Link</td>
-                <td>
-                    <a href="{{ object.content_link }}" target="_blank" rel="noopener noreferrer">View Content</a>
-                </td>
-            </tr>
-            <tr>
-                <td>Viewing Permission</td>
+                <th scope="row">Viewing Permission</th>
                 <td>{{ object.get_viewing_permission_display }}</td>
             </tr>
             <tr>
-                <td>Created</td>
+                <th scope="row">Created</th>
                 <td>{{ object.created_at|date:"F d, Y" }}</td>
             </tr>
             {% if object.tags.all %}
             <tr>
-                <td>Tags</td>
+                <th scope="row">Tags</th>
                 <td>
                     {% for tag in object.tags.all %}
                         <a href="{% url 'core:resource_list' %}?tags={{ tag.slug }}" class="badge badge-secondary">{{ tag.name }}</a>
@@ -54,7 +44,7 @@
     </table>
 {% endblock detail_view %}
 {% block added_information_view %}
-    <div class="card mb-3">
+    <div class="card">
         <div class="card-body">
             <h5 class="card-title">Description</h5>
             {% if object.description %}
@@ -62,21 +52,12 @@
             {% else %}
                 <p class="text-muted">No description provided.</p>
             {% endif %}
-        </div>
-    </div>
-
-    {% if object.usage_permissions %}
-    <div class="card mb-3">
-        <div class="card-body">
-            <h5 class="card-title">Usage Permissions</h5>
-            <p style="white-space: pre-wrap;">{{ object.usage_permissions }}</p>
-        </div>
-    </div>
-    {% endif %}
-
-    <div class="card">
-        <div class="card-body">
-            <h5 class="card-title">Access Content</h5>
+            {% if object.usage_permissions %}
+                <hr />
+                <h6 class="mb-2">Usage Permissions</h6>
+                <p style="white-space: pre-wrap;">{{ object.usage_permissions }}</p>
+            {% endif %}
+            <hr />
             <a href="{{ object.content_link }}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
                 View Resource ↗
             </a>

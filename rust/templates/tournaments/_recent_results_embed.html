@@ -77,9 +77,9 @@ html[data-theme="dark"] .apda-rr-widget {
 }
 .apda-rr-card {
   border: 1px solid var(--apda-rr-border);
-  border-radius: 12px;
+  border-radius: 10px;
   padding: 16px;
-  background: var(--apda-rr-card);
+  background: var(--apda-rr-bg);
 }
 .apda-rr-card-top {
   display: flex;
@@ -93,19 +93,14 @@ html[data-theme="dark"] .apda-rr-widget {
 .apda-rr-tourney-meta {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 8px;
 }
 .apda-rr-date {
-  display: inline-flex;
-  align-items: center;
-  padding: 3px 9px;
-  border-radius: 999px;
-  background: var(--apda-rr-blue-soft);
-  color: var(--apda-rr-blue);
-  font-size: 0.78rem;
-  font-weight: 700;
-  line-height: 1.2;
+  color: var(--apda-rr-muted);
+  font-size: 0.84rem;
+  font-weight: 600;
+  line-height: 1.25;
 }
 .apda-rr-name {
   margin: 0 !important;
@@ -129,37 +124,30 @@ html[data-theme="dark"] .apda-rr-widget {
 .apda-rr-finals {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 10px;
-  margin-top: 12px;
+  gap: 12px;
+  padding: 12px 0;
+  border-bottom: 1px solid var(--apda-rr-border);
 }
 .apda-rr-award {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 11px 13px;
-  border: 1px solid var(--apda-rr-border);
-  border-left: 3px solid var(--apda-rr-border);
-  border-radius: 9px;
-  background: var(--apda-rr-item);
+  gap: 3px;
+  padding: 6px 8px;
+  margin: -6px -8px;
+  border-radius: 6px;
   color: var(--apda-rr-text) !important;
   text-decoration: none !important;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
-}
-.apda-rr-award.is-winner {
-  border-left-color: var(--apda-rr-blue);
+  transition: background-color 0.14s ease;
 }
 .apda-rr-award:hover {
   background: var(--apda-rr-item-hover);
-  border-color: var(--apda-rr-blue);
   text-decoration: none !important;
 }
 .apda-rr-kicker {
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 0.8rem;
+  font-weight: 600;
   color: var(--apda-rr-muted);
-  line-height: 1.2;
+  line-height: 1.25;
 }
 .apda-rr-award.is-winner .apda-rr-kicker {
   color: var(--apda-rr-blue);
@@ -180,17 +168,15 @@ html[data-theme="dark"] .apda-rr-widget {
   margin-top: 12px;
 }
 .apda-rr-speakers-head {
-  font-size: 0.72rem;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 0.8rem;
+  font-weight: 600;
   color: var(--apda-rr-muted);
   margin: 0 0 8px 0;
 }
 .apda-rr-speakers {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 8px;
+  gap: 8px 14px;
   list-style: none !important;
   margin: 0 !important;
   padding: 0 !important;
@@ -202,34 +188,27 @@ html[data-theme="dark"] .apda-rr-widget {
 }
 .apda-rr-speaker {
   display: flex;
-  align-items: center;
-  gap: 9px;
+  align-items: baseline;
+  gap: 8px;
   height: 100%;
-  padding: 9px 11px;
-  border: 1px solid var(--apda-rr-border);
-  border-radius: 9px;
-  background: var(--apda-rr-item);
+  padding: 5px 7px;
+  margin: -5px -7px;
+  border-radius: 6px;
   color: var(--apda-rr-text) !important;
   text-decoration: none !important;
-  transition: background-color 0.14s ease, border-color 0.14s ease;
+  transition: background-color 0.14s ease;
 }
 a.apda-rr-speaker:hover {
   background: var(--apda-rr-item-hover);
-  border-color: var(--apda-rr-blue);
   text-decoration: none !important;
 }
 .apda-rr-place {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 34px;
-  padding: 4px 7px;
-  border-radius: 999px;
-  background: var(--apda-rr-blue-soft);
+  min-width: 24px;
   color: var(--apda-rr-blue);
-  font-size: 0.8rem;
+  font-size: 0.84rem;
   font-weight: 700;
-  line-height: 1.1;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.25;
   flex: 0 0 auto;
 }
 .apda-rr-speaker-body {

@@ -1,7 +1,7 @@
 <section class="mb-4" aria-labelledby="furthest-debaters">
     <h2 class="h4" id="furthest-debaters">Furthest apart</h2>
     {% if furthest_pairs %}
-        <p>The longest shortest path spans <strong>{{ diameter }} partnership{{ diameter|pluralize }}</strong>.</p>
+        <p>Furthest connected pair: <strong>{{ diameter }} partnership{{ diameter|pluralize }}</strong> apart.</p>
         <ul class="list-group">
             {% for first, second in furthest_pairs %}
                 <li class="list-group-item">
@@ -22,7 +22,7 @@
 </section>
 <section class="mb-4" aria-labelledby="interconnection-leaders">
     <h2 class="h4" id="interconnection-leaders">Most interconnected pairs</h2>
-    <p>Top five pairs by shared partners, three-hop paths, and four-hop paths. A path cannot revisit a debater.</p>
+    <p>Top five pairs by shared partners and by 3-step and 4-step connections without repeating a debater.</p>
     <div class="row">
         {% for ranking in interconnection_leaders %}
             <div class="col-md-6 col-lg-4 mb-3">

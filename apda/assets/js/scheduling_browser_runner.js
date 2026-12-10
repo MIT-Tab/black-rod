@@ -112,11 +112,11 @@ class SchedulingBrowserRunner {
       return;
     }
 
-    this.latestScheduleTitleNode.textContent = "Live Best Result";
+    this.latestScheduleTitleNode.textContent = "Best Result So Far";
 
     if (!result) {
       this.latestScheduleBodyNode.innerHTML =
-        '<p class="text-muted mb-3">Waiting for the first completed batch...</p>';
+        '<p class="text-muted mb-3">Waiting for initial results...</p>';
       return;
     }
 
@@ -195,27 +195,23 @@ class SchedulingBrowserRunner {
   }
 
   async loadWorkspaceSnapshot(logReload) {
-    this.runDetailNode.textContent = "Loading the latest workspace snapshot...";
+    this.runDetailNode.textContent = "Loading scheduling data...";
     const response = await fetch(this.workspaceUrl, {
       credentials: "same-origin",
     });
     const payload = await response.json();
     if (!response.ok || !payload.success) {
-      throw new Error(
-        payload.error || "Unable to load the workspace snapshot.",
-      );
+      throw new Error(payload.error || "Unable to load scheduling data.");
     }
 
     this.workspace = payload.workspace;
-    this.runDetailNode.textContent = `Workspace version ${
-      this.workspace.version
-    } loaded. Last updated ${formatTimestamp(this.workspace.updated_at)}.`;
+    this.runDetailNode.textContent = `Data loaded (updated ${formatTimestamp(this.workspace.updated_at)}).`;
 
     if (logReload) {
       const { school_count: schoolCount } = this.workspace.summary;
       const { scenario_count: scenarioCount } = this.workspace.summary;
       this.appendLog(
-        `Loaded workspace v${this.workspace.version} with ${schoolCount} schools and ${scenarioCount} scenarios.`,
+        `Loaded ${schoolCount} schools and ${scenarioCount} scenarios.`,
       );
     }
 
@@ -261,7 +257,7 @@ class SchedulingBrowserRunner {
       this.handleWorkerMessage(workerState, event.data);
     };
     worker.onerror = (event) => {
-      this.failRun(`Worker ${index + 1} failed: ${event.message}`);
+      this.failRun(`Scheduling failed: ${event.message}`);
     };
     worker.postMessage({
       type: "init",
@@ -283,9 +279,7 @@ class SchedulingBrowserRunner {
     if (message.type === "initialized") {
       currentWorker.initialized = true;
       if (this.runState.workers.every((candidate) => candidate.initialized)) {
-        this.appendLog(
-          `All ${this.runState.workers.length} workers initialized. Starting batches.`,
-        );
+        this.appendLog("Evaluating scenarios...");
         this.runState.workers.forEach((candidate) => {
           this.dispatchNextBatch(candidate);
         });
@@ -322,7 +316,7 @@ class SchedulingBrowserRunner {
     }
 
     if (message.type === "error") {
-      this.failRun(message.error || "The browser worker reported an error.");
+      this.failRun(message.error || "The scheduler encountered an error.");
     }
   }
 
@@ -364,7 +358,7 @@ class SchedulingBrowserRunner {
     }
 
     this.saveStatusNode.textContent = "";
-    this.setStatus("Running in browser");
+    this.setStatus("Running");
     this.startButton.disabled = true;
     this.cancelButton.disabled = false;
     this.refreshButton.disabled = true;
@@ -375,9 +369,11 @@ class SchedulingBrowserRunner {
 
     const workerCount = this.calculateWorkerCount();
     const batchSize = this.calculateBatchSize(workerCount);
-    this.workerCountNode.textContent = String(workerCount);
+    if (this.workerCountNode) {
+      this.workerCountNode.textContent = String(workerCount);
+    }
     this.appendLog(
-      `Starting browser run with ${workerCount} workers and batch size ${batchSize}.`,
+      `Starting run across ${this.workspace.summary.scenario_count} scenarios.`,
     );
 
     this.runState = {
@@ -413,9 +409,8 @@ class SchedulingBrowserRunner {
     this.teardownWorkers();
     this.progressBar.classList.remove("progress-bar-animated");
     this.setStatus("Cancelled");
-    this.saveStatusNode.textContent =
-      "Cancelled in browser. Nothing was saved to the server.";
-    this.appendLog("Run cancelled by user.");
+    this.saveStatusNode.textContent = "Run cancelled. Nothing was saved.";
+    this.appendLog("Run cancelled.");
     this.startButton.disabled = false;
     this.cancelButton.disabled = true;
     this.refreshButton.disabled = false;
@@ -423,7 +418,7 @@ class SchedulingBrowserRunner {
   }
 
   async saveCompletedRun() {
-    this.saveStatusNode.textContent = "Saving completed run to the server...";
+    this.saveStatusNode.textContent = "Saving results...";
     const response = await fetch(this.saveRunUrl, {
       method: "POST",
       credentials: "same-origin",
@@ -446,8 +441,8 @@ class SchedulingBrowserRunner {
 
     this.saveStatusNode.innerHTML = `Saved as run #${escapeHtml(
       payload.run_id,
-    )}. Reload the page to refresh Recent Runs and Latest Completed Run.`;
-    this.appendLog(`Saved completed browser run as #${payload.run_id}.`);
+    )}. Reload the page to see it in Recent Runs.`;
+    this.appendLog(`Saved run #${payload.run_id}.`);
   }
 
   async finishRun() {
@@ -458,13 +453,13 @@ class SchedulingBrowserRunner {
     this.runState.running = false;
     this.teardownWorkers();
     this.progressBar.classList.remove("progress-bar-animated");
-    this.setStatus("Completed locally");
+    this.setStatus("Saving");
     this.startButton.disabled = false;
     this.cancelButton.disabled = true;
     this.refreshButton.disabled = false;
 
     if (!this.runState.bestResult) {
-      this.failRun("The browser run finished without producing a result.");
+      this.failRun("The scheduler finished without producing a result.");
       return;
     }
 
@@ -474,14 +469,14 @@ class SchedulingBrowserRunner {
     const { best_penalty: bestPenalty, best_seed: bestSeed } =
       this.runState.bestResult;
     this.appendLog(
-      `Browser run finished in ${elapsedSeconds}s. Best penalty ${bestPenalty} from seed ${bestSeed}.`,
+      `Finished in ${elapsedSeconds}s. Best penalty ${bestPenalty} from seed ${bestSeed}.`,
     );
 
     try {
       await this.saveCompletedRun();
-      this.setStatus("Completed and saved");
+      this.setStatus("Completed");
     } catch (error) {
-      this.setStatus("Completed locally, save failed");
+      this.setStatus("Save failed");
       this.saveStatusNode.textContent = error.message || String(error);
       this.appendLog(`Save failed: ${error.message || String(error)}`);
     }

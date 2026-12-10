@@ -704,16 +704,12 @@ pub(crate) async fn invalidate_view(State(state): State<AppState>, request: Requ
     )
         .into_response();
     if let Some(secret) = state.secret.as_deref() {
-        let (level, message) = if let Some(version) = version {
-            (
-                25,
-                format!("ELO cache invalidated successfully. Active namespace version: {version}."),
-            )
+        let (level, message) = if version.is_some() {
+            (25, "ELO cache cleared.".to_owned())
         } else {
             (
                 30,
-                "The shared ELO cache is unavailable. Standings will retry the invalidation."
-                    .to_owned(),
+                "Could not clear the ELO cache right now. Please try again shortly.".to_owned(),
             )
         };
         flash::push(

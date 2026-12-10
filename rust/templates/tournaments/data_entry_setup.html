@@ -22,8 +22,6 @@
 
                     {% render_field form.api_url %}
 
-                    <p class="text-muted">Imports include all team and speaker results, participant counts, and round data.</p>
-
                     <div class="mt-4">
                         <button type="submit" class="btn btn-primary">Continue</button>
                         <a href="{% url 'core:tournament_detail' pk=tournament.id %}" class="btn btn-outline-secondary">Cancel</a>

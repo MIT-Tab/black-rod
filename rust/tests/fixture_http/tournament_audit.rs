@@ -901,6 +901,8 @@ async fn pipeline_audit_shows_completeness_and_filters_the_tournament_list() {
     assert_eq!(viewer.get(&app, OVERVIEW).await.0, StatusCode::FORBIDDEN);
     let (status, _, html) = admin.get(&app, OVERVIEW).await;
     assert_eq!(status, StatusCode::OK);
+    let table = Html::parse_document(&html);
+    let text: String = table.root_element().text().collect();
     for label in [
         "Tournament Data Audit",
         "Show Incomplete Only",
@@ -908,9 +910,8 @@ async fn pipeline_audit_shows_completeness_and_filters_the_tournament_list() {
         "Incomplete: 1",
         "Linked Imports: 1",
     ] {
-        assert!(html.contains(label), "{label}");
+        assert!(text.contains(label), "{label}");
     }
-    let table = Html::parse_document(&html);
     let rows = Selector::parse(".compact-audit-table tbody tr").unwrap();
     let cells = Selector::parse("td").unwrap();
     let report: Vec<Vec<_>> = table
@@ -947,6 +948,7 @@ async fn pipeline_audit_shows_completeness_and_filters_the_tournament_list() {
     assert!(has_destination(&html, "a[href]", "href", &detail));
     let (status, _, page) = admin.get(&app, &detail).await;
     assert_eq!(status, StatusCode::OK);
+    let detail_text: String = Html::parse_document(&page).root_element().text().collect();
     for label in [
         "Imported Rounds: 2",
         "Manual Rounds: 1",
@@ -958,7 +960,7 @@ async fn pipeline_audit_shows_completeness_and_filters_the_tournament_list() {
         "Move Import",
         "Delete Import",
     ] {
-        assert!(page.contains(label), "{label}");
+        assert!(detail_text.contains(label), "{label}");
     }
     assert!(has_destination(
         &page,

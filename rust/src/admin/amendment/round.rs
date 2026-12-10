@@ -35,7 +35,7 @@ pub(super) async fn resolve(conn: &mut AnyConnection, action: &Value) -> Result<
                 .bind(id)
                 .fetch_optional(conn)
                 .await?;
-        return exists.ok_or_else(|| invalid("Round matching query does not exist."));
+        return exists.ok_or_else(|| invalid("Round does not exist."));
     }
     let key = text(&action["import_key"]);
     let key = key.trim();
@@ -68,7 +68,7 @@ async fn person(conn: &mut AnyConnection, id: i64) -> Result<String, Error> {
     .bind(id)
     .fetch_optional(conn)
     .await?
-    .ok_or_else(|| invalid("Debater matching query does not exist."))
+    .ok_or_else(|| invalid("Debater does not exist."))
 }
 
 async fn team(conn: &mut AnyConnection, action: &Value, side: &str) -> Result<Option<i64>, Error> {
@@ -89,9 +89,7 @@ async fn team(conn: &mut AnyConnection, action: &Value, side: &str) -> Result<Op
                 .bind(id)
                 .fetch_optional(conn)
                 .await?;
-        return row
-            .map(Some)
-            .ok_or_else(|| invalid("Team matching query does not exist."));
+        return row.map(Some).ok_or_else(|| invalid("Team does not exist."));
     }
     let people = action
         .get(format!("{side}_debater_ids"))
@@ -134,7 +132,7 @@ async fn alias(conn: &mut AnyConnection, payload: &Value, season: i32) -> Result
         let value = TABLES["core.DebaterAlias"].get(conn, id).await?;
         return (!value.is_null())
             .then_some(id)
-            .ok_or_else(|| invalid("DebaterAlias matching query does not exist."));
+            .ok_or_else(|| invalid("Debater alias does not exist."));
     }
     let source = text(&payload["source_name"]).trim().to_owned();
     let debater = if let Some(id) = integer(&payload["debater_id"]) {
@@ -551,7 +549,7 @@ pub(super) async fn save(
         .await?
         .is_some();
         if !found {
-            return Err(invalid("Tournament matching query does not exist."));
+            return Err(invalid("Tournament does not exist."));
         }
         fields.insert("tournament_id".into(), json!(event));
     } else if created {

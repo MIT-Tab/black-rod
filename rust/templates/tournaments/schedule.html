@@ -85,14 +85,6 @@
     gap: 0.25rem 0.3rem;
     margin-bottom: 1.15rem;
 }
-.apda-sched-filter-label {
-    font-size: 0.74rem;
-    font-weight: 600;
-    text-transform: uppercase;
-    letter-spacing: 0.05em;
-    color: #94a3b8;
-    margin-right: 0.25rem;
-}
 .apda-sched-filter {
     border: 1px solid transparent;
     border-radius: 5px;
@@ -518,7 +510,6 @@ body.dark-mode .apda-pill-custom { background: rgba(148, 163, 184, 0.12); color:
 
         {% if active_tags %}
             <div class="apda-sched-filters" role="group" aria-label="Filter schedule by format">
-                <span class="apda-sched-filter-label">Filter</span>
                 <button type="button" class="apda-sched-filter is-active" data-sched-filter="all">All</button>
                 {% for tag in active_tags %}
                     <button type="button"

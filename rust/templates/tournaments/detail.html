@@ -36,21 +36,13 @@
     {% endif %}
 
     <table class="table table-bordered">
-        <thead>
-            <th>Field</th>
-            <th>Value</th>
-        </thead>
         <tbody>
             <tr>
-                <td>ID</td>
-                <td>{{ object.id }}</td>
-            </tr>
-            <tr>
-                <td>Name</td>
+                <th scope="row">Name</th>
                 <td>{{ object.name }}</td>
             </tr>
             <tr>
-                <td>Host School</td>
+                <th scope="row">Host School</th>
                 <td>
                     {% if object.host %}
                         <a href="{{ object.host.get_absolute_url }}">{{ object.host.name }}</a>
@@ -60,53 +52,21 @@
                 </td>
             </tr>
             <tr>
-                <td>Date</td>
+                <th scope="row">Date</th>
                 <td>{{ object.date }}</td>
             </tr>
             <tr>
-                <td>Season</td>
+                <th scope="row">Season</th>
                 <td>{{ object.get_season_display }}</td>
             </tr>
-            <!--<tr>
-		<td>Num Rounds</td>
-		<td>{{ object.num_rounds }}</td>
-	    </tr>-->
             <tr>
-                <td>Teams</td>
+                <th scope="row">Teams</th>
                 <td>{{ object.num_teams }}</td>
             </tr>
-            <!--<tr>
-		<td>Novice Teams</td>
-		<td>{{ object.num_novice_teams }}</td>
-	    </tr>
-	    <tr>
-		<td>Debaters</td>
-		<td>{{ object.num_debaters }}</td>
-	    </tr>-->
             <tr>
-                <td>Novice Debaters</td>
+                <th scope="row">Novice Debaters</th>
                 <td>{{ object.num_novice_debaters }}</td>
             </tr>
-            <!--<tr>
-		<td>Qual</td>
-		<td>{{ object.qual|yesno:"Yes,No" }}</td>
-	    </tr>
-	    <tr>
-		<td>TOTY</td>
-		<td>{{ object.toty|yesno:"Yes,No" }}</td>
-	    </tr>
-	    <tr>
-		<td>SOTY</td>
-		<td>{{ object.soty|yesno:"Yes,No" }}</td>
-	    </tr>
-	    <tr>
-		<td>NOTY</td>
-		<td>{{ object.noty|yesno:"Yes,No" }}</td>
-	    </tr>
-	    <tr>
-		<td>Autoqual Bar</td>
-		<td>{% if object.qual_bar == 0 %}None{% else %}{{ object.qual_bar }}{% endif %}</td>
-	    </tr>-->
         </tbody>
     </table>
 {% endblock detail_view %}
@@ -179,7 +139,7 @@
 {% endblock left_column %}
 {% block added_information_view %}
     {% if varsity_team_results|length > 0 or novice_team_results|length > 0 %}
-        <div class="card mb-3 shadow-lg rounded-l5">
+        <div class="card mb-3">
             <div class="card-body">
                 <h5 class="card-title pb-2">
                     Team Results
@@ -221,7 +181,7 @@
         </div>
     {% endif %}
     {% if varsity_speaker_results|length > 0 or novice_speaker_results|length > 0 %}
-        <div class="card mb-3 shadow-lg rounded-l5">
+        <div class="card mb-3">
             <div class="card-body">
                 <h5 class="card-title pb-2">
                     Speaker Results

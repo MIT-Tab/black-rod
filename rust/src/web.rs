@@ -1040,10 +1040,10 @@ pub(crate) fn menu(user: &User, path: &str) -> Vec<MenuItem> {
         menu.push(MenuItem::dropdown(
             "Admin",
             &[
-                ("Django Admin", "/admin/"),
+                ("Site Admin", "/admin/"),
                 ("Admin Tools", "/core/admin-tools/"),
                 ("Manage Schedule", "/core/schedules/manage/"),
-                ("Scheduling Workspace", "/core/admin/scheduling/"),
+                ("Scheduling", "/core/admin/scheduling/"),
                 (
                     "Tournament Data Audit",
                     "/core/admin/tournament-pipeline-audit/",

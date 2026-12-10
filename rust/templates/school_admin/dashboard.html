@@ -6,36 +6,33 @@
 {% block content %}
     <div class="row mt-lg-5 ml-lg-2 mr-lg-2 mb-lg-5 m-1">
         <div class="col-lg-12">
-            <div class="card m-2">
-                <div class="card-body">
-                    <h5 class="card-title">School Admin Dashboard</h5>
-                    <p class="card-text">
-                        Manage debaters for your school{% if schools.count > 1 %}s{% endif %}.
-                        You can edit debaters who have competed in the last 6 years (since {{ six_years_ago }}).
-                    </p>
+            <div class="mx-2 mb-3">
+                <h5 class="mb-1">School Admin Dashboard</h5>
+                <p class="text-muted mb-0">
+                    Manage debaters for your school{% if schools.count > 1 %}s{% endif %}.
+                    You can edit debaters who have competed in the last 6 years (since {{ six_years_ago }}).
+                </p>
+            </div>
 
-                    {% if schools %}
-                        <div class="card mt-3" id="school-admin-management">
-                            <div class="card-header">
-                                <h6 class="mb-0">Manage School Admins</h6>
-                            </div>
-                            <div class="card-body">
-                                <script>
-                                    window.userAutocompleteUrl = '{% url "core:user_autocomplete" %}';
-                                    window.schoolAdminAddUrl = '{% url "core:school_admin_add" %}';
-                                    window.schoolAdminRemoveUrl = '{% url "core:school_admin_remove" %}';
-                                    window.schoolAdminPrimaryUrl = '{% url "core:school_admin_set_primary" %}';
-                                    window.csrfToken = '{{ csrf_token }}';
-                                </script>
-                                <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
-                                <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
+            {% if schools %}
+                <div class="card m-2 mb-3" id="school-admin-management">
+                    <div class="card-header">
+                        <h6 class="mb-0">Manage School Admins</h6>
+                    </div>
+                    <div class="card-body">
+                        <script>
+                            window.userAutocompleteUrl = '{% url "core:user_autocomplete" %}';
+                            window.schoolAdminAddUrl = '{% url "core:school_admin_add" %}';
+                            window.schoolAdminRemoveUrl = '{% url "core:school_admin_remove" %}';
+                            window.schoolAdminPrimaryUrl = '{% url "core:school_admin_set_primary" %}';
+                            window.csrfToken = '{{ csrf_token }}';
+                        </script>
+                        <link href="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/css/select2.min.css" rel="stylesheet" />
+                        <script src="https://cdn.jsdelivr.net/npm/select2@4.1.0-rc.0/dist/js/select2.min.js"></script>
 
-                                <p class="text-muted mb-2">
-                                    Use this table to add, remove, or transfer primary status for admins at your school{% if schools.count > 1 %}s{% endif %}.
-                                </p>
-                                <p class="text-muted small mb-3">
-                                    Primaries can transfer their role and remove others. If you are not the primary, the remove button will only remove your own access.
-                                </p>
+                        <p class="text-muted small mb-3">
+                            Primaries can transfer their role and remove others. If you are not the primary, the remove button will only remove your own access.
+                        </p>
 
                                 <div class="table-responsive">
                                     <table class="table table-sm table-bordered">
@@ -136,15 +133,13 @@
                             </div>
                         </div>
                         {% for school in schools %}
-                            <div class="card mt-3">
-                                <div class="card-header">
-                                    <h6 class="mb-0">
-                                        {{ school.name }}
-                                        <a href="{% url 'core:school_admin_debater_create' school.id %}" 
-                                           class="btn btn-sm btn-success float-right">
-                                            Create New Debater
-                                        </a>
-                                    </h6>
+                            <div class="card m-2 mt-3">
+                                <div class="card-header d-flex justify-content-between align-items-center">
+                                    <h6 class="mb-0">{{ school.name }}</h6>
+                                    <a href="{% url 'core:school_admin_debater_create' school.id %}"
+                                       class="btn btn-sm btn-success">
+                                        Create New Debater
+                                    </a>
                                 </div>
                                 <div class="card-body">
                                     {% with debaters=debaters_data|dict_item:school.id %}
@@ -172,16 +167,16 @@
                                                                 </td>
                                                                 <td>
                                                                     {% if debater.status == 1 %}
-                                                                        <span class="badge badge-primary badge-pill px-3 py-2">Varsity</span>
+                                                                        Varsity
                                                                     {% else %}
-                                                                        <span class="badge badge-secondary badge-pill px-3 py-2">Novice</span>
+                                                                        Novice
                                                                     {% endif %}
                                                                 </td>
                                                                 <td>{{ debater.first_season }}</td>
                                                                 <td>{{ debater.latest_season }}</td>
                                                                 <td>
-                                                                    <a href="{% url 'core:school_admin_debater_update' debater.id %}" 
-                                                                       class="btn btn-sm btn-info">
+                                                                    <a href="{% url 'core:school_admin_debater_update' debater.id %}"
+                                                                       class="btn btn-sm btn-outline-secondary">
                                                                         Edit
                                                                     </a>
                                                                 </td>
@@ -191,19 +186,17 @@
                                                 </table>
                                             </div>
                                         {% else %}
-                                            <p class="text-muted">No debaters active in the last 6 years.</p>
+                                            <p class="text-muted mb-0">No debaters active in the last 6 years.</p>
                                         {% endif %}
                                     {% endwith %}
                                 </div>
                             </div>
                         {% endfor %}
                     {% else %}
-                        <div class="alert alert-warning">
+                        <div class="alert alert-warning mx-2">
                             No schools are assigned to your account. Please contact a site administrator.
                         </div>
                     {% endif %}
-                </div>
-            </div>
         </div>
     </div>
 {% endblock content %}

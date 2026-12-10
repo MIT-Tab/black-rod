@@ -25,16 +25,14 @@
     </div>
 {% endmacro %}
 {% set authors_help = "At least one author is required. Only people with claimed debater profiles can be authors." %}
-{% set link_help = "Link to the resource content" %}
-{% set usage_help = "Specify any usage permissions or restrictions for this resource" %}
 {% set viewing_help = "Public means discoverable by Google search. Requires Login uses the same permission as viewing videos." %}
 {% if object %}
     {{ field("title", "Title", "text", true) }}
     {{ field("authors", "Authors", "authors", true, authors_help) }}
     {{ field("resource_type", "Type", "select", true, choices=resource_types) }}
-    {{ field("content_link", "Content Link", "url", true, link_help) }}
+    {{ field("content_link", "Content Link", "url", true) }}
     {{ field("description", "Description", "textarea", rows=5) }}
-    {{ field("usage_permissions", "Usage permissions", "textarea", help=usage_help, rows=4) }}
+    {{ field("usage_permissions", "Usage permissions", "textarea", rows=4) }}
     {{ field("viewing_permission", "Viewing Permission", "select", true, viewing_help, choices=resource_permissions) }}
     {{ field("tags", "Tags", "tags") }}
 {% else %}
@@ -48,9 +46,9 @@
         <div class="border-top my-3"></div>
         {{ field("authors", "Authors", "authors", true, authors_help) }}
         <div class="border-top my-3"></div>
-        {{ field("content_link", "Content Link", "url", true, link_help) }}
+        {{ field("content_link", "Content Link", "url", true) }}
         {{ field("description", "Description", "textarea", rows=5) }}
-        {{ field("usage_permissions", "Usage permissions", "textarea", help=usage_help, rows=4) }}
+        {{ field("usage_permissions", "Usage permissions", "textarea", rows=4) }}
         <div class="border-top my-3"></div>
         <div class="form-row">
             <div class="col-md-6">{{ field("viewing_permission", "Viewing Permission", "select", true, viewing_help, choices=resource_permissions) }}</div>

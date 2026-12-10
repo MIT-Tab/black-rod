@@ -17,7 +17,7 @@ async fn tournament(conn: &mut AnyConnection, source: i64) -> Result<i64, Error>
     .bind(source)
     .fetch_optional(conn)
     .await?
-    .ok_or_else(|| invalid("TournamentImport matching query does not exist."))
+    .ok_or_else(|| invalid("Tournament import does not exist."))
 }
 
 pub(super) async fn delete(
@@ -50,7 +50,7 @@ pub(super) async fn move_to(
     .fetch_optional(&mut *conn)
     .await?;
     if exists.is_none() {
-        return Err(invalid("Tournament matching query does not exist."));
+        return Err(invalid("Tournament does not exist."));
     }
     let rounds = linked_rounds(conn, source).await?;
     let mut sources = BTreeSet::from([source]);

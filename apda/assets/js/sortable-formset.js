@@ -138,7 +138,7 @@ class SortableFormset {
   addFormViaTemplate(formIndex) {
     const emptyFormHtml = $(".empty-form").html();
     if (!emptyFormHtml) {
-      alert("No empty form template found");
+      alert("Could not add a new row.");
       return undefined;
     }
 

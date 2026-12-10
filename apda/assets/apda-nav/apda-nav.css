@@ -337,8 +337,8 @@ html[data-theme="dark"] .apda-dropdown-menu {
   display: flex;
   align-items: center;
   gap: 5px;
-  flex: 0 1 195px;
-  min-width: 135px;
+  flex: 0 1 175px;
+  min-width: 115px;
   margin: 0 !important;
   padding: 0 !important;
 }

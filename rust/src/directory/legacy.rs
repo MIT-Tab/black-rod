@@ -77,29 +77,21 @@ const WORDS: [&str; 6] = ["one", "two", "three", "four", "five", "six"];
 type SearchField = (&'static str, &'static str, &'static str);
 const TEAM_SEARCH: &[SearchField] = &[
     ("team__id", "Team ID", "t.id"),
-    ("team__name__icontains", "Team name contains", "t.name"),
+    ("team__name__icontains", "Team name", "t.name"),
 ];
 const DEBATER_SEARCH: &[SearchField] = &[
     ("debater__id", "Debater ID", "d.id"),
     (
         "debater__first_name__icontains",
-        "Debater first name contains",
+        "First name",
         "d.first_name",
     ),
-    (
-        "debater__last_name__icontains",
-        "Debater last name contains",
-        "d.last_name",
-    ),
-    (
-        "debater__school__name__icontains",
-        "Debater school name contains",
-        "s.name",
-    ),
+    ("debater__last_name__icontains", "Last name", "d.last_name"),
+    ("debater__school__name__icontains", "School", "s.name"),
 ];
 const SCHOOL_SEARCH: &[SearchField] = &[
     ("school__id", "School ID", "s.id"),
-    ("school__name__icontains", "School name contains", "s.name"),
+    ("school__name__icontains", "School name", "s.name"),
 ];
 
 impl Standing {

@@ -142,10 +142,12 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
             &adapted
         }
         "admin/synthetic_cleanup.html" => {
-            adapted = template.replace(
-                r#"{{ total_count|pluralize:"y,ies" }}"#,
-                "{% if total_count == 1 %}y{% else %}ies{% endif %}",
-            );
+            adapted = template
+                .replace(
+                    r#"{{ total_count|pluralize:"y,ies" }}"#,
+                    "{% if total_count == 1 %}y{% else %}ies{% endif %}",
+                )
+                .replace("{{ message }}", "{{ message.text }}");
             &adapted
         }
         "elo/dashboard.html" => {
@@ -541,6 +543,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         }
         "admin/admin_tools.html" => {
             adapted = template
+                .replace("{{ message }}", "{{ message.text }}")
                 .replace("{{ user.username }}", "{{ username }}")
                 .replace("{{ round_amendment_form.amendment_file.id_for_label }}", "id_amendment_file")
                 .replace("{{ round_amendment_form.amendment_file.label }}", "Round amendment JSON")
@@ -664,8 +667,8 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
             .replace("{{ form.school.label_tag }}", "").replace("{{ form.debater.label_tag }}", "")
             .replace("{{ form.school }}", r#"{% with field="school" %}{% include "debater/claim_selects.html" %}{% endwith %}"#)
             .replace("{{ form.debater }}", r#"{% with field="debater" %}{% include "debater/claim_selects.html" %}{% endwith %}"#)
-            .replace("{{ form.school.help_text }}", "First, select the school you debated for")
-            .replace("{{ form.debater.help_text }}", "Then search for and select your debater profile")
+            .replace("{{ form.school.help_text }}", "")
+            .replace("{{ form.debater.help_text }}", "")
             .replace("form.school.errors", "errors.school")
             .replace("form.debater.errors", "errors.debater")
             .replace("form.non_field_errors", "errors.non_field_errors"))

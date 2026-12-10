@@ -8,8 +8,7 @@
                         <div>
                             <h5 class="card-title mb-1">Synthetic Cleanup</h5>
                             <p class="card-text text-muted mb-0">
-                                This page lists synthetic schools, debaters, and teams that are either directly unreferenced
-                                or only linked inside an isolated synthetic-only cluster. Deletion is revalidated on submit.
+                                Lists synthetic schools, debaters, and teams that are unreferenced or only linked to other synthetic records.
                             </p>
                         </div>
                         <a class="btn btn-sm btn-outline-secondary mt-2 mt-md-0" href="{% url 'core:admin_tools' %}">Back to Admin Tools</a>
@@ -24,9 +23,9 @@
                         </div>
                     {% endfor %}
 
-                    <div class="alert alert-secondary py-2">
-                        <strong>{{ total_count }}</strong> synthetic cleanup entit{{ total_count|pluralize:"y,ies" }} currently eligible for deletion.
-                    </div>
+                    <p class="text-muted mb-3">
+                        <strong>{{ total_count }}</strong> synthetic record{% if total_count != 1 %}s{% endif %} eligible for deletion.
+                    </p>
 
                     <form method="post">
                         {% csrf_token %}
@@ -37,44 +36,42 @@
                         </div>
 
                         {% for section in sections %}
-                            <div class="card mt-3">
-                                <div class="card-body">
-                                    <h6 class="card-title mb-1">{{ section.label }}</h6>
-                                    <p class="text-muted small mb-3">{{ section.count }} eligible</p>
+                            <section class="mt-4 pt-3 border-top">
+                                <h6 class="mb-1">{{ section.label }}</h6>
+                                <p class="text-muted small mb-3">{{ section.count }} eligible</p>
 
-                                    {% if section.rows %}
-                                        <div class="table-responsive">
-                                            <table class="table table-sm table-striped mb-0">
-                                                <thead>
+                                {% if section.rows %}
+                                    <div class="table-responsive">
+                                        <table class="table table-sm table-striped mb-0">
+                                            <thead>
+                                                <tr>
+                                                    <th style="width: 40px;"></th>
+                                                    <th style="width: 90px;">ID</th>
+                                                    <th>Name</th>
+                                                    <th>Details</th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {% for row in section.rows %}
                                                     <tr>
-                                                        <th style="width: 40px;"></th>
-                                                        <th style="width: 90px;">ID</th>
-                                                        <th>Name</th>
-                                                        <th>Details</th>
+                                                        <td>
+                                                            <input type="checkbox"
+                                                                   name="selected_ids"
+                                                                   value="{{ row.selection_token }}"
+                                                                   aria-label="Select {{ row.entity_type }} {{ row.object_id }}">
+                                                        </td>
+                                                        <td>{{ row.object_id }}</td>
+                                                        <td>{{ row.display_name }}</td>
+                                                        <td class="text-muted">{{ row.secondary_text }}</td>
                                                     </tr>
-                                                </thead>
-                                                <tbody>
-                                                    {% for row in section.rows %}
-                                                        <tr>
-                                                            <td>
-                                                                <input type="checkbox"
-                                                                       name="selected_ids"
-                                                                       value="{{ row.selection_token }}"
-                                                                       aria-label="Select {{ row.entity_type }} {{ row.object_id }}">
-                                                            </td>
-                                                            <td>{{ row.object_id }}</td>
-                                                            <td>{{ row.display_name }}</td>
-                                                            <td class="text-muted">{{ row.secondary_text }}</td>
-                                                        </tr>
-                                                    {% endfor %}
-                                                </tbody>
-                                            </table>
-                                        </div>
-                                    {% else %}
-                                        <p class="text-muted mb-0">No eligible synthetic {{ section.entity_type }}s found.</p>
-                                    {% endif %}
-                                </div>
-                            </div>
+                                                {% endfor %}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                {% else %}
+                                    <p class="text-muted mb-0">No eligible synthetic {{ section.entity_type }}s found.</p>
+                                {% endif %}
+                            </section>
                         {% endfor %}
                     </form>
                 </div>

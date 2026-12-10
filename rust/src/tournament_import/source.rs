@@ -212,7 +212,7 @@ async fn publish(state: &AppState, url: &str, data: Arc<Value>) -> Result<(), Er
         return Ok(());
     };
     let bytes =
-        encode(&data).ok_or_else(|| invalid("Could not cache the complete tournament snapshot"))?;
+        encode(&data).ok_or_else(|| invalid("Could not save the tournament import data."))?;
     let generation = uuid::Uuid::new_v4().simple();
     let stored = chunks(
         cache,
@@ -221,12 +221,12 @@ async fn publish(state: &AppState, url: &str, data: Arc<Value>) -> Result<(), Er
         0,
     )
     .await
-    .ok_or_else(|| invalid("Could not cache the complete tournament snapshot"))?;
+    .ok_or_else(|| invalid("Could not save the tournament import data."))?;
     row.chunks = stored.clone();
     if !guard_index(cache).await {
         discard(cache, &stored).await;
         return Err(invalid(
-            "Another worker is updating the tournament cache; try again.",
+            "Tournament import data is currently updating; please try again.",
         ));
     }
     let mut before = match snapshots::source_index(cache).await {
@@ -235,7 +235,7 @@ async fn publish(state: &AppState, url: &str, data: Arc<Value>) -> Result<(), Er
             cache.delete_raw(&format!("{INDEX}:lock")).await;
             discard(cache, &stored).await;
             eprintln!("Could not read the tournament snapshot index: {error}");
-            return Err(invalid("Could not publish the tournament snapshot"));
+            return Err(invalid("Could not save the tournament import data."));
         }
     };
     let previous = before.insert(id.clone(), row);
@@ -258,7 +258,7 @@ async fn publish(state: &AppState, url: &str, data: Arc<Value>) -> Result<(), Er
         if published == Some(false) {
             discard(cache, &stored).await;
         }
-        return Err(invalid("Could not publish the tournament snapshot"));
+        return Err(invalid("Could not save the tournament import data."));
     }
     if let Some(old) = previous {
         discard(cache, &old.chunks).await;
@@ -277,22 +277,22 @@ async fn fetch_payload(client: &reqwest::Client, url: &str) -> Result<(String, A
     let mut payload: Value = response
         .json()
         .await
-        .map_err(|_| invalid("Unsupported tournament import snapshot"))?;
+        .map_err(|_| invalid("Unsupported tournament import data."))?;
     if !payload.is_object() || as_id(&payload["schema_version"]) != Some(1) {
-        return Err(invalid("Unsupported tournament import snapshot"));
+        return Err(invalid("Unsupported tournament import data."));
     }
     if payload["tournament"]["name"]
         .as_str()
         .is_none_or(str::is_empty)
     {
-        return Err(invalid("Missing tournament metadata in import snapshot"));
+        return Err(invalid("Missing tournament information in import data."));
     }
     if !payload["import_ready"].is_boolean()
         || !RESULT_KEYS.iter().all(|key| payload[key].is_array())
         || !payload["debater_counts"].is_object()
         || (payload["import_ready"] == true && !payload["bundle"].is_object())
     {
-        return Err(invalid("Incomplete tournament import snapshot"));
+        return Err(invalid("Incomplete tournament import data."));
     }
     payload["source_url"] = json!(url);
     Ok((url, Arc::new(payload)))
@@ -322,7 +322,7 @@ pub(super) async fn fresh_or_cached(state: &AppState, url: &str) -> Result<Arc<V
                     .map(|(_, data)| data)
             };
             value.ok_or_else(|| {
-                invalid("The tournament is unavailable and its snapshot has expired.")
+                invalid("The tournament is unavailable and its saved copy has expired.")
             })
         }
     }
@@ -344,20 +344,20 @@ pub(super) async fn save_review(
         return Ok(token);
     };
     let bytes = encode(&data)
-        .ok_or_else(|| invalid("The review snapshot could not be saved; try again."))?;
+        .ok_or_else(|| invalid("The import review could not be saved; please try again."))?;
     let stem = format!("mittab-review:{token}");
     let stored = chunks(cache, &stem, &bytes, TTL)
         .await
-        .ok_or_else(|| invalid("The review snapshot could not be saved; try again."))?;
+        .ok_or_else(|| invalid("The import review could not be saved; please try again."))?;
     let record = serde_pickle::to_vec(&(&stored, id, user), Default::default())
-        .map_err(|_| invalid("The review snapshot could not be saved; try again."))?;
+        .map_err(|_| invalid("The import review could not be saved; please try again."))?;
     if !cache
         .write_raw(&django_key(&stem), 1, &record, TTL, true)
         .await
     {
         discard(cache, &stored).await;
         return Err(invalid(
-            "The review snapshot could not be saved; try again.",
+            "The import review could not be saved; please try again.",
         ));
     }
     Ok(token)
@@ -431,7 +431,7 @@ pub(super) async fn save_mappings(
             .map_err(|_| ApiError::Serialization)?;
         if !cache.write_raw(&key, 1, &data, TTL, true).await {
             return Err(invalid(
-                "The review snapshot could not be saved; try again.",
+                "The import review could not be saved; please try again.",
             ));
         }
     } else {

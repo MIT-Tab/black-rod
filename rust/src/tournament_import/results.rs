@@ -347,7 +347,7 @@ async fn handle(state: &AppState, request: Request) -> Result<Response, Error> {
             }
             if submits {
                 return Err(super::invalid(
-                    "Open a new import review before saving API results.",
+                    "Open a new import review before saving results.",
                 ));
             }
             let data = source::fresh_or_cached(state, url).await?;

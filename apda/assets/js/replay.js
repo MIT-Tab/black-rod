@@ -390,7 +390,7 @@ const renderCotyRows = (
     `<td>${placePrefix}${row.displayPlace}</td>`,
     `<td>${buildSchoolCell(row.school)}</td>`,
     `<td>${formatPoints(row.points)}</td>`,
-    `<td colspan="3"><a href="#" class="replay-coty-toggle"${toggleAttr}>Click to expand / collapse</a></td>`,
+    `<td colspan="3"><a href="#" class="replay-coty-toggle"${toggleAttr}>School contributions</a></td>`,
   ].join("");
   target.appendChild(summaryRow);
 
@@ -997,7 +997,7 @@ const initReplayPage = () => {
 
   const apiUrl = root.getAttribute("data-api-url");
   if (!apiUrl) {
-    showError("Replay API is not configured.");
+    showError("Standings replay is unavailable.");
     return;
   }
 

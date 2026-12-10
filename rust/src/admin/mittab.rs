@@ -76,7 +76,7 @@ pub(crate) async fn page(
             Some(tournaments) => (tournaments, None),
             None => (
                 Vec::new(),
-                Some("Content div not found in the response".to_owned()),
+                Some("Could not read tournament list from nu-tab.com.".to_owned()),
             ),
         },
         Err(error) => (

@@ -5,53 +5,49 @@
 {% endblock title %}
 {% block detail_view %}
     <table class="table table-bordered">
-        <thead>
-            <th>Field</th>
-            <th>Value</th>
-        </thead>
         <tbody>
             <tr>
-                <td>Tournament</td>
+                <th scope="row">Tournament</th>
                 <td>
                     <a href="{{ object.tournament.get_absolute_url }}">{{ object.tournament.name }}</a> ({{ object.tournament.get_season_display }})
                 </td>
             </tr>
             <tr>
-                <td>Round</td>
+                <th scope="row">Round</th>
                 <td>{{ object.get_round_display }}</td>
             </tr>
         <tr>
-            <td>PM</td>
+            <th scope="row">PM</th>
             <td>
                 <a href="{{ object.pm.get_absolute_url }}">{{ object.pm.name }}</a>
             </td>
         </tr>
         <tr>
-            <td>MG</td>
+            <th scope="row">MG</th>
             <td>
                 <a href="{{ object.mg.get_absolute_url }}">{{ object.mg.name }}</a>
             </td>
         </tr>
         <tr>
-            <td>LO</td>
+            <th scope="row">LO</th>
             <td>
                 <a href="{{ object.lo.get_absolute_url }}">{{ object.lo.name }}</a>
             </td>
         </tr>
         <tr>
-            <td>MO</td>
+            <th scope="row">MO</th>
             <td>
                 <a href="{{ object.mo.get_absolute_url }}">{{ object.mo.name }}</a>
             </td>
         </tr>
         <tr>
-            <td>Link</td>
+            <th scope="row">Link</th>
             <td>
                 <a href="{{ object.link }}">Link</a>
             </td>
         </tr>
         <tr>
-            <td>Password</td>
+            <th scope="row">Password</th>
             <td>
                 {% if object.password != '' %}
                     {{ object.password }}
@@ -61,7 +57,7 @@
             </td>
         </tr>
         <tr>
-            <td>Permissions</td>
+            <th scope="row">Permissions</th>
             <td>{{ object.get_permissions_display }}</td>
         </tr>
     </tbody>
@@ -81,30 +77,30 @@
                         </iframe>
                     </div>
                     <div class="col-lg-4">
-                        <h6>Case:</h6>
+                        <h6>Case</h6>
                         {% if object.case != '' %}
                             {{ object.case|safe }}
                         {% else %}
-                            There is no data in this field
+                            <p class="text-muted mb-0">None</p>
                         {% endif %}
                     </div>
                 </div>
                 <hr />
             {% else %}
-                <h5 class="card-title pb-2">Video Descriptors</h5>
-                <h6>Case:</h6>
+                <h5 class="card-title pb-2">Details</h5>
+                <h6>Case</h6>
                 {% if object.case != '' %}
                     {{ object.case|safe }}
                 {% else %}
-                    There is no data in this field
+                    <p class="text-muted mb-0">None</p>
                 {% endif %}
                 <hr />
             {% endif %}
-            <h6>Description:</h6>
+            <h6>Description</h6>
             {% if object.description != '' %}
                 {{ object.description|safe }}
             {% else %}
-                There is no data in this field
+                <p class="text-muted mb-0">None</p>
             {% endif %}
             <hr />
             <h6>Tags</h6>

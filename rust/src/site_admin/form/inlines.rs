@@ -234,10 +234,7 @@ pub(super) async fn prepare<'a>(
             error(
                 errors,
                 &spec.prefix,
-                &format!(
-                    "ManagementForm data is missing or has been tampered with. Missing fields: {}-TOTAL_FORMS, {}-INITIAL_FORMS. You may need to file a bug report if the issue persists.",
-                    spec.prefix, spec.prefix
-                ),
+                "Inline form data is incomplete or invalid. Reload the page and try again.",
             );
             continue;
         };

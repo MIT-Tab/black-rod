@@ -8,7 +8,6 @@
     <main class="container py-4">
         <h1>Partnership Stats by Debater</h1>
         {% include "debaters/_partnership_nav.html" %}
-        <p>Choose a debater to find their furthest connections and most interconnected pairs. Linked profiles count as one person.</p>
         <form method="get" class="card card-body mb-4">
             {{ form.media }}
             {% render_field form.debater %}
@@ -19,7 +18,7 @@
         {% if selected_debater %}
             <h2 class="h4">Furthest from {{ selected_debater.name }}</h2>
             {% if furthest_debaters %}
-                <p>The longest shortest path spans <strong>{{ distance }} partnership{{ distance|pluralize }}</strong>.</p>
+                <p>Furthest connected debater: <strong>{{ distance }} partnership{{ distance|pluralize }}</strong> away.</p>
                 <ul class="list-group mb-4">
                     {% for debater in furthest_debaters %}
                         <li class="list-group-item">
@@ -31,7 +30,7 @@
                 <p>No other debaters are connected to {{ selected_debater.name }}.</p>
             {% endif %}
             <h2 class="h4">Most interconnected with {{ selected_debater.name }}</h2>
-            <p>Top five people by shared partners, three-hop paths, and four-hop paths. A path cannot revisit a debater.</p>
+            <p>Top five debaters by shared partners and by 3-step and 4-step connections without repeating a debater.</p>
             <div class="row">
                 {% for ranking in personal_rankings %}
                     <div class="col-md-6 col-lg-4 mb-3">

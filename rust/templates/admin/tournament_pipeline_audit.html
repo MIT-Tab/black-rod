@@ -16,11 +16,11 @@
                             {% if show_incomplete_only %}Show All Tournaments{% else %}Show Incomplete Only{% endif %}
                         </a>
                     </div>
-                    <div class="mb-3">
-                        <span class="badge badge-light p-2 mr-2">Tournaments: {{ summary.total_tournaments }}</span>
-                        <span class="badge badge-warning p-2 mr-2">Incomplete: {{ summary.incomplete_tournaments }}</span>
-                        <span class="badge badge-success p-2 mr-2">Complete: {{ summary.complete_tournaments }}</span>
-                        <span class="badge badge-info p-2">Linked Imports: {{ summary.linked_imports }}</span>
+                    <div class="d-flex flex-wrap small text-muted mb-3" style="gap: 0.25rem 1rem;">
+                        <span>Tournaments: <strong>{{ summary.total_tournaments }}</strong></span>
+                        <span>Incomplete: <strong>{{ summary.incomplete_tournaments }}</strong></span>
+                        <span>Complete: <strong>{{ summary.complete_tournaments }}</strong></span>
+                        <span>Linked Imports: <strong>{{ summary.linked_imports }}</strong></span>
                     </div>
                     <style>
                         .compact-audit-table td,
