@@ -1,4 +1,4 @@
-use std::sync::Arc;
+use std::sync::{Arc, LazyLock};
 
 use axum::{
     extract::{Query, State},
@@ -12,10 +12,29 @@ use sqlx::{AnyConnection, Row};
 
 use crate::{ApiError, AppState, web};
 
-const WIDGET_KEY: &str = ":2:recent_results_widget_html";
-const EMBED_KEY: &str = ":2:recent_results_embed_html";
+const WIDGET_TEMPLATE: &str = include_str!("../templates/tournaments/recent_results_widget.html");
+const EMBED_TEMPLATE: &str = include_str!("../templates/tournaments/_recent_results_embed.html");
+const THEME_HEAD_TEMPLATE: &str = include_str!("../templates/base/_theme_head.html");
 const WIDGET_TTL: u32 = 24 * 60 * 60;
 const PUBLIC_RESULTS_ORIGIN: &str = "https://results.apda.online";
+
+static CACHE_KEYS: LazyLock<(String, String)> = LazyLock::new(|| {
+    let mut ctx = ring::digest::Context::new(&ring::digest::SHA256);
+    for source in [WIDGET_TEMPLATE, EMBED_TEMPLATE, THEME_HEAD_TEMPLATE] {
+        ctx.update(source.as_bytes());
+        ctx.update(&[0]);
+    }
+    let digest = hex::encode(&ctx.finish().as_ref()[..8]);
+    (
+        format!(":3:recent_results_widget_html:{digest}"),
+        format!(":3:recent_results_embed_html:{digest}"),
+    )
+});
+
+fn cache_key(embed: bool) -> &'static str {
+    let (widget, embedded) = &*CACHE_KEYS;
+    if embed { embedded } else { widget }
+}
 
 #[derive(Deserialize, Default)]
 pub(crate) struct WidgetQuery {
@@ -25,8 +44,8 @@ pub(crate) struct WidgetQuery {
 pub(crate) async fn invalidate(state: &AppState) {
     state.invalidate_page_html();
     if let Some(cache) = &state.memcached {
-        cache.invalidate_raw(WIDGET_KEY).await;
-        cache.invalidate_raw(EMBED_KEY).await;
+        cache.invalidate_raw(cache_key(false)).await;
+        cache.invalidate_raw(cache_key(true)).await;
     } else {
         state.recent_results.invalidate_all();
     }
@@ -209,10 +228,10 @@ pub(crate) async fn page(
     Query(query): Query<WidgetQuery>,
 ) -> Response {
     let embed = matches!(query.embed.as_deref(), Some("1" | "true" | "yes"));
-    let cache_key = if embed { EMBED_KEY } else { WIDGET_KEY };
+    let key = cache_key(embed);
     if let Some(cache) = &state.memcached {
         // Django stores the response body as bytes using pymemcache's zero flag.
-        if let Some((0, bytes)) = cache.read_raw(cache_key).await
+        if let Some((0, bytes)) = cache.read_raw(key).await
             && let Ok(html) = String::from_utf8(bytes)
             && !html.is_empty()
         {
@@ -221,7 +240,7 @@ pub(crate) async fn page(
         return match render(&state, embed).await {
             Ok(html) => {
                 cache
-                    .write_raw(cache_key, 0, html.as_bytes(), WIDGET_TTL, false)
+                    .write_raw(key, 0, html.as_bytes(), WIDGET_TTL, false)
                     .await;
                 Html(html).into_response()
             }
@@ -240,6 +259,29 @@ pub(crate) async fn page(
         Err(error) => {
             eprintln!("Recent results were unavailable: {error:?}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::cache_key;
+
+    #[test]
+    fn recent_results_cache_keys_include_template_digest_and_stay_valid() {
+        let widget = cache_key(false);
+        let embed = cache_key(true);
+        assert_ne!(widget, embed);
+        for key in [widget, embed] {
+            assert!(key.starts_with(":3:recent_results_"));
+            assert!(key.len() <= 250);
+            assert!(
+                key.bytes()
+                    .all(|byte| !byte.is_ascii_whitespace() && !byte.is_ascii_control())
+            );
+            let digest = key.rsplit(':').next().unwrap();
+            assert_eq!(digest.len(), 16);
+            assert!(digest.bytes().all(|byte| byte.is_ascii_hexdigit()));
         }
     }
 }

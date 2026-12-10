@@ -73,9 +73,9 @@ jobs:
           bash "$installer" "$1" "$2"
           cd /home/rodda/black-rod
           test "$(cat /var/lib/standings-rust/prepared/revision)" = "$1"
-          git fetch origin "$1"
-          git merge --ff-only "$1"
-          test "$(git rev-parse HEAD)" = "$1"
+          git -c safe.directory=/home/rodda/black-rod fetch origin "$1"
+          git -c safe.directory=/home/rodda/black-rod merge --ff-only "$1"
+          test "$(git -c safe.directory=/home/rodda/black-rod rev-parse HEAD)" = "$1"
           FORUM_PROFILE_API_TOKEN="$FORUM_PROFILE_API_TOKEN" deploy/activate-rust-release.sh "$1"
           REMOTE
           )
