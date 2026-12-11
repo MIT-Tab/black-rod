@@ -63,12 +63,25 @@ struct ApiCommitDetail {
 #[derive(Deserialize)]
 struct ApiSignature {
     date: String,
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    email: String,
 }
 
 struct Commit {
     sha: String,
     message: String,
     date: DateTime<FixedOffset>,
+    /// The commit author, when it names a proposer rather than a maintainer.
+    proposer: Option<String>,
+}
+
+/// Commits whose author is the proposer carry no email address; maintainers' commits do.
+fn proposer(signature: &ApiSignature) -> Option<String> {
+    let name = signature.name.trim();
+    (signature.email.trim().is_empty() && !name.is_empty() && name != "Unknown proposer")
+        .then(|| name.to_owned())
 }
 
 impl Bylaws {
@@ -242,6 +255,7 @@ impl Bylaws {
             let batch: Vec<ApiCommit> = response.json().await.map_err(|error| error.to_string())?;
             let done = batch.len() < PAGE_SIZE;
             for item in batch {
+                let proposer = item.commit.author.as_ref().and_then(proposer);
                 let signature = item.commit.author.or(item.commit.committer);
                 let Some(date) = signature
                     .and_then(|signature| DateTime::parse_from_rfc3339(&signature.date).ok())
@@ -252,6 +266,7 @@ impl Bylaws {
                     sha: item.sha,
                     message: item.commit.message,
                     date,
+                    proposer,
                 });
             }
             if done {
@@ -322,6 +337,7 @@ pub(crate) struct History {
 struct Entry {
     link: Link,
     proposer: Option<String>,
+    vote: Option<String>,
     editorial: bool,
     summary: String,
     note_html: String,
@@ -361,7 +377,11 @@ impl History {
                 .message
                 .split_once('\n')
                 .unwrap_or((commit.message.as_str(), ""));
-            let title = text::title(subject);
+            let mut title = text::title(subject);
+            let proposer = commit.proposer.or(title.proposer.take());
+            if let Some(name) = &proposer {
+                title.title = text::without_proposer(&title.title, name);
+            }
             let date = commit.date.date_naive();
             let iso = date.format("%Y-%m-%d").to_string();
             let mut slug = text::slug(&iso, &title.title);
@@ -382,7 +402,8 @@ impl History {
                     date: web::django_date(&iso),
                     year: date.year(),
                 },
-                proposer: title.proposer,
+                proposer,
+                vote: text::vote(body),
                 editorial: title.editorial,
                 summary: text::summary(body),
                 note_html: text::render_note(body.trim()),
@@ -509,6 +530,7 @@ pub(crate) async fn change(
             ..context! {
                 entry => &entry.link,
                 proposer => &entry.proposer,
+                vote => &entry.vote,
                 editorial => entry.editorial,
                 summary => &entry.summary,
                 note_html => &entry.note_html,

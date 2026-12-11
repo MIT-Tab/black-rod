@@ -220,3 +220,79 @@ fn whole_removed_paragraphs_stand_alone() {
     assert_eq!(blocks[0].kind, "removed");
     assert_eq!(blocks[0].html, "<del>Drop this rule entirely.</del>");
 }
+
+#[test]
+fn votes_are_read_from_firm_statements_only() {
+    assert_eq!(
+        vote(
+            "Abolishes NOTY.\n\nAlex Gordon's proposal passed 21-6 at the April 29, 2021 meeting.\n"
+        )
+        .as_deref(),
+        Some("Passed 21–6")
+    );
+    assert_eq!(
+        vote("Passed at the August 15, 2021 meeting, 18-4-3 (option 2).").as_deref(),
+        Some("Passed 18–4, 3 abstaining")
+    );
+    assert_eq!(
+        vote("Board proposal, passed 28-0-0 at the December 5, 2021 APDA meeting.").as_deref(),
+        Some("Passed 28–0")
+    );
+    assert_eq!(
+        vote("Passed unanimously at the Hopkins meeting of September 12, 2008.").as_deref(),
+        Some("Passed unanimously")
+    );
+    assert_eq!(
+        vote("Passed by a two-thirds vote at the Rutgers meeting in February 2016.").as_deref(),
+        Some("Passed by a two-thirds vote")
+    );
+    assert_eq!(
+        vote("Passed at the Harvard meeting in October 2015, according to the minutes.").as_deref(),
+        Some("Passed")
+    );
+    assert_eq!(
+        vote("Matt Scarola's amendment passed 24-4 at Harvard. At the same meeting a Trustee vote failed 16-13.").as_deref(),
+        Some("Passed 24–4")
+    );
+    assert_eq!(
+        vote("Likely the board proposal, which passed 22-0-0 at the October 10, 2021 meeting."),
+        None
+    );
+    assert_eq!(
+        vote(
+            "This may relate to the proposal (passed 28-0-0 on August 15, 2021), but that isn't confirmed."
+        ),
+        None
+    );
+    assert_eq!(
+        vote("Restores items that had passed but were missing from the text."),
+        None
+    );
+    assert_eq!(
+        vote("No minutes were posted, so the vote isn't recorded."),
+        None
+    );
+    assert_eq!(
+        vote("Adds a rule.\n\nSource: notes: https://example.com/passed-21-6\n"),
+        None
+    );
+}
+
+#[test]
+fn trailing_proposer_names_leave_titles() {
+    assert_eq!(
+        without_proposer(
+            "Food at Saturday/Sunday Tournaments Raina Batra (Amherst)",
+            "Raina Batra"
+        ),
+        "Food at Saturday/Sunday Tournaments"
+    );
+    assert_eq!(
+        without_proposer("Judge Amendment", "Julia Rubas"),
+        "Judge Amendment"
+    );
+    assert_eq!(
+        without_proposer("Raina Batra Award for Service", "Raina Batra"),
+        "Raina Batra Award for Service"
+    );
+}
