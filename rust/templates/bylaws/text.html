@@ -1,0 +1,14 @@
+{% extends "base/base.html" %}
+{% block title %}{{ document }}, {{ entry.date }} · Bylaws History · APDA Standings{% endblock title %}
+{% block content %}
+    <main class="bylaws-page bylaws-reading">
+        <p class="bylaws-back"><a href="/bylaws/history/{{ entry.slug }}/">{{ entry.title }}</a></p>
+        <h1>{{ document }} as of {{ entry.date }}</h1>
+        {% if latest %}
+            <p class="bylaws-lede">This is the current text.</p>
+        {% else %}
+            <p class="bylaws-lede">This text was later changed. <a href="/bylaws/history/">See all changes</a>.</p>
+        {% endif %}
+        <div class="bylaws-text">{{ text_html|safe }}</div>
+    </main>
+{% endblock content %}

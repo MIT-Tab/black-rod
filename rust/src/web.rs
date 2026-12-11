@@ -489,6 +489,22 @@ const VIEWS: &[(&str, &str)] = &[
         "admin/claim_debater_requests.html",
         include_str!("../templates/admin/claim_debater_requests.html"),
     ),
+    (
+        "bylaws/history.html",
+        include_str!("../templates/bylaws/history.html"),
+    ),
+    (
+        "bylaws/change.html",
+        include_str!("../templates/bylaws/change.html"),
+    ),
+    (
+        "bylaws/text.html",
+        include_str!("../templates/bylaws/text.html"),
+    ),
+    (
+        "bylaws/unavailable.html",
+        include_str!("../templates/bylaws/unavailable.html"),
+    ),
     ("400.html", include_str!("../templates/400.html")),
     ("404.html", include_str!("../templates/404.html")),
     ("500.html", include_str!("../templates/500.html")),
@@ -960,6 +976,7 @@ impl MenuItem {
     fn link(name: &'static str, url: &'static str, actual_path: &str) -> Self {
         let selected = url == actual_path
             || (url == "/stats/" && actual_path == "/core/debaters/partnership-paths/stats/")
+            || (url == "/bylaws/history/" && actual_path.starts_with(url))
             || (url.starts_with("/core/")
                 && url != "/core/debaters/partnership-paths/"
                 && actual_path.starts_with(url));
@@ -1005,6 +1022,7 @@ pub(crate) fn menu(user: &User, path: &str) -> Vec<MenuItem> {
                 ("Videos", "/core/videos/"),
                 ("Motions", "/core/motions/"),
                 ("Schedule", "/core/schedules/"),
+                ("Bylaws History", "/bylaws/history/"),
                 ("Resource Database", "/core/resources/"),
                 ("Judge Database", "/core/dino-judges/"),
                 ("TO Database", "/core/dino-tos/"),

@@ -12,9 +12,9 @@ pub(crate) use protocol::{
 use axum::{Router, routing::get};
 
 use crate::{
-    AppState, account, admin, agent, autocomplete, claims, debater_profile, directory, discovery,
-    doty, elo, entity_delete, entity_forms, exports, generated_code, immaculate, live, login,
-    merge_requests, motion, oauth, oty_guide, oty_guide_api, oty_guide_options, partnership,
+    AppState, account, admin, agent, autocomplete, bylaws, claims, debater_profile, directory,
+    discovery, doty, elo, entity_delete, entity_forms, exports, generated_code, immaculate, live,
+    login, merge_requests, motion, oauth, oty_guide, oty_guide_api, oty_guide_options, partnership,
     private_api, recent_results, replay, resource, robots, schedule, scheduling, school_admin,
     school_profile, schools, search, site_admin, standings, stats, summernote, team_profile,
     tournament_import, tournament_profile, video, web,
@@ -186,6 +186,9 @@ pub fn app(state: AppState) -> Router {
         )
         .route("/search/", get(search::page))
         .route("/stats/", get(stats::page))
+        .route("/bylaws/history/", get(bylaws::index))
+        .route("/bylaws/history/{slug}/", get(bylaws::change))
+        .route("/bylaws/history/{slug}/text/", get(bylaws::full_text))
         .route("/auth/login/", get(login::view).post(login::view))
         .route(
             "/accounts/login/",

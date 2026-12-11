@@ -556,3 +556,301 @@ nav.navbar {
 @media (max-width: 767.98px) {
     .statistics-columns { grid-template-columns: minmax(0, 1fr); }
 }
+
+// Bylaws history
+.bylaws-page {
+    --bylaws-added: #e3f3e6;
+    --bylaws-added-ink: #14532d;
+    --bylaws-removed: #fbe7e7;
+    --bylaws-removed-ink: #7f1d1d;
+    max-width: 68rem;
+    margin: 2rem auto 3rem;
+    padding-inline: clamp(0rem, 2vw, 1rem);
+    font-size: 1rem;
+
+    h1 {
+        font-size: clamp(1.6rem, 4vw, 2.1rem);
+        line-height: 1.2;
+        margin-bottom: 0.5rem;
+    }
+
+    ins, del {
+        text-decoration: none;
+        border-radius: 0.15rem;
+        padding: 0 0.1em;
+        box-decoration-break: clone;
+        -webkit-box-decoration-break: clone;
+    }
+
+    ins {
+        background: var(--bylaws-added);
+        color: var(--bylaws-added-ink);
+    }
+
+    del {
+        background: var(--bylaws-removed);
+        color: var(--bylaws-removed-ink);
+        text-decoration: line-through;
+        text-decoration-color: color-mix(in srgb, var(--bylaws-removed-ink) 55%, transparent);
+    }
+}
+
+[data-theme="dark"] .bylaws-page {
+    --bylaws-added: rgba(74, 180, 104, 0.22);
+    --bylaws-added-ink: #b7ecc4;
+    --bylaws-removed: rgba(235, 96, 96, 0.22);
+    --bylaws-removed-ink: #f6c1c1;
+}
+
+.bylaws-header {
+    max-width: 44rem;
+    margin-bottom: 2rem;
+}
+
+.bylaws-lede {
+    color: var(--ui-muted);
+    margin-bottom: 0.75rem;
+}
+
+.bylaws-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem 1.5rem;
+    font-weight: 600;
+}
+
+.bylaws-year {
+    display: grid;
+    grid-template-columns: 6rem minmax(0, 1fr);
+    border-top: 1px solid var(--ui-line);
+    padding: 0.75rem 0;
+
+    h2 {
+        font-size: 1.15rem;
+        margin: 0.15rem 0 0;
+        font-variant-numeric: tabular-nums;
+    }
+}
+
+.bylaws-list {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+
+    li {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: baseline;
+        justify-content: space-between;
+        gap: 0 1.5rem;
+        padding: 0.3rem 0;
+    }
+}
+
+.bylaws-date {
+    color: var(--ui-muted);
+    font-size: 0.875rem;
+    white-space: nowrap;
+}
+
+.bylaws-layout {
+    display: grid;
+    grid-template-columns: minmax(0, 46rem) minmax(14rem, 18rem);
+    justify-content: space-between;
+    gap: 3rem;
+    align-items: start;
+}
+
+.bylaws-back {
+    font-size: 0.875rem;
+    margin-bottom: 0.75rem;
+}
+
+.bylaws-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1rem;
+    color: var(--ui-muted);
+    margin-bottom: 1.5rem;
+}
+
+.bylaws-note {
+    line-height: 1.6;
+    overflow-wrap: anywhere;
+
+    ul { padding-left: 1.25rem; }
+    li + li { margin-top: 0.35rem; }
+}
+
+.bylaws-diff {
+    border-top: 1px solid var(--ui-line);
+    margin-top: 2rem;
+    padding-top: 1.25rem;
+
+    h2 { font-size: 1.3rem; }
+}
+
+.bylaws-tally {
+    color: var(--ui-muted);
+}
+
+.bylaws-legend {
+    display: inline-flex;
+    gap: 0.5rem;
+    margin-left: 0.5rem;
+    font-size: 0.875rem;
+}
+
+.bylaws-section {
+    margin-top: 1.5rem;
+
+    h3, summary {
+        font-size: 1rem;
+        font-weight: 600;
+        margin-bottom: 0.5rem;
+    }
+
+    summary {
+        cursor: pointer;
+        padding: 0.35rem 0;
+    }
+
+    & + details.bylaws-section { margin-top: 0.25rem; }
+    &[open] { margin-bottom: 1rem; }
+}
+
+.bylaws-block {
+    line-height: 1.65;
+    padding-left: 0.85rem;
+    border-left: 3px solid var(--ui-line);
+    overflow-wrap: anywhere;
+
+    &.is-added { border-left-color: var(--bylaws-added-ink); }
+    &.is-removed { border-left-color: var(--bylaws-removed-ink); }
+    &.is-heading { font-weight: 600; }
+}
+
+.bylaws-full {
+    margin-top: 1.5rem;
+    font-weight: 600;
+}
+
+.bylaws-steps {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1rem;
+    margin-top: 2rem;
+    border-top: 1px solid var(--ui-line);
+    padding-top: 1rem;
+}
+
+.bylaws-step {
+    display: flex;
+    flex-direction: column;
+    gap: 0.15rem;
+    padding: 0.5rem 0;
+    text-decoration: none;
+
+    &.is-later {
+        grid-column: 2;
+        text-align: right;
+    }
+
+    &:hover .bylaws-step-title { text-decoration: underline; }
+}
+
+.bylaws-step-label {
+    color: var(--ui-muted);
+    font-size: 0.875rem;
+}
+
+.bylaws-step-title {
+    font-weight: 600;
+}
+
+.bylaws-timeline {
+    position: sticky;
+    top: 1rem;
+    max-height: calc(100vh - 2rem);
+    overflow-y: auto;
+    border-left: 1px solid var(--ui-line);
+    padding-left: 1rem;
+    font-size: 0.875rem;
+
+    h2 {
+        font-size: 0.875rem;
+        font-weight: 600;
+        color: var(--ui-muted);
+        margin: 0.9rem 0 0.25rem;
+    }
+
+    h2:first-child { margin-top: 0; }
+
+    ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+    }
+
+    li a {
+        display: block;
+        padding: 0.2rem 0;
+        color: var(--ui-ink);
+    }
+
+    [aria-current="page"] {
+        color: var(--ui-accent);
+        font-weight: 600;
+    }
+}
+
+.bylaws-reading {
+    max-width: 46rem;
+}
+
+.bylaws-text {
+    line-height: 1.65;
+    overflow-wrap: anywhere;
+
+    h2 { font-size: 1.35rem; margin-top: 2rem; }
+    h3 { font-size: 1.1rem; margin-top: 1.5rem; }
+    h4, h5, h6 { font-size: 1rem; margin-top: 1.25rem; }
+    table { display: block; overflow-x: auto; }
+}
+
+@media (max-width: 991.98px) {
+    .bylaws-layout { display: block; }
+    .bylaws-timeline { display: none; }
+}
+
+@media (max-width: 575.98px) {
+    .bylaws-page { margin-top: 1.25rem; }
+
+    .bylaws-year {
+        grid-template-columns: minmax(0, 1fr);
+
+        h2 { margin-bottom: 0.25rem; }
+    }
+
+    .bylaws-list li {
+        display: block;
+        padding: 0.45rem 0;
+    }
+
+    .bylaws-list .bylaws-date { display: block; }
+
+    .bylaws-steps {
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+
+        .bylaws-step.is-later {
+            grid-column: 1;
+            text-align: left;
+        }
+    }
+
+    .bylaws-legend {
+        display: flex;
+        margin: 0.35rem 0 0;
+    }
+}

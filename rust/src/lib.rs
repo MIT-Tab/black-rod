@@ -3,6 +3,7 @@ mod admin;
 mod agent;
 mod autocomplete;
 mod bulk;
+mod bylaws;
 mod cache;
 mod commands;
 pub use commands::HELP as COMMAND_HELP;
@@ -223,6 +224,7 @@ pub struct AppState {
     oauth: Option<Arc<OAuth>>,
     sso: Option<Arc<Sso>>,
     live: Option<Arc<Live>>,
+    bylaws: Arc<bylaws::Bylaws>,
     forum_publication: Option<Arc<ForumPublication>>,
     bundles: Arc<web::AssetBundles>,
     watched_webpack: Option<Arc<WatchedWebpack>>,
@@ -277,6 +279,7 @@ impl AppState {
             oauth: None,
             sso: None,
             live: None,
+            bylaws: Arc::new(bylaws::Bylaws::from_env()),
             forum_publication: None,
             bundles: Arc::default(),
             watched_webpack: None,
@@ -395,6 +398,11 @@ impl AppState {
 
     pub fn with_session_secret(mut self, secret: String) -> Self {
         self.secret = Some(Arc::from(secret.into_bytes()));
+        self
+    }
+
+    pub fn with_bylaws(mut self, bylaws: bylaws::Bylaws) -> Self {
+        self.bylaws = Arc::new(bylaws);
         self
     }
 

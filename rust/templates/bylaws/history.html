@@ -1,0 +1,35 @@
+{% extends "base/base.html" %}
+{% block title %}Bylaws History · APDA Standings{% endblock title %}
+{% block extra_head %}
+    <meta name="description" content="Every change to the APDA bylaws from {{ first.year }} to today, with the proposal behind each one.">
+{% endblock extra_head %}
+{% block content %}
+    <main class="bylaws-page">
+        <header class="bylaws-header">
+            <h1>Bylaws history</h1>
+            <p class="bylaws-lede">
+                The {{ count }} changes to APDA’s governing rules from {{ first.date }} to {{ latest.date }}.
+                Each one shows what the text said before and after, and who proposed it when that is known.
+            </p>
+            <p class="bylaws-actions">
+                <a href="/bylaws/history/{{ first.slug }}/">Start from the earliest version ({{ first.year }})</a>
+                <a href="https://apda.online/by-laws/">Current bylaws</a>
+            </p>
+        </header>
+        <div class="bylaws-years">
+            {% for year in years %}
+                <section class="bylaws-year" aria-labelledby="year-{{ year.year }}">
+                    <h2 id="year-{{ year.year }}">{{ year.year }}</h2>
+                    <ol class="bylaws-list">
+                        {% for link in year.entries %}
+                            <li>
+                                <a href="/bylaws/history/{{ link.slug }}/">{{ link.title }}</a>
+                                <span class="bylaws-date">{{ link.date }}</span>
+                            </li>
+                        {% endfor %}
+                    </ol>
+                </section>
+            {% endfor %}
+        </div>
+    </main>
+{% endblock content %}
