@@ -11,8 +11,17 @@
             <p class="bylaws-meta">
                 <span>{{ entry.date }}</span>
                 {% if proposer %}<span>Proposed by {{ proposer }}</span>{% endif %}
+                {% if vote %}<span>{{ vote }}</span>{% endif %}
                 {% if editorial %}<span>Editorial change</span>{% endif %}
             </p>
+            <nav class="bylaws-pager" aria-label="Earlier and later changes">
+                {% if earlier %}
+                    <a class="btn btn-outline-secondary btn-sm" rel="prev" href="/bylaws/history/{{ earlier.slug }}/" title="{{ earlier.title }}">&larr; Earlier</a>
+                {% endif %}
+                {% if later %}
+                    <a class="btn btn-outline-secondary btn-sm" rel="next" href="/bylaws/history/{{ later.slug }}/" title="{{ later.title }}">Later &rarr;</a>
+                {% endif %}
+            </nav>
             {% if note_html %}<div class="bylaws-note">{{ note_html|safe }}</div>{% endif %}
 
             <section class="bylaws-diff" aria-labelledby="changes-heading">
@@ -46,15 +55,15 @@
                 <p class="bylaws-full"><a href="/bylaws/history/{{ entry.slug }}/text/">Read the full text as of {{ entry.date }}</a></p>
             </section>
 
-            <nav class="bylaws-steps" aria-label="Earlier and later changes">
+            <nav class="bylaws-steps" aria-label="Earlier and later changes, end of page">
                 {% if earlier %}
-                    <a class="bylaws-step is-earlier" rel="prev" href="/bylaws/history/{{ earlier.slug }}/">
+                    <a class="bylaws-step is-earlier" href="/bylaws/history/{{ earlier.slug }}/">
                         <span class="bylaws-step-label">Earlier · {{ earlier.date }}</span>
                         <span class="bylaws-step-title">{{ earlier.title }}</span>
                     </a>
                 {% endif %}
                 {% if later %}
-                    <a class="bylaws-step is-later" rel="next" href="/bylaws/history/{{ later.slug }}/">
+                    <a class="bylaws-step is-later" href="/bylaws/history/{{ later.slug }}/">
                         <span class="bylaws-step-label">Later · {{ later.date }}</span>
                         <span class="bylaws-step-title">{{ later.title }}</span>
                     </a>

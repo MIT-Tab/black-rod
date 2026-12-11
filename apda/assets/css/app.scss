@@ -671,6 +671,12 @@ nav.navbar {
     flex-wrap: wrap;
     gap: 0 1rem;
     color: var(--ui-muted);
+    margin-bottom: 0.75rem;
+}
+
+.bylaws-pager {
+    display: flex;
+    gap: 0.5rem;
     margin-bottom: 1.5rem;
 }
 

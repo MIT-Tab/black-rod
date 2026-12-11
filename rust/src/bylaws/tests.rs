@@ -32,9 +32,9 @@ async fn commits(RouteState(fake): RouteState<Fake>, headers: HeaderMap) -> Resp
         return StatusCode::NOT_MODIFIED.into_response();
     }
     let body = serde_json::json!([
-        {"sha": "c3", "commit": {"message": "Chore: ignore files", "author": {"date": "2020-01-03T00:00:00Z"}}},
-        {"sha": "c2", "commit": {"message": "Proposal: Weekly Meetings - Pat Doe\n\nMoves meetings.\n\nSource: notes, 2020: https://web.archive.org/web/1/x", "author": {"date": "2020-01-02T12:00:00-05:00"}}},
-        {"sha": "c1", "commit": {"message": "APDA Constitution", "author": {"date": "1999-08-31T00:00:00Z"}}}
+        {"sha": "c3", "commit": {"message": "Chore: ignore files", "author": {"name": "Maintainer", "email": "m@example.com", "date": "2020-01-03T00:00:00Z"}}},
+        {"sha": "c2", "commit": {"message": "Proposal: Weekly Meetings\n\nMoves meetings. Passed 20-3 at the January meeting.\n\nSource: notes, 2020: https://web.archive.org/web/1/x", "author": {"name": "Pat Doe", "email": "", "date": "2020-01-02T12:00:00-05:00"}}},
+        {"sha": "c1", "commit": {"message": "APDA Constitution", "author": {"name": "Unknown proposer", "email": "", "date": "1999-08-31T00:00:00Z"}}}
     ]);
     ([(header::ETAG, "\"v1\"")], axum::Json(body)).into_response()
 }
@@ -87,6 +87,11 @@ async fn history_skips_unchanged_versions_and_compares_wording() {
     );
     let entry = &history.entries[1];
     assert_eq!(entry.proposer.as_deref(), Some("Pat Doe"));
+    assert_eq!(entry.vote.as_deref(), Some("Passed 20–3"));
+    assert_eq!(
+        history.entries[0].proposer, None,
+        "unknown proposers stay hidden"
+    );
     assert_eq!(entry.document, "APDA Bylaws");
     assert!(
         entry.note_html.contains("archived copy") || entry.note_html.contains(">notes, 2020</a>")

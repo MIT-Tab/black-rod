@@ -288,6 +288,84 @@ pub(super) fn summary(body: &str) -> String {
     }
 }
 
+/// Removes a proposer's name (and an affiliation in parentheses) left at the end of a title.
+pub(super) fn without_proposer(title: &str, proposer: &str) -> String {
+    let Some(at) = title.rfind(proposer) else {
+        return title.to_owned();
+    };
+    let (before, after) = (title[..at].trim_end(), title[at + proposer.len()..].trim());
+    let affiliation = after.is_empty() || (after.starts_with('(') && after.ends_with(')'));
+    if affiliation && !before.is_empty() {
+        before.trim_end_matches([' ', '-', '–', ',']).to_owned()
+    } else {
+        title.to_owned()
+    }
+}
+
+/// The recorded outcome of the vote on a change, such as "Passed 21–6", when the notes state one
+/// for this change. Hedged or second-hand mentions ("likely", "may relate") are ignored.
+pub(super) fn vote(body: &str) -> Option<String> {
+    static TALLY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\bpassed\b[^.]*?\b(\d{1,3})-(\d{1,3})(?:-(\d{1,3}))?\b")
+            .expect("tally pattern")
+    });
+    static UNANIMOUS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\bpassed (?:this )?unanimously\b").expect("unanimous pattern")
+    });
+    static TWO_THIRDS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\bpassed by a two-thirds vote\b").expect("two-thirds pattern")
+    });
+    static PASSED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r#"(?i)^passed\b|\bpassed (?:this|it|there|the ")|\bapproved this amendment\b|\badopted at\b"#)
+            .expect("passed pattern")
+    });
+    static QUOTED: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#""[^"]*""#).expect("quote pattern"));
+    static HEDGED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"(?i)\b(?:likely|may|maybe|probably|earlier|failed|missing|not|still)\b")
+            .expect("hedge pattern")
+    });
+    let text = body
+        .lines()
+        .take_while(|line| !line.starts_with("Source") && !line.starts_with("Documentation"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let sentences: Vec<&str> = text
+        .split(". ")
+        .map(str::trim)
+        .filter(|sentence| !HEDGED.is_match(&QUOTED.replace_all(sentence, "")))
+        .collect();
+    if let Some(tally) = sentences
+        .iter()
+        .find_map(|sentence| TALLY.captures(sentence))
+    {
+        let abstaining = tally
+            .get(3)
+            .map(|count| count.as_str())
+            .filter(|count| *count != "0");
+        return Some(match abstaining {
+            Some(count) => format!("Passed {}–{}, {count} abstaining", &tally[1], &tally[2]),
+            None => format!("Passed {}–{}", &tally[1], &tally[2]),
+        });
+    }
+    if sentences
+        .iter()
+        .any(|sentence| UNANIMOUS.is_match(sentence))
+    {
+        return Some("Passed unanimously".to_owned());
+    }
+    if sentences
+        .iter()
+        .any(|sentence| TWO_THIRDS.is_match(sentence))
+    {
+        return Some("Passed by a two-thirds vote".to_owned());
+    }
+    sentences
+        .iter()
+        .any(|sentence| PASSED.is_match(sentence))
+        .then(|| "Passed".to_owned())
+}
+
 pub(super) fn slug(date: &str, title: &str) -> String {
     let words: Vec<String> = deunicode::deunicode(title)
         .to_ascii_lowercase()
