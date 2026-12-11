@@ -88,6 +88,8 @@ async fn history_skips_unchanged_versions_and_compares_wording() {
     let entry = &history.entries[1];
     assert_eq!(entry.proposer.as_deref(), Some("Pat Doe"));
     assert_eq!(entry.vote.as_deref(), Some("Passed 20–3"));
+    assert_eq!(history.timeline[1].proposer.as_deref(), Some("Pat Doe"));
+    assert_eq!(history.timeline[1].vote.as_deref(), Some("Passed 20–3"));
     assert_eq!(
         history.entries[0].proposer, None,
         "unknown proposers stay hidden"

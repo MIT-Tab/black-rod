@@ -352,6 +352,9 @@ struct Link {
     title: String,
     date: String,
     year: i32,
+    proposer: Option<String>,
+    vote: Option<String>,
+    editorial: bool,
 }
 
 #[derive(Serialize)]
@@ -391,6 +394,7 @@ impl History {
                 suffix += 1;
             }
             slugs.insert(slug.clone(), entries.len());
+            let vote = text::vote(body);
             let document = text::front_matter(&markdown)
                 .0
                 .unwrap_or("APDA Bylaws")
@@ -401,9 +405,12 @@ impl History {
                     title: title.title,
                     date: web::django_date(&iso),
                     year: date.year(),
+                    proposer: proposer.clone(),
+                    vote: vote.clone(),
+                    editorial: title.editorial,
                 },
                 proposer,
-                vote: text::vote(body),
+                vote,
                 editorial: title.editorial,
                 summary: text::summary(body),
                 note_html: text::render_note(body.trim()),

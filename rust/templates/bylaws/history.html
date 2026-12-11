@@ -24,7 +24,12 @@
                         {% for link in year.entries %}
                             <li>
                                 <a href="/bylaws/history/{{ link.slug }}/">{{ link.title }}</a>
-                                <span class="bylaws-date">{{ link.date }}</span>
+                                <span class="bylaws-facts">
+                                    <span class="bylaws-date">{{ link.date }}</span>
+                                    {% if link.proposer %}<span>{{ link.proposer }}</span>{% endif %}
+                                    {% if link.vote %}<span>{{ link.vote }}</span>{% endif %}
+                                    {% if link.editorial %}<span>Editorial</span>{% endif %}
+                                </span>
                             </li>
                         {% endfor %}
                     </ol>

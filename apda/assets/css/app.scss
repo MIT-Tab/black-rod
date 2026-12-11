@@ -647,6 +647,19 @@ nav.navbar {
     }
 }
 
+.bylaws-facts {
+    display: inline-flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    color: var(--ui-muted);
+    font-size: 0.875rem;
+
+    > span + span::before {
+        content: "·";
+        padding: 0 0.4rem;
+    }
+}
+
 .bylaws-date {
     color: var(--ui-muted);
     font-size: 0.875rem;
@@ -843,7 +856,10 @@ nav.navbar {
         padding: 0.45rem 0;
     }
 
-    .bylaws-list .bylaws-date { display: block; }
+    .bylaws-list .bylaws-facts {
+        display: flex;
+        justify-content: flex-start;
+    }
 
     .bylaws-steps {
         grid-template-columns: minmax(0, 1fr);
