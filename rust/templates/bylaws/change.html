@@ -1,0 +1,85 @@
+{% extends "base/base.html" %}
+{% block title %}{{ entry.title }} · Bylaws History · APDA Standings{% endblock title %}
+{% block extra_head %}
+    {% if summary %}<meta name="description" content="{{ summary }}">{% endif %}
+{% endblock extra_head %}
+{% block content %}
+    <main class="bylaws-page bylaws-layout">
+        <article class="bylaws-change">
+            <p class="bylaws-back"><a href="/bylaws/history/">Bylaws history</a></p>
+            <h1>{{ entry.title }}</h1>
+            <p class="bylaws-meta">
+                <span>{{ entry.date }}</span>
+                {% if proposer %}<span>Proposed by {{ proposer }}</span>{% endif %}
+                {% if editorial %}<span>Editorial change</span>{% endif %}
+            </p>
+            {% if note_html %}<div class="bylaws-note">{{ note_html|safe }}</div>{% endif %}
+
+            <section class="bylaws-diff" aria-labelledby="changes-heading">
+                <h2 id="changes-heading">What changed</h2>
+                {% if first %}
+                    <p>This is the earliest version on record.</p>
+                {% elif rewritten %}
+                    <p>This version replaced most of the earlier text, so it is not compared line by line. About {{ words_removed|number }} words were removed and {{ words_added|number }} added.</p>
+                {% else %}
+                    <p class="bylaws-tally">
+                        {{ sections|length }} {% if sections|length == 1 %}place{% else %}places{% endif %} in the text,
+                        {{ words_added|number }} {% if words_added == 1 %}word{% else %}words{% endif %} added,
+                        {{ words_removed|number }} removed.
+                        <span class="bylaws-legend"><ins>Added</ins> <del>Removed</del></span>
+                    </p>
+                    {% set collapse = sections|length > 12 %}
+                    {% for section in sections %}
+                        {% if collapse %}
+                            <details class="bylaws-section">
+                                <summary>{{ section.heading }}</summary>
+                        {% else %}
+                            <section class="bylaws-section">
+                                <h3>{{ section.heading }}</h3>
+                        {% endif %}
+                        {% for block in section.blocks %}
+                            <p class="bylaws-block is-{{ block.kind }}{% if block.heading %} is-heading{% endif %}">{{ block.html|safe }}</p>
+                        {% endfor %}
+                        {% if collapse %}</details>{% else %}</section>{% endif %}
+                    {% endfor %}
+                {% endif %}
+                <p class="bylaws-full"><a href="/bylaws/history/{{ entry.slug }}/text/">Read the full text as of {{ entry.date }}</a></p>
+            </section>
+
+            <nav class="bylaws-steps" aria-label="Earlier and later changes">
+                {% if earlier %}
+                    <a class="bylaws-step is-earlier" rel="prev" href="/bylaws/history/{{ earlier.slug }}/">
+                        <span class="bylaws-step-label">Earlier · {{ earlier.date }}</span>
+                        <span class="bylaws-step-title">{{ earlier.title }}</span>
+                    </a>
+                {% endif %}
+                {% if later %}
+                    <a class="bylaws-step is-later" rel="next" href="/bylaws/history/{{ later.slug }}/">
+                        <span class="bylaws-step-label">Later · {{ later.date }}</span>
+                        <span class="bylaws-step-title">{{ later.title }}</span>
+                    </a>
+                {% endif %}
+            </nav>
+        </article>
+
+        <nav class="bylaws-timeline" aria-label="All bylaws changes">
+            {% for year in years %}
+                <h2>{{ year.year }}</h2>
+                <ol>
+                    {% for link in year.entries %}
+                        <li><a href="/bylaws/history/{{ link.slug }}/"{% if link.slug == entry.slug %} aria-current="page"{% endif %}>{{ link.title }}</a></li>
+                    {% endfor %}
+                </ol>
+            {% endfor %}
+        </nav>
+    </main>
+    <script>
+        (function () {
+            var current = document.querySelector('.bylaws-timeline [aria-current="page"]');
+            var list = document.querySelector('.bylaws-timeline');
+            if (current && list && list.scrollHeight > list.clientHeight) {
+                list.scrollTop = current.offsetTop - list.clientHeight / 3;
+            }
+        })();
+    </script>
+{% endblock content %}
