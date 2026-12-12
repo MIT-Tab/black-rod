@@ -26,6 +26,7 @@ fn count_labels(category: &str) -> Option<(&'static str, &'static str, &'static 
         "placed_hosts" => ("Varsity semis or better at", "host", " in one season"),
         "placed_partners" => ("Placed with", "partner", ""),
         "partner_schools" => ("Placed with partners from", "school", ""),
+        "partnered_schools" => ("Partnered with debaters from", "school", ""),
         _ => return None,
     })
 }
