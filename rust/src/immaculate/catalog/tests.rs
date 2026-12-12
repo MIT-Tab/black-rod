@@ -116,6 +116,58 @@ async fn linked_careers_keep_private_awards_and_count_distinct_qualifying_events
     }
 }
 
+#[tokio::test]
+async fn partnered_schools_counts_every_partnership_not_just_placements() {
+    sqlx::any::install_default_drivers();
+    let pool = sqlx::any::AnyPoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    crate::migrations::migrate(&pool).await.unwrap();
+    sqlx::raw_sql(
+        r#"INSERT INTO core_school (id,name,short_name,included_in_oty,temporary,synthetic) VALUES
+            (1,'First School','',TRUE,FALSE,FALSE),(2,'Second School','',TRUE,FALSE,FALSE),
+            (3,'Third School','',TRUE,FALSE,FALSE);
+        INSERT INTO core_debater (id,first_name,last_name,status,first_season,latest_season,school_id,
+            alias_group_id,dino_judge_contact_opt_in,dino_to_contact_opt_in,region,temporary,elo_manual_opt,synthetic)
+        VALUES (1,'Avery','Hybrid',1,'2025','2025',1,NULL,FALSE,FALSE,'[]',FALSE,'',FALSE),
+               (2,'Blair','Second',1,'2025','2025',2,NULL,FALSE,FALSE,'[]',FALSE,'',FALSE),
+               (3,'Casey','Third',1,'2025','2025',3,NULL,FALSE,FALSE,'[]',FALSE,'',FALSE),
+               (4,'Drew','First',1,'2025','2025',1,NULL,FALSE,FALSE,'[]',FALSE,'',FALSE);
+        INSERT INTO core_tournament (id,name,short_name,manual_name,host_id,season,date,num_rounds,num_teams,
+            num_novice_teams,num_debaters,num_novice_debaters,qual,noty,soty,toty,qual_type,autoqual_bar,name_suffix,online_qual_points)
+        VALUES (1,'First Open','','First Open',1,'2025','2025-10-01',5,16,0,32,0,FALSE,FALSE,TRUE,TRUE,0,0,0,FALSE),
+               (2,'Second Open','','Second Open',2,'2025','2025-10-08',5,16,0,32,0,FALSE,FALSE,TRUE,TRUE,0,0,0,FALSE),
+               (3,'Third Open','','Third Open',3,'2025','2025-10-15',5,16,0,32,0,FALSE,FALSE,TRUE,TRUE,0,0,0,FALSE);
+        INSERT INTO core_team (id,name,short_name,synthetic) VALUES
+            (1,'Hybrid Second','',FALSE),(2,'Hybrid Third','',FALSE),(3,'Hybrid First','',FALSE);
+        INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,1),(1,2),(2,1),(2,3),(3,1),(3,4);
+        INSERT INTO core_teamresult (id,team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points) VALUES
+            (1,1,1,1,2,FALSE,TRUE),(2,2,2,1,-1,FALSE,FALSE),(3,3,3,1,4,FALSE,TRUE);"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let day = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
+    let catalog = load(&mut conn, day, &["partnered_schools".to_owned()])
+        .await
+        .unwrap();
+    let hybrid = catalog.aliases[&1].as_str();
+    let partnered = &catalog.clues["partnered_schools:3"];
+    assert_eq!(partnered.people, HashSet::from([hybrid.to_owned()]));
+    assert_eq!(
+        partnered.display.label,
+        "Partnered with debaters from 3+ different schools"
+    );
+    assert_eq!(partnered.topic, "partnered_schools");
+    assert!(!catalog.clues.contains_key("partnered_schools:2"));
+    assert!(!catalog.clues.contains_key("partnered_schools:4"));
+    assert!(!catalog.clues.contains_key("partner_schools:3"));
+    assert_eq!(catalog.progress["partnered_schools"][hybrid], 3);
+}
+
 #[test]
 fn field_size_and_nationals_weight_the_same_tournament_count() {
     assert_eq!(tournament_weight(32, 0), 1.0);

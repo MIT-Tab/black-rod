@@ -351,6 +351,7 @@ struct Career {
     semifinal_hosts_by_season: HashMap<i32, HashSet<i64>>,
     placed_partners: HashSet<String>,
     partner_schools: HashSet<i64>,
+    partnered_schools: HashSet<i64>,
 }
 
 impl Career {
@@ -708,6 +709,12 @@ async fn team_results(
                         history.partners.insert(person.clone(), map);
                     }
                     if let Some(school) = history.affiliations.get(profile) {
+                        history
+                            .careers
+                            .get_mut(person)
+                            .expect("profile has a career")
+                            .partnered_schools
+                            .insert(*school);
                         let key = format!("partner_school:{school}");
                         let school_name = &history.schools[school];
                         catalog.add_lazy(
@@ -1242,6 +1249,14 @@ fn career_clues(
             2,
             4,
             "Placed with partners from {}+ schools",
+        ),
+        (
+            "partnered_schools",
+            career.partnered_schools.len(),
+            &career.partnered_schools,
+            3,
+            5,
+            "Partnered with debaters from {}+ different schools",
         ),
     ] {
         catalog.measure(topic, person, count as i64);
