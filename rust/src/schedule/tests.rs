@@ -107,7 +107,7 @@ fn unified_schedule_merges_entries_tournaments_and_ics() {
     let months = build_unified_months(&entries, &tournaments).unwrap();
     assert_eq!(months.len(), 3);
     assert_eq!(months[0].display, "September");
-    assert_eq!(months[0].weeks[0].date_label, "11th–12th");
+    assert_eq!(months[0].weeks[0].date_label, "Sep 11–12");
     assert_eq!(months[0].weeks[0].weekend_events, vec!["APDA Meeting"]);
     let bates = &months[0].weeks[0].tournaments[0];
     assert_eq!(bates.name, "Bates College");

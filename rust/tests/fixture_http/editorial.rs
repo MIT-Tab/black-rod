@@ -211,8 +211,8 @@ async fn schedule_api_and_page_agree_on_grouping_and_use_season_specific_award_n
     );
 
     let page = Html::parse_document(&get("/core/schedules/", "text/html").await);
-    let headings = Selector::parse(".card-body > h6").unwrap();
-    let tournament_links = Selector::parse(".card-body table td a").unwrap();
+    let headings = Selector::parse("#period option[data-month]").unwrap();
+    let tournament_links = Selector::parse(".apda-sched-item .apda-sched-link").unwrap();
     let text = |element: scraper::ElementRef| element.text().collect::<String>().trim().to_owned();
     assert_eq!(page.select(&headings).map(text).collect::<Vec<_>>(), labels);
     let names: Vec<_> = months
@@ -341,6 +341,75 @@ async fn unified_schedule_redirect_ics_and_staff_manage_flow() {
     assert!(ics_body.contains("BEGIN:VCALENDAR\r\n"));
     assert!(ics_body.contains("SUMMARY:Columbia University\r\n"));
     assert!(ics_body.contains("SUMMARY:APDA Meeting\r\n"));
+}
+
+#[tokio::test]
+async fn schedule_keeps_tournament_and_invitation_destinations_on_their_own_rows() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let host = school(&pool, "Weekend Host").await;
+    let id = tournament(&pool, "Weekend Open", host).await;
+    sqlx::query("UPDATE core_tournament SET season='2026', date='2027-02-05' WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    support::create_staff(&pool).await;
+    let app = support::router(pool);
+    let (staff, _) = Browser::signin(&app, false, "/").await;
+    let tournament_id = id.to_string();
+    for (name, linked, invite) in [
+        (
+            "Weekend Open",
+            tournament_id.as_str(),
+            "https://example.org/open?a=1&b=2",
+        ),
+        ("Invitation only", "", "https://example.org/novice"),
+        ("Unpublished", "", ""),
+    ] {
+        let (status, _, _) = staff
+            .submit(
+                &app,
+                "/core/schedules/manage/?season=2026",
+                &[
+                    ("action", "create"),
+                    ("season", "2026"),
+                    ("name", name),
+                    ("start_date", "2027-02-05"),
+                    ("end_date", "2027-02-06"),
+                    ("entry_kind", "tournament"),
+                    ("tournament_id", linked),
+                    ("invite_url", invite),
+                ],
+            )
+            .await;
+        assert_eq!(status, StatusCode::SEE_OTHER);
+    }
+    let (status, _, body) =
+        support::send(&app, "GET", "/core/schedules/?season=2026", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let doc = Html::parse_document(&body);
+    let rows = Selector::parse("tr.apda-sched-item").unwrap();
+    let links = Selector::parse("th[scope=row] a[href]").unwrap();
+    let destinations = |name: &str| {
+        doc.select(&rows)
+            .find(|row| row.text().any(|text| text.trim() == name))
+            .unwrap()
+            .select(&links)
+            .map(|link| link.attr("href").unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(
+        destinations("Weekend Open"),
+        [
+            format!("/core/tournaments/{id}"),
+            "https://example.org/open?a=1&b=2".to_owned(),
+        ]
+    );
+    assert_eq!(
+        destinations("Invitation only"),
+        ["https://example.org/novice"]
+    );
+    assert!(destinations("Unpublished").is_empty());
 }
 
 #[tokio::test]
