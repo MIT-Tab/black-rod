@@ -160,6 +160,7 @@ struct UnifiedItem {
     name: String,
     start_date: String,
     end_date: String,
+    date_label: String,
     primary_url: String,
     primary_external: bool,
     secondary_invite_url: String,
@@ -182,7 +183,6 @@ struct UnifiedWeek {
     date_label: String,
     weekend_events: Vec<String>,
     tournaments: Vec<UnifiedItem>,
-    empty_slots: Vec<usize>,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -190,7 +190,6 @@ struct UnifiedMonth {
     year: i32,
     month: u32,
     display: String,
-    max_cols: usize,
     weeks: Vec<UnifiedWeek>,
 }
 
@@ -556,25 +555,15 @@ fn is_synthetic_tournament(name: &str) -> bool {
     lower.starts_with("miscellaneous ")
 }
 
-fn ordinal(day: u32) -> String {
-    let suffix = match (day % 100, day % 10) {
-        (11..=13, _) => "th",
-        (_, 1) => "st",
-        (_, 2) => "nd",
-        (_, 3) => "rd",
-        _ => "th",
-    };
-    format!("{day}{suffix}")
-}
-
 fn format_date_range(start: NaiveDate, end: NaiveDate) -> String {
+    let first = start.format("%b %-d");
     if end <= start {
-        return ordinal(start.day());
+        return first.to_string();
     }
     if start.month() == end.month() && start.year() == end.year() {
-        format!("{}–{}", ordinal(start.day()), ordinal(end.day()))
+        format!("{first}–{}", end.day())
     } else {
-        format!("{} – {}", start.format("%b %-d"), end.format("%b %-d"))
+        format!("{first} – {}", end.format("%b %-d"))
     }
 }
 
@@ -915,6 +904,11 @@ fn build_unified_months(
             name: item.name.clone(),
             start_date: start.format("%Y-%m-%d").to_string(),
             end_date: end.format("%Y-%m-%d").to_string(),
+            date_label: if item.date_label.trim().is_empty() {
+                format_date_range(start, end)
+            } else {
+                item.date_label.trim().to_owned()
+            },
             primary_url,
             primary_external,
             secondary_invite_url,
@@ -960,6 +954,7 @@ fn build_unified_months(
             name: t.name.clone(),
             start_date: start.format("%Y-%m-%d").to_string(),
             end_date: end.format("%Y-%m-%d").to_string(),
+            date_label: format_date_range(start, end),
             primary_url: format!("/core/tournaments/{}", t.id),
             primary_external: false,
             secondary_invite_url: String::new(),
@@ -995,24 +990,12 @@ fn build_unified_months(
                 date_label,
                 weekend_events: bucket.weekend_events,
                 tournaments: bucket.items,
-                empty_slots: Vec::new(),
             });
-        }
-        let max_cols = weeks
-            .iter()
-            .map(|w| w.tournaments.len())
-            .max()
-            .unwrap_or(1)
-            .max(3);
-        for week in &mut weeks {
-            let pad = max_cols.saturating_sub(week.tournaments.len());
-            week.empty_slots = (0..pad).collect();
         }
         out.push(UnifiedMonth {
             year,
             month,
             display: first_day.format("%B").to_string(),
-            max_cols,
             weeks,
         });
     }
@@ -1115,6 +1098,7 @@ pub(crate) async fn page(
             ..context! {
                 current_season => raw,
                 season_display => season_display(year),
+                is_current_season => year == state.current_season,
                 tournaments => months,
                 active_tags,
                 can_manage,

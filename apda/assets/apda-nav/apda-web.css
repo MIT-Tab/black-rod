@@ -1,0 +1,366 @@
+/* White APDA wordmark from apdaweb.org/css/apda.png (July 2017). */
+@font-face {
+  font-family: Gelasio;
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url(gelasio-latin-400-normal.woff2) format("woff2");
+}
+@font-face {
+  font-family: Gelasio;
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src: url(gelasio-latin-700-normal.woff2) format("woff2");
+}
+@font-face {
+  font-family: Gelasio;
+  font-style: italic;
+  font-weight: 400;
+  font-display: swap;
+  src: url(gelasio-latin-400-italic.woff2) format("woff2");
+}
+/* Shared APDA Web treatment for the Black Rod and league menus. */
+.apda-unified-nav,
+#apda-mobile-drawer {
+  --apda-nav-font: Gelasio, Georgia, serif;
+  --apda-nav-bg: #2b438e;
+  --apda-nav-link: #204282;
+}
+:is([data-darkmode="dark"], [data-theme="dark"])
+  :is(.apda-unified-nav, #apda-mobile-drawer) {
+  --apda-nav-link: #b6d1fc;
+  --apda-nav-surface: #151617;
+  --apda-nav-surface-hover: #252629;
+  --apda-nav-line: #48494c;
+}
+.apda-unified-nav {
+  height: 66px;
+  box-shadow: none;
+  gap: 12px;
+  padding-inline: max(calc(50% - 600px), 2.3%) !important;
+}
+.apda-unified-nav .apda-brand-home::before {
+  display: block;
+  width: 108px;
+  height: 49px;
+  content: "";
+  background: url(apda-web.png) center/contain no-repeat;
+}
+.apda-unified-nav .apda-nav-left {
+  gap: 10px;
+}
+.apda-unified-nav .apda-pillar-link,
+.apda-unified-nav .apda-nav-link,
+.apda-unified-nav .apda-hdr-btn {
+  font-size: 15px;
+  font-weight: 400;
+  border-radius: 3px;
+  line-height: 1.4;
+  color: white !important;
+}
+.apda-unified-nav .apda-pillar-link.is-active {
+  background: none;
+  text-decoration: underline !important;
+  text-underline-offset: 5px;
+  text-decoration-thickness: 1px !important;
+}
+.apda-unified-nav .apda-nav-item.is-current > .apda-nav-link,
+.apda-unified-nav .apda-nav-link:hover {
+  background: #ffffff18;
+}
+.apda-unified-nav .apda-theme-btn,
+.apda-unified-nav .apda-hdr-btn,
+.apda-unified-nav .apda-nav-toggler {
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+  border-radius: 3px;
+}
+.apda-unified-nav .apda-hdr-btn {
+  padding-inline: 5px;
+}
+.apda-unified-nav .apda-theme-btn:hover,
+.apda-unified-nav .apda-hdr-btn:hover,
+.apda-unified-nav .apda-nav-toggler:hover {
+  background: #ffffff24;
+}
+.apda-unified-nav .apda-hdr-right {
+  gap: 3px;
+}
+.apda-unified-nav .apda-desktop-search {
+  gap: 0;
+}
+.apda-unified-nav .apda-desktop-search input {
+  font-size: 13px !important;
+  border-radius: 3px 0 0 3px !important;
+}
+.apda-unified-nav .apda-desktop-search button {
+  font-size: 13px !important;
+  font-weight: 400 !important;
+  border-left: 0 !important;
+  border-radius: 0 3px 3px 0 !important;
+}
+.apda-unified-nav .apda-dropdown-menu {
+  border-radius: 4px;
+  padding: 5px;
+}
+.apda-unified-nav .apda-dropdown-menu a {
+  font-size: 14px;
+  border-radius: 2px;
+}
+.apda-unified-nav .apda-dropdown-menu a.is-nested {
+  font-size: 13px;
+}
+.apda-unified-nav a:focus-visible,
+.apda-unified-nav button:focus-visible,
+.apda-unified-nav .apda-desktop-search input:focus-visible {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.apda-unified-nav .apda-desktop-nav[hidden],
+#apda-mobile-drawer [hidden] {
+  display: none !important;
+}
+#apda-mobile-drawer .apda-dr-link,
+#apda-mobile-drawer .apda-dr-toggle {
+  font-weight: 400;
+}
+#apda-mobile-drawer .apda-dr-head {
+  padding-block: 8px;
+}
+@media (max-width: 1199px) {
+  .apda-unified-nav {
+    padding: 0 14px !important;
+    gap: 6px;
+  }
+  .apda-unified-nav .apda-nav-left {
+    gap: 5px;
+  }
+  .apda-unified-nav .apda-pillar-link,
+  .apda-unified-nav .apda-nav-link,
+  .apda-unified-nav .apda-hdr-btn {
+    font-size: 14px;
+    padding-inline: 7px;
+  }
+  .apda-unified-nav .apda-brand-home::before {
+    width: 98px;
+  }
+}
+@media (max-width: 991.98px) {
+  .apda-unified-nav {
+    height: 53px;
+    padding-inline: 2% !important;
+  }
+  .apda-unified-nav .apda-nav-left {
+    gap: 4px;
+  }
+  .apda-unified-nav .apda-brand-home {
+    gap: 0;
+  }
+  .apda-unified-nav .apda-brand-home::before {
+    width: 83px;
+    height: 42px;
+  }
+  .apda-unified-nav .apda-nav-toggler {
+    min-width: 32px;
+    width: 32px;
+  }
+  .apda-unified-nav .apda-nav-toggler,
+  .apda-unified-nav .apda-theme-btn,
+  .apda-unified-nav .apda-hdr-btn,
+  .apda-unified-nav .apda-pillar-link {
+    min-height: 42px;
+  }
+}
+@media (max-width: 560px) {
+  .apda-unified-nav .apda-pillar-link,
+  .apda-unified-nav .apda-hdr-btn {
+    padding-inline: 4px;
+    font-size: 13px;
+  }
+  .apda-unified-nav .apda-nav-left {
+    gap: 1px;
+  }
+  .apda-unified-nav .apda-hdr-right {
+    gap: 1px;
+  }
+  .apda-unified-nav .apda-brand-home::before {
+    width: 71px;
+  }
+  .apda-unified-nav {
+    gap: 0;
+    padding-inline: 5px !important;
+  }
+}
+@media (max-width: 405px) {
+  body.apda-front .apda-unified-nav .apda-pillar-link:first-child {
+    display: none;
+  }
+  .apda-unified-nav .apda-brand-home::before {
+    width: 76px;
+  }
+}
+@media (max-width: 350px) {
+  .apda-unified-nav .apda-pillar-link,
+  .apda-unified-nav .apda-hdr-btn {
+    padding-inline: 3px;
+    font-size: 12px;
+  }
+  .apda-unified-nav .apda-brand-home::before {
+    width: 66px;
+  }
+  .apda-unified-nav .apda-pillar-bar {
+    gap: 1px;
+    margin: 0;
+  }
+}
+@media (min-width: 992px) and (max-width: 1099px) {
+  .apda-unified-nav .apda-pillar-link,
+  .apda-unified-nav .apda-nav-link,
+  .apda-unified-nav .apda-hdr-btn {
+    font-size: 13px;
+    padding-inline: 4px;
+  }
+  .apda-unified-nav .apda-nav-left {
+    gap: 3px;
+  }
+  .apda-unified-nav .apda-brand-home::before {
+    width: 84px;
+  }
+  .apda-unified-nav .apda-nav-caret {
+    width: 9px;
+    height: 9px;
+  }
+  .apda-unified-nav .apda-desktop-search {
+    flex-basis: 164px;
+  }
+  .apda-unified-nav .apda-desktop-search button,
+  .apda-unified-nav .apda-desktop-search input {
+    padding-inline: 7px !important;
+  }
+}
+@media (min-width: 1200px) and (max-width: 1245px) {
+  .apda-unified-nav .apda-pillar-link,
+  .apda-unified-nav .apda-nav-link {
+    padding-inline: 8px;
+  }
+}
+@media (min-width: 1246px) {
+  .apda-unified-nav {
+    padding-inline: max(calc(50% - 583px), 2.3%) !important;
+  }
+}
+
+/* The shared and site-specific links read as one continuous row. */
+.apda-unified-nav .apda-nav-sep,
+.apda-unified-nav .apda-brand-home :is(.apda-nav-crest, .apda-brand-text) {
+  display: none;
+}
+@media (min-width: 992px) {
+  .apda-unified-nav {
+    gap: 2px;
+  }
+  .apda-unified-nav .apda-desktop-nav {
+    margin-right: 10px;
+  }
+  .apda-unified-nav .apda-pillar-link,
+  .apda-unified-nav .apda-nav-link {
+    padding-block: 7px;
+  }
+  .apda-unified-nav .apda-nav-link {
+    display: flex;
+  }
+  .apda-unified-nav
+    .apda-desktop-nav
+    .apda-desktop-search:has(#debater-search-input) {
+    flex: 0 1 203px;
+  }
+}
+@media (min-width: 1246px) {
+  .apda-unified-nav .apda-nav-link {
+    padding-inline: 10px;
+  }
+}
+@media (max-width: 405px) {
+  body:not(.apda-front) .apda-unified-nav .apda-brand-home::before {
+    width: 65px;
+  }
+}
+@media (max-width: 375px) {
+  body:not(.apda-front) .apda-unified-nav .apda-brand-home::before {
+    width: 59px;
+  }
+  .apda-unified-nav .apda-pillar-link,
+  .apda-unified-nav .apda-hdr-btn {
+    padding-inline: 3px;
+    font-size: 12.5px;
+  }
+  .apda-unified-nav .apda-pillar-bar {
+    gap: 1px;
+    margin: 0;
+  }
+}
+@media (max-width: 350px) {
+  body:not(.apda-front) .apda-brand-home::before {
+    display: none;
+  }
+  body:not(.apda-front) .apda-unified-nav .apda-brand-home .apda-nav-crest {
+    display: block;
+  }
+  .apda-unified-nav .apda-pillar-link,
+  .apda-unified-nav .apda-hdr-btn {
+    font-size: 12px;
+  }
+}
+
+/* Signed-in menus also include profile, logout and staff actions. */
+@media (max-width: 1450px) {
+  .apda-unified-nav .apda-hdr-username {
+    display: none;
+  }
+}
+@media (min-width: 992px) and (max-width: 1245px) {
+  .apda-unified-nav:has(.apda-hdr-user) .apda-desktop-nav {
+    display: none;
+  }
+  .apda-unified-nav:has(.apda-hdr-user) .apda-nav-toggler {
+    display: inline-flex;
+  }
+  #apda-mobile-drawer.is-open {
+    display: flex !important;
+  }
+  #apda-mobile-backdrop.is-open {
+    display: block !important;
+  }
+}
+@media (max-width: 425px) {
+  .apda-unified-nav:has(.apda-hdr-user) .apda-brand-home::before {
+    display: none;
+  }
+  .apda-unified-nav:has(.apda-hdr-user) .apda-brand-home .apda-nav-crest {
+    display: block;
+  }
+}
+@media (min-width: 992px) {
+  .apda-unified-nav .apda-nav-menu {
+    min-width: max-content;
+  }
+}
+@media (min-width: 1246px) {
+  .apda-unified-nav:has(.apda-hdr-user) {
+    padding-inline: max(calc(50% - 705px), 2%) !important;
+  }
+  .apda-unified-nav:has(.apda-hdr-user) :is(.apda-pillar-link, .apda-nav-link) {
+    padding-inline: 7px;
+    font-size: 14px;
+  }
+}
+@media (min-width: 1246px) and (max-width: 1350px) {
+  .apda-unified-nav:has(.apda-hdr-user) :is(.apda-pillar-link, .apda-nav-link) {
+    padding-inline: 5px;
+  }
+  .apda-unified-nav:has(.apda-hdr-user) .apda-brand-home::before {
+    width: 94px;
+  }
+}
