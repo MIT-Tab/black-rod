@@ -1,51 +1,48 @@
-/* White APDA wordmark from apdaweb.org/css/apda.png (July 2017). */
 @font-face {
-  font-family: Gelasio;
-  font-style: normal;
+  font-family: "PT Sans";
+  src: url(pt-sans-latin-400-normal.woff2) format("woff2");
   font-weight: 400;
   font-display: swap;
-  src: url(gelasio-latin-400-normal.woff2) format("woff2");
 }
 @font-face {
-  font-family: Gelasio;
-  font-style: normal;
+  font-family: "PT Sans";
+  src: url(pt-sans-latin-700-normal.woff2) format("woff2");
   font-weight: 700;
   font-display: swap;
-  src: url(gelasio-latin-700-normal.woff2) format("woff2");
 }
-@font-face {
-  font-family: Gelasio;
-  font-style: italic;
-  font-weight: 400;
-  font-display: swap;
-  src: url(gelasio-latin-400-italic.woff2) format("woff2");
-}
-/* Shared APDA Web treatment for the Black Rod and league menus. */
+/* Tab desk navigation shared by the league site, forum and standings. */
 .apda-unified-nav,
 #apda-mobile-drawer {
-  --apda-nav-font: Gelasio, Georgia, serif;
-  --apda-nav-bg: #2b438e;
+  --apda-nav-font: "PT Sans", Arial, sans-serif;
+  --apda-nav-bg: #103466;
   --apda-nav-link: #204282;
 }
 :is([data-darkmode="dark"], [data-theme="dark"])
   :is(.apda-unified-nav, #apda-mobile-drawer) {
+  --apda-nav-bg: #10315d;
   --apda-nav-link: #b6d1fc;
   --apda-nav-surface: #151617;
   --apda-nav-surface-hover: #252629;
   --apda-nav-line: #48494c;
 }
 .apda-unified-nav {
-  height: 66px;
+  height: 56px;
   box-shadow: none;
-  gap: 12px;
-  padding-inline: max(calc(50% - 600px), 2.3%) !important;
+  gap: 2px;
+  padding-inline: max(calc(50% - 558px), 4%) !important;
 }
+/* White APDA wordmark from apdaweb.org/css/apda.png (July 2017). */
 .apda-unified-nav .apda-brand-home::before {
   display: block;
   width: 108px;
   height: 49px;
   content: "";
   background: url(apda-web.png) center/contain no-repeat;
+}
+/* The shared and site-specific links read as one continuous row. */
+.apda-unified-nav .apda-nav-sep,
+.apda-unified-nav .apda-brand-home :is(.apda-nav-crest, .apda-brand-text) {
+  display: none;
 }
 .apda-unified-nav .apda-nav-left {
   gap: 10px;
@@ -89,18 +86,46 @@
   gap: 3px;
 }
 .apda-unified-nav .apda-desktop-search {
+  flex-basis: 150px;
+  position: relative;
   gap: 0;
 }
 .apda-unified-nav .apda-desktop-search input {
-  font-size: 13px !important;
-  border-radius: 3px 0 0 3px !important;
+  padding-right: 34px !important;
+  border-radius: 1px !important;
+  font-size: 14px !important;
 }
 .apda-unified-nav .apda-desktop-search button {
-  font-size: 13px !important;
-  font-weight: 400 !important;
-  border-left: 0 !important;
-  border-radius: 0 3px 3px 0 !important;
+  position: absolute;
+  right: 0;
+  width: 33px;
+  min-width: 0;
+  padding: 0 !important;
+  border: none !important;
+  background: transparent !important;
+  overflow: hidden;
+  text-indent: -999px;
 }
+.apda-desktop-search button::before, .apda-desktop-search button::after {
+  content: "";
+  position: absolute;
+  top: 8px;
+  left: 9px;
+  width: 11px;
+  height: 11px;
+  border: 1.5px solid currentColor;
+  border-radius: 50%;
+}
+.apda-desktop-search button::after {
+  width: 7px;
+  height: 0;
+  border-width: 1.5px 0 0;
+  border-radius: 0;
+  top: 20px;
+  left: 17px;
+  transform: rotate(45deg);
+}
+
 .apda-unified-nav .apda-dropdown-menu {
   border-radius: 4px;
   padding: 5px;
@@ -143,13 +168,15 @@
     font-size: 14px;
     padding-inline: 7px;
   }
+}
+@media (max-width: 1170px) {
   .apda-unified-nav .apda-brand-home::before {
-    width: 98px;
+    width: 83px;
+    height: 41px;
   }
 }
 @media (max-width: 991.98px) {
   .apda-unified-nav {
-    height: 53px;
     padding-inline: 2% !important;
   }
   .apda-unified-nav .apda-nav-left {
@@ -157,10 +184,6 @@
   }
   .apda-unified-nav .apda-brand-home {
     gap: 0;
-  }
-  .apda-unified-nav .apda-brand-home::before {
-    width: 83px;
-    height: 42px;
   }
   .apda-unified-nav .apda-nav-toggler {
     min-width: 32px;
@@ -186,33 +209,17 @@
     gap: 1px;
   }
   .apda-unified-nav .apda-brand-home::before {
-    width: 71px;
+    display: none;
+  }
+  .apda-unified-nav .apda-brand-home .apda-nav-crest {
+    display: block;
+    background: transparent;
+    padding: 0;
+    filter: brightness(0) invert(1);
   }
   .apda-unified-nav {
     gap: 0;
     padding-inline: 5px !important;
-  }
-}
-@media (max-width: 405px) {
-  body.apda-front .apda-unified-nav .apda-pillar-link:first-child {
-    display: none;
-  }
-  .apda-unified-nav .apda-brand-home::before {
-    width: 76px;
-  }
-}
-@media (max-width: 350px) {
-  .apda-unified-nav .apda-pillar-link,
-  .apda-unified-nav .apda-hdr-btn {
-    padding-inline: 3px;
-    font-size: 12px;
-  }
-  .apda-unified-nav .apda-brand-home::before {
-    width: 66px;
-  }
-  .apda-unified-nav .apda-pillar-bar {
-    gap: 1px;
-    margin: 0;
   }
 }
 @media (min-width: 992px) and (max-width: 1099px) {
@@ -225,42 +232,23 @@
   .apda-unified-nav .apda-nav-left {
     gap: 3px;
   }
-  .apda-unified-nav .apda-brand-home::before {
-    width: 84px;
-  }
   .apda-unified-nav .apda-nav-caret {
     width: 9px;
     height: 9px;
   }
-  .apda-unified-nav .apda-desktop-search {
-    flex-basis: 164px;
-  }
-  .apda-unified-nav .apda-desktop-search button,
   .apda-unified-nav .apda-desktop-search input {
-    padding-inline: 7px !important;
+    padding-left: 7px !important;
   }
 }
-@media (min-width: 1200px) and (max-width: 1245px) {
+@media (min-width: 1200px) {
   .apda-unified-nav .apda-pillar-link,
   .apda-unified-nav .apda-nav-link {
+    font-size: 16px;
     padding-inline: 8px;
   }
 }
-@media (min-width: 1246px) {
-  .apda-unified-nav {
-    padding-inline: max(calc(50% - 583px), 2.3%) !important;
-  }
-}
 
-/* The shared and site-specific links read as one continuous row. */
-.apda-unified-nav .apda-nav-sep,
-.apda-unified-nav .apda-brand-home :is(.apda-nav-crest, .apda-brand-text) {
-  display: none;
-}
 @media (min-width: 992px) {
-  .apda-unified-nav {
-    gap: 2px;
-  }
   .apda-unified-nav .apda-desktop-nav {
     margin-right: 10px;
   }
@@ -271,26 +259,11 @@
   .apda-unified-nav .apda-nav-link {
     display: flex;
   }
-  .apda-unified-nav
-    .apda-desktop-nav
-    .apda-desktop-search:has(#debater-search-input) {
-    flex: 0 1 203px;
-  }
-}
-@media (min-width: 1246px) {
-  .apda-unified-nav .apda-nav-link {
-    padding-inline: 10px;
-  }
-}
-@media (max-width: 405px) {
-  body:not(.apda-front) .apda-unified-nav .apda-brand-home::before {
-    width: 65px;
+  .apda-unified-nav .apda-nav-menu {
+    min-width: max-content;
   }
 }
 @media (max-width: 375px) {
-  body:not(.apda-front) .apda-unified-nav .apda-brand-home::before {
-    width: 59px;
-  }
   .apda-unified-nav .apda-pillar-link,
   .apda-unified-nav .apda-hdr-btn {
     padding-inline: 3px;
@@ -302,12 +275,6 @@
   }
 }
 @media (max-width: 350px) {
-  body:not(.apda-front) .apda-brand-home::before {
-    display: none;
-  }
-  body:not(.apda-front) .apda-unified-nav .apda-brand-home .apda-nav-crest {
-    display: block;
-  }
   .apda-unified-nav .apda-pillar-link,
   .apda-unified-nav .apda-hdr-btn {
     font-size: 12px;
@@ -332,19 +299,6 @@
   }
   #apda-mobile-backdrop.is-open {
     display: block !important;
-  }
-}
-@media (max-width: 425px) {
-  .apda-unified-nav:has(.apda-hdr-user) .apda-brand-home::before {
-    display: none;
-  }
-  .apda-unified-nav:has(.apda-hdr-user) .apda-brand-home .apda-nav-crest {
-    display: block;
-  }
-}
-@media (min-width: 992px) {
-  .apda-unified-nav .apda-nav-menu {
-    min-width: max-content;
   }
 }
 @media (min-width: 1246px) {

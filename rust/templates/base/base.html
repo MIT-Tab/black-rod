@@ -10,7 +10,7 @@
         {% load render_bundle from webpack_loader %}
         {% render_bundle 'main' %}
         <link rel="stylesheet" href="{% static 'apda-nav/apda-nav.css' %}?v=4">
-        <link rel="stylesheet" href="{% static 'apda-nav/apda-web.css' %}">
+        <link rel="stylesheet" href="{% static 'apda-nav/apda-web.css' %}?v=2">
         <script src="{% static 'apda-nav/apda-nav.js' %}?v=4" defer></script>
         {% block jquery %}{% endblock jquery %}
         {% block font_awesome %}{% endblock font_awesome %}
