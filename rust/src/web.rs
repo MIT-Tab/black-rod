@@ -527,6 +527,22 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/motion_fields.html"),
     ),
     (
+        "immaculate_grid/guess_dialog.html",
+        include_str!("../templates/immaculate_grid/guess_dialog.html"),
+    ),
+    (
+        "immaculate_grid/duel_lobby.html",
+        include_str!("../templates/immaculate_grid/duel_lobby.html"),
+    ),
+    (
+        "immaculate_grid/duel_room.html",
+        include_str!("../templates/immaculate_grid/duel_room.html"),
+    ),
+    (
+        "immaculate_grid/duel_tables.html",
+        include_str!("../templates/immaculate_grid/duel_tables.html"),
+    ),
+    (
         "immaculate_grid/square_content.html",
         include_str!("../templates/immaculate_grid/square_content.html"),
     ),

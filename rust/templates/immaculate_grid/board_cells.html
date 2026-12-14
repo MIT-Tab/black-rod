@@ -1,4 +1,4 @@
-<table class="immaculate-board" aria-label="{% if infinite %}Immaculate Grid practice board{% else %}Immaculate Grid for {{ day|date:'F j' }}{% endif %}">
+<table class="immaculate-board" aria-label="{% if duel %}{% if own_board %}Your{% else %}Opponent’s{% endif %} 1v1 grid{% elif infinite %}Immaculate Grid practice board{% else %}Immaculate Grid for {{ day|date:'F j' }}{% endif %}">
     <thead>
         <tr>
             <td></td>
@@ -33,12 +33,14 @@
                                 <span aria-hidden="true">+</span>
                                 <small class="immaculate-miss-count">{{ cell.miss_count }} incorrect</small>
                             </button>
+                            {% if not duel %}
                             <button type="submit"
                                     form="immaculate-give-up"
                                     name="cell"
                                     value="{{ cell.index }}"
                                     class="btn btn-sm btn-link immaculate-give-up"
                                     aria-label="Give up on {{ row.label }} and {{ cell.column }}">Give up</button>
+                            {% endif %}
                         {% endif %}
                     </td>
                 {% endfor %}

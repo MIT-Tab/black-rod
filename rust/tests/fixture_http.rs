@@ -6,6 +6,8 @@ mod account_management;
 mod agent;
 #[path = "fixture_http/browser.rs"]
 mod browser;
+#[path = "fixture_http/duel.rs"]
+mod duel;
 #[path = "fixture_http/editorial.rs"]
 mod editorial;
 #[path = "fixture_http/grid.rs"]
@@ -430,6 +432,7 @@ async fn postgres_http_responses_match_the_reference_fixture() {
         workflows::exercise_write_quotas(pool.clone(), cache).await;
     }
     people::exercise_profile_serialization(&pool).await;
+    duel::exercise(&pool).await;
 }
 
 #[test]

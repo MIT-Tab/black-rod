@@ -1,0 +1,41 @@
+<section id="leaders-duel" class="mt-4" aria-labelledby="duel-title">
+    <div class="duel-actions">
+        <h2 class="h4 mb-0" id="duel-title">1v1 leaderboards</h2>
+        <a href="/immaculate-grid/infinite/1v1/">Play 1v1</a>
+    </div>
+    <p class="mt-2 mb-0">Top 10 per mode. Races rank by winning time. Points games rank by final score, including penalties. Only finished rounds with at least one guess by the ranked player count.</p>
+    {% for table in duel_leaders %}
+        <div class="immaculate-rankings-scroll mt-3" role="region" aria-labelledby="duel-{{ table.mode }}" tabindex="0">
+            <table class="table immaculate-rankings-table mb-0">
+                <caption id="duel-{{ table.mode }}">{{ table.label }}</caption>
+                <thead class="thead-light">
+                    <tr>
+                        <th scope="col">Rank</th>
+                        <th scope="col" class="immaculate-ranking-player">Player</th>
+                        {% if table.mode == "race" %}
+                            <th scope="col">Winning time</th>
+                            <th scope="col">Points</th>
+                        {% else %}
+                            <th scope="col">Points</th>
+                            <th scope="col">Solved</th>
+                            <th scope="col">{% if table.mode == "penalty" %}Penalty{% else %}Time limit{% endif %}</th>
+                        {% endif %}
+                    </tr>
+                </thead>
+                <tbody>
+                    {% for entry in table.entries %}
+                        <tr {% if entry.is_viewer %}class="table-primary"{% endif %}>
+                            <td>{{ entry.rank }}</td>
+                            <th scope="row" class="immaculate-ranking-player">{{ entry.name }}{% if entry.is_viewer %} (you){% endif %}</th>
+                            {% if table.mode == "race" %}<td class="font-weight-bold">{{ entry.elapsed }}</td>{% endif %}
+                            <td class="font-weight-bold">{{ entry.score }}</td>
+                            {% if table.mode != "race" %}<td>{{ entry.solved }}/9</td><td>{{ entry.settings }}</td>{% endif %}
+                        </tr>
+                    {% empty %}
+                        <tr><td colspan="{% if table.mode == 'race' %}4{% else %}5{% endif %}">No qualifying rounds yet.</td></tr>
+                    {% endfor %}
+                </tbody>
+            </table>
+        </div>
+    {% endfor %}
+</section>

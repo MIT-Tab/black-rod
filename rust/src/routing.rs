@@ -307,6 +307,14 @@ pub fn app(state: AppState) -> Router {
             "/immaculate-grid/infinite/guess/",
             axum::routing::post(immaculate::practice::guess),
         )
+        .route(
+            "/immaculate-grid/infinite/1v1/",
+            get(immaculate::duel::lobby).post(immaculate::duel::lobby),
+        )
+        .route(
+            "/immaculate-grid/infinite/1v1/{code}/",
+            get(immaculate::duel::room).post(immaculate::duel::room),
+        )
         .route("/immaculate-grid/search/", get(immaculate::search))
         .route(
             "/immaculate-grid/leaderboard/",

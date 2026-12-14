@@ -1,0 +1,157 @@
+{% extends "base/base.html" %}
+{% block extra_head %}
+    {{ block.super }}
+    {% render_bundle 'immaculate-grid' %}
+{% endblock extra_head %}
+{% block title %}1v1 · Immaculate Grid{% endblock title %}
+{% block content %}
+    <main class="immaculate-grid mx-auto my-4" data-immaculate-grid
+          data-day="{{ day }}" data-board="{{ board_id }}"
+          data-answers-url="{% url 'core:immaculate_grid_answers' %}?mode=duel&amp;room={{ code }}"
+          {% if member %}
+              data-duel-room="{{ room_url }}" data-version="{{ live.version }}" data-phase="{{ live.phase }}"
+              data-now="{{ live.now }}" data-start="{{ live.starts or 0 }}" data-end="{{ live.ends or 0 }}"
+          {% endif %}>
+        <nav class="duel-actions mb-3" aria-label="1v1">
+            <a href="/immaculate-grid/infinite/1v1/">← 1v1 rooms</a>
+            <a href="{% url 'core:immaculate_grid_leaderboard' %}#leaders-duel">Leaderboards</a>
+        </nav>
+        <header>
+            <p class="immaculate-date mb-1">Immaculate Grid · 1v1{% if live.round %} · Round {{ live.round }}{% endif %}</p>
+            <h1 class="h3 font-weight-bold mb-2">{% if finished %}{{ outcome }}{% elif not member %}{{ opponent_name }} invited you to play{% elif not opponent_name %}Invite a friend{% else %}You vs. {{ opponent_name }}{% endif %}</h1>
+            <p class="mb-3">{{ rules }}{% if race %} · Solve all nine squares to win.{% elif not live.round %} · Equal scores draw.{% endif %}</p>
+        </header>
+        {% for message in messages %}<p class="alert alert-warning" role="alert">{{ message }}</p>{% endfor %}
+        <p class="text-muted small" data-duel-error role="status" hidden></p>
+        {% if not member %}
+            <p>Join to take the second seat. The countdown starts when both players are ready.</p>
+            <form method="post">
+                {% csrf_token %}
+                <button class="btn btn-primary" name="action" value="join">Join and get ready</button>
+            </form>
+        {% elif not opponent_name %}
+            <section class="duel-panel">
+                <label for="invite-link" class="font-weight-bold">Share this link with your opponent</label>
+                <div class="duel-invite">
+                    <input class="form-control" id="invite-link" value="{{ invite_url }}" readonly>
+                    <button class="btn btn-primary" type="button" data-duel-copy>Copy link</button>
+                    <button class="btn btn-outline-primary" type="button" data-duel-share hidden>Share</button>
+                </div>
+                <p class="small mt-2 mb-0" role="status" data-duel-copy-status></p>
+                <p class="mt-3 mb-0">Waiting for someone to join. You’ll start the countdown when you’re ready.</p>
+            </section>
+        {% elif live.phase == "countdown" %}
+            <div class="duel-panel text-center">
+                <p class="h5">Round {{ live.round }} starts in</p>
+                <strong class="display-4" data-duel-clock role="timer">…</strong>
+            </div>
+        {% elif unavailable %}
+            <p class="alert alert-secondary">This board is no longer available.</p>
+        {% else %}
+            {% if live.round %}
+                <section class="immaculate-summary duel-scores mb-3" aria-label="Round scores">
+                    <div>
+                        <span>You</span>
+                        {% if race %}
+                            <strong><b data-me-solved>{{ live.me.solved }}</b>/9</strong>
+                            <small><b data-me-score>{{ live.me.score }}</b> pts</small>
+                        {% else %}
+                            <strong><b data-me-score>{{ live.me.score }}</b> pts</strong>
+                            <small>{{ live.me.solved }}/9 solved</small>
+                        {% endif %}
+                        {% if finished %}<small>{{ live.me.elapsed }}</small>{% endif %}
+                        {% if has_penalty %}<small><b data-me-penalty>{{ live.me.penalty }}</b> lost to time</small>{% endif %}
+                    </div>
+                    <div>
+                        {% if finished %}
+                            <span>Series</span>
+                            <strong>{{ history.wins }} – {{ history.losses }}</strong>
+                            <small>Draws {{ history.draws }}</small>
+                        {% else %}
+                            <span>{% if live.ends %}Time left{% else %}Elapsed{% endif %}</span>
+                            <strong data-duel-clock role="timer">…</strong>
+                            {% if live.me.locked %}<small>Score locked</small>{% endif %}
+                        {% endif %}
+                    </div>
+                    <div>
+                        <span>{{ opponent_name }}</span>
+                        {% if race %}
+                            <strong><b data-opponent-solved>{{ live.opponent.solved }}</b>/9</strong>
+                            <small><b data-opponent-score>{{ live.opponent.score }}</b> pts</small>
+                        {% else %}
+                            <strong><b data-opponent-score>{{ live.opponent.score }}</b> pts</strong>
+                            <small><b data-opponent-solved>{{ live.opponent.solved }}</b>/9 solved</small>
+                        {% endif %}
+                        {% if finished %}
+                            <small>{{ live.opponent.elapsed }}</small>
+                        {% else %}
+                            <small data-opponent-locked {% if not live.opponent.locked %}hidden{% endif %}>Score locked</small>
+                        {% endif %}
+                        {% if has_penalty %}<small><b data-opponent-penalty>{{ live.opponent.penalty }}</b> lost to time</small>{% endif %}
+                    </div>
+                </section>
+            {% endif %}
+            {% if live.phase == "waiting" or finished %}
+                <form class="duel-actions mb-3" method="post" data-duel-ready>
+                    {% csrf_token %}
+                    <input type="hidden" name="round" value="{{ live.round }}">
+                    {% if live.ready %}
+                        <span>Waiting for {{ opponent_name }}{% if finished %} to rematch{% endif %}…</span>
+                        <button class="btn btn-outline-primary" name="action" value="cancel">Cancel request</button>
+                    {% else %}
+                        {% if live.other_ready %}<span>{{ opponent_name }} is ready.</span>{% endif %}
+                        <button class="btn btn-primary" name="action" value="ready">
+                            {% if finished %}{% if live.other_ready %}Accept rematch{% else %}Rematch{% endif %}{% elif live.other_ready %}Start countdown{% else %}I’m ready{% endif %}
+                        </button>
+                    {% endif %}
+                </form>
+            {% endif %}
+            {% if rows %}
+                {% if finished %}
+                    <h2 class="h5 mt-4">Your grid</h2>
+                    <p class="small">Select a square to review valid answers.</p>
+                {% elif live.me.locked %}
+                    <p role="status">Your score is locked. Waiting for {{ opponent_name }} to finish.</p>
+                {% else %}
+                    <p class="small mb-1">Use each debater once. Wrong guesses cost 5 points.{% if not race %} Finish all nine squares or lock your score early.{% endif %}</p>
+                    <div class="immaculate-feedback" aria-live="polite">
+                        {% if latest_guess and not messages %}
+                            {% if latest_guess.score is None %}Incorrect guess for that square.{% else %}{{ latest_guess.name }} earned {{ latest_guess.score }} rarity points.{% endif %}
+                        {% endif %}
+                    </div>
+                {% endif %}
+                {% include "immaculate_grid/board_cells.html" %}
+                {{ miss_names|json_script:"immaculate-miss-names" }}
+                {% include "immaculate_grid/review_dialog.html" %}
+                {% if not read_only %}
+                    {% include "immaculate_grid/guess_dialog.html" %}
+                    {% if not race %}
+                        <form method="post" class="mt-3" data-duel-lock>
+                            {% csrf_token %}
+                            <input type="hidden" name="round" value="{{ live.round }}">
+                            <input type="hidden" name="board" value="{{ board_id }}">
+                            <input type="hidden" name="attempts" value="{{ moves }}">
+                            <button class="btn btn-outline-primary" name="action" value="lock">Lock my score</button>
+                        </form>
+                    {% endif %}
+                {% endif %}
+                {% if finished %}
+                    <h2 class="h5 mt-4">{{ opponent_name }}’s grid</h2>
+                    {% with rows=opponent_rows, own_board=false %}
+                        {% include "immaculate_grid/board_cells.html" %}
+                    {% endwith %}
+                {% endif %}
+            {% endif %}
+            {% if history and history.results %}
+                <details class="mt-4">
+                    <summary>Round history · Wins {{ history.wins }} · Losses {{ history.losses }} · Draws {{ history.draws }}</summary>
+                    <ol class="list-unstyled mt-2">
+                        {% for result in history.results %}
+                            <li>Round {{ result.round }} · {{ result.outcome }} · {% if race %}{{ result.mine }}/9 to {{ result.theirs }}/9{% else %}{{ result.mine }} to {{ result.theirs }} pts{% endif %}</li>
+                        {% endfor %}
+                    </ol>
+                </details>
+            {% endif %}
+        {% endif %}
+    </main>
+{% endblock content %}

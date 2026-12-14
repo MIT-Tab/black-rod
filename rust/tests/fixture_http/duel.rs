@@ -1,0 +1,251 @@
+use axum::{
+    Router,
+    http::{StatusCode, header},
+};
+use chrono::Utc;
+use scraper::{Html, Selector};
+use serde_json::{Value, json};
+use sqlx::AnyPool;
+
+use crate::support::{self, Browser};
+
+const LOBBY: &str = "/immaculate-grid/infinite/1v1/";
+
+async fn snapshot(app: &Router, url: &str, browser: &Browser) -> Value {
+    let (status, headers, body) = browser.get(app, &format!("{url}?state=1")).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert!(
+        headers[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    assert!(!body.contains("guesses") && !body.contains("answers"));
+    serde_json::from_str(&body).unwrap()
+}
+
+async fn submit(app: &Router, url: &str, player: &Browser, moves: &str, cell: usize, answer: &str) {
+    let (_, headers, body) = player
+        .submit(
+            app,
+            url,
+            &[
+                ("board", "123"),
+                ("round", "1"),
+                ("attempts", moves),
+                ("cell", &cell.to_string()),
+                ("debater", answer),
+            ],
+        )
+        .await;
+    assert_eq!(headers.get(header::LOCATION).unwrap(), url, "{body}");
+}
+
+// Freeze a small playable board so HTTP coverage is independent of which
+// tournaments fall in the generator's moving four-year window.
+async fn seed_round(pool: &AnyPool, code: &str, board: &Value, seconds: i64, limit: Option<i64>) {
+    let mut tx = pool.begin().await.unwrap();
+    let start = Utc::now().timestamp_millis() - seconds * 1000;
+    let sql = if tx.backend_name() == "SQLite" {
+        "INSERT INTO core_immaculategridduelgame VALUES ($1,1,$2,$3,$4)"
+    } else {
+        "INSERT INTO core_immaculategridduelgame VALUES ($1,1,CAST($2 AS JSONB),$3,$4)"
+    };
+    sqlx::query(sql)
+        .bind(code)
+        .bind(board.to_string())
+        .bind(start)
+        .bind(limit.map(|s| start + s * 1000))
+        .execute(&mut *tx)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_immaculategridduelseries SET round_number=1,ready_id=NULL WHERE invite_code=$1")
+        .bind(code).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO core_immaculategridduelplay (invite_code, round_number, user_id)
+        SELECT invite_code,1,host_id FROM core_immaculategridduelseries WHERE invite_code=$1
+        UNION ALL SELECT invite_code,1,guest_id FROM core_immaculategridduelseries WHERE invite_code=$1")
+        .bind(code).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
+}
+
+#[tokio::test]
+async fn separate_duel_results_and_private_live_boards() {
+    let (_dir, pool) = support::empty_sqlite().await;
+    exercise(&pool).await;
+}
+
+pub(super) async fn exercise(pool: &AnyPool) {
+    let app = support::router(pool.clone());
+    let host = support::create_user(pool, "DuelHost").await;
+    support::create_user(pool, "DuelGuest").await;
+    support::create_user(pool, "DuelObserver").await;
+    let (a, _) = Browser::signin_as(&app, "DuelHost", false, LOBBY).await;
+    let (b, _) = Browser::signin_as(&app, "DuelGuest", false, LOBBY).await;
+    let (observer, _) = Browser::signin_as(&app, "DuelObserver", false, LOBBY).await;
+    assert!(a.get(&app, LOBBY).await.2.contains("Create invite link"));
+    let school = support::school(pool, "Duel College").await;
+    let mut ids = Vec::new();
+    let mut board = json!({"id":123,"date":"2026-04-25","aliases":{},"answers":[],
+        "rows":[],"columns":[],"clue_memberships":{}});
+    for axis in ["rows", "columns"] {
+        for i in 0..3 {
+            let clue = format!("{axis} {i}");
+            board[axis]
+                .as_array_mut()
+                .unwrap()
+                .push(json!({"key":clue,"label":clue}));
+        }
+    }
+    for index in 0..9 {
+        let id = support::profile(pool, &format!("DuelAnswer Number{index}"), school, None).await;
+        ids.push(id.to_string());
+        board["aliases"][id.to_string()] = json!(format!("d{id}"));
+        board["answers"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!({(format!("d{id}")): 40}));
+    }
+    for mode in ["race", "points", "penalty"] {
+        let (status, headers, _) = a
+            .submit(
+                &app,
+                LOBBY,
+                &[
+                    ("mode", mode),
+                    ("time_limit_seconds", "60"),
+                    ("penalty_points", "3"),
+                    ("penalty_interval_seconds", "60"),
+                ],
+            )
+            .await;
+        assert_eq!(status, StatusCode::FOUND);
+        let url = headers[header::LOCATION].to_str().unwrap();
+        let code = url.strip_prefix(LOBBY).unwrap().trim_end_matches('/');
+        assert_eq!(code.len(), 32);
+        assert_eq!(
+            support::send(&app, "GET", url, &[], "").await.0,
+            StatusCode::FOUND
+        );
+        assert!(a.get(&app, url).await.2.contains("Copy link"));
+        assert!(b.get(&app, url).await.2.contains("Join and get ready"));
+        let mut invalid = b.clone();
+        invalid.csrf.clear();
+        assert_eq!(
+            invalid.submit(&app, url, &[("action", "join")]).await.0,
+            StatusCode::FORBIDDEN
+        );
+        assert_eq!(
+            b.submit(&app, url, &[("action", "join")]).await.0,
+            StatusCode::FOUND
+        );
+        assert!(a.get(&app, url).await.2.contains("Start countdown"));
+        assert_eq!(observer.get(&app, url).await.0, StatusCode::FORBIDDEN);
+        assert_eq!(
+            observer.submit(&app, url, &[("action", "join")]).await.0,
+            StatusCode::FORBIDDEN
+        );
+        seed_round(
+            pool,
+            code,
+            &board,
+            if mode == "penalty" { 130 } else { 5 },
+            (mode == "points").then_some(60),
+        )
+        .await;
+        let review = format!(
+            "/immaculate-grid/answers/?mode=duel&day=2026-04-25&board=123&room={code}&cell=0"
+        );
+        assert_eq!(a.get(&app, &review).await.0, StatusCode::NOT_FOUND);
+        let markup = a.get(&app, url).await.2;
+        assert!(markup.contains("data-cell=\"0\""));
+        assert_eq!(markup.contains("Lock my score"), mode != "race");
+        assert!(!markup.contains("immaculate-give-up"));
+        submit(&app, url, &a, "0", 0, &ids[0]).await;
+        submit(&app, url, &a, "0", 1, &ids[1]).await;
+        let live = snapshot(&app, url, &b).await;
+        assert_eq!(live["opponent"]["solved"], 1);
+        assert_eq!(live["me"]["solved"], 0);
+        assert!(!b.get(&app, url).await.2.contains("DuelAnswer"));
+        let lock = [
+            ("action", "lock"),
+            ("board", "123"),
+            ("round", "1"),
+            ("attempts", "1"),
+        ];
+        match mode {
+            "race" => {
+                a.submit(&app, url, &lock).await;
+                a.submit(
+                    &app,
+                    url,
+                    &[
+                        ("round", "1"),
+                        ("board", "123"),
+                        ("attempts", "1"),
+                        ("cell", "1"),
+                        ("give_up", "1"),
+                    ],
+                )
+                .await;
+                assert_eq!(snapshot(&app, url, &a).await["me"]["locked"], false);
+                for (cell, id) in ids.iter().enumerate().skip(1) {
+                    submit(&app, url, &a, &cell.to_string(), cell, id).await;
+                }
+                submit(&app, url, &b, "0", 0, &ids[0]).await;
+                assert_eq!(snapshot(&app, url, &b).await["me"]["solved"], 0);
+            }
+            "points" => {
+                assert_eq!(
+                    live["ends"].as_i64().unwrap() - live["starts"].as_i64().unwrap(),
+                    60000
+                );
+                sqlx::query(
+                    "UPDATE core_immaculategridduelgame SET ends_ms=$1 WHERE invite_code=$2",
+                )
+                .bind(Utc::now().timestamp_millis() - 1)
+                .bind(code)
+                .execute(pool)
+                .await
+                .unwrap();
+                submit(&app, url, &a, "1", 1, &ids[1]).await;
+                assert_eq!(snapshot(&app, url, &a).await["me"]["score"], 40);
+            }
+            _ => {
+                assert_eq!(live["opponent"]["score"], 34);
+                a.submit(&app, url, &lock).await;
+                assert_eq!(a.get(&app, &review).await.0, StatusCode::NOT_FOUND);
+                submit(&app, url, &a, "1", 1, &ids[1]).await;
+                submit(&app, url, &b, "0", 1, &ids[0]).await;
+                b.submit(&app, url, &lock).await;
+                let final_state = snapshot(&app, url, &b).await;
+                assert_eq!(final_state["opponent"]["score"], 34);
+                assert_eq!(final_state["me"]["score"], -11);
+            }
+        }
+        assert_eq!(snapshot(&app, url, &a).await["phase"], "finished");
+        assert!(a.get(&app, url).await.2.contains("You won"));
+        let other = b.get(&app, url).await.2;
+        assert!(other.contains("You lost") && other.contains("DuelAnswer Number0"));
+        assert_eq!(a.get(&app, &review).await.0, StatusCode::OK);
+        assert_eq!(observer.get(&app, &review).await.0, StatusCode::NOT_FOUND);
+    }
+    let (_, _, body) = a.get(&app, "/immaculate-grid/leaderboard/").await;
+    let doc = Html::parse_document(&body);
+    for (mode, score) in [("race", "360"), ("points", "40"), ("penalty", "34")] {
+        let selector = Selector::parse(&format!("#duel-{mode} ~ tbody tr.table-primary")).unwrap();
+        let row = doc
+            .select(&selector)
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>();
+        assert!(row.contains("DuelHost") && row.contains(score), "{row}");
+    }
+    let solo: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM core_immaculategridinfiniteplay WHERE user_id=$1")
+            .bind(host)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    assert_eq!(solo, 0);
+}

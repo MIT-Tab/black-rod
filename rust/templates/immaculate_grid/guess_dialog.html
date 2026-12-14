@@ -1,0 +1,51 @@
+<dialog class="immaculate-picker"
+        id="immaculate-guess"
+        aria-labelledby="immaculate-guess-title">
+    <form class="modal-content"
+          method="post"
+          action="{{ guess_url }}"
+          data-search-url="{% url 'core:immaculate_grid_search' %}">
+        {% csrf_token %}
+        {% if duel %}<input name="round" type="hidden" value="{{ live.round }}">{% endif %}
+        <input name="day" type="hidden" value="{{ day|date:'Y-m-d' }}">
+        <input name="board" type="hidden" value="{{ board_id }}">
+        <input name="attempts" type="hidden" value="{{ moves }}">
+        <input name="cell" type="hidden">
+        <input name="debater" type="hidden">
+        <div class="modal-header">
+            <div>
+                <h2 id="immaculate-guess-title" class="modal-title h5">Choose a debater</h2>
+                <p class="text-muted small mb-0" data-immaculate-clue></p>
+            </div>
+            <button type="button" class="close" data-close-picker aria-label="Close">
+                <span aria-hidden="true">×</span>
+            </button>
+        </div>
+        <div class="modal-body">
+            <label class="sr-only" for="immaculate-name">Search for a debater</label>
+            <input type="search"
+                   class="form-control"
+                   id="immaculate-name"
+                   placeholder="Search by name"
+                   autocomplete="off"
+                   autocorrect="off"
+                   autocapitalize="none"
+                   spellcheck="false">
+            <p class="small text-muted mt-2 mb-0" data-search-status role="status"></p>
+            <div class="list-group immaculate-search-results" data-search-results></div>
+            <section class="mt-3" data-picker-misses hidden>
+                <h3 class="h6">Your incorrect guesses</h3>
+                <ul class="list-group immaculate-miss-results" data-miss-results></ul>
+            </section>
+        </div>
+        <div class="modal-footer">
+            {% if duel %}
+                <span class="mr-auto small">
+                    {% if live.ends %}Time left{% else %}Elapsed{% endif %}
+                    <strong data-picker-clock role="timer"></strong>
+                </span>
+            {% endif %}
+            <button type="submit" class="btn btn-primary" disabled>Submit guess</button>
+        </div>
+    </form>
+</dialog>

@@ -1,3 +1,5 @@
+import initDuel from "./immaculate_duel";
+
 function initResultsSharing(grid) {
   const button = grid.querySelector("[data-copy-results]");
   if (!button) return;
@@ -316,6 +318,7 @@ function initAnswerReview(grid, missNames) {
 function initImmaculateGrid() {
   const grid = document.querySelector("[data-immaculate-grid]");
   if (!grid) return;
+  initDuel(grid);
   const missNames = JSON.parse(
     grid.querySelector("#immaculate-miss-names")?.textContent ?? "{}",
   );
