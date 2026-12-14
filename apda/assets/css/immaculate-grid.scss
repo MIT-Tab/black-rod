@@ -2,6 +2,7 @@
   --grid-ink: #1c2944;
   --grid-muted: #52607b;
   --grid-blue: #314d9b;
+  --duel-selected: #e9efff;
   max-width: 820px;
   color: var(--grid-ink);
 }
@@ -430,5 +431,149 @@
     .immaculate-ranking-player {
       min-width: 7rem;
     }
+  }
+}
+
+[data-theme="dark"] .immaculate-grid {
+  --duel-selected: #253e5d;
+}
+
+.duel-badge {
+  padding: 0.2em 0.45em;
+  border-radius: 0.4rem;
+  color: var(--grid-blue);
+  background: var(--duel-selected);
+  font-size: 0.56em;
+  vertical-align: middle;
+  letter-spacing: 0;
+}
+
+.duel-panel,
+.duel-setup {
+  padding: clamp(1rem, 4vw, 1.5rem);
+  border: 1px solid var(--line);
+  border-radius: 0.8rem;
+  background: var(--surface-alt);
+}
+
+.duel-modes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.75rem;
+
+  label {
+    display: grid;
+    grid-template-columns: auto 1fr;
+    align-content: start;
+    gap: 0.45rem;
+    padding: 1rem;
+    margin: 0;
+    border: 1px solid var(--line);
+    border-radius: 0.6rem;
+    background: var(--surface);
+    cursor: pointer;
+    line-height: 1.35;
+
+    &:has(:checked) {
+      background: var(--duel-selected);
+      border-color: var(--grid-blue);
+      box-shadow: inset 0 0 0 1px var(--grid-blue);
+    }
+  }
+
+  input {
+    width: 1rem;
+    height: 1rem;
+    margin-top: 0.16rem;
+    accent-color: var(--grid-blue);
+  }
+
+  span {
+    grid-column: 1 / -1;
+    font-size: 0.92rem;
+    color: var(--grid-muted);
+  }
+}
+
+.duel-rate,
+.duel-actions,
+.duel-invite,
+.duel-recent {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.duel-rate label,
+.duel-invite input {
+  min-width: 0;
+  flex: 1;
+}
+
+.duel-setup input[type="number"] {
+  max-width: 13rem;
+}
+
+.duel-invite button {
+  flex: none;
+}
+
+.duel-actions,
+.duel-recent {
+  justify-content: space-between;
+  flex-wrap: wrap;
+  overflow-wrap: anywhere;
+}
+
+.duel-recent {
+  border-top: 1px solid var(--line);
+  padding: 0.85rem 0;
+
+  small {
+    color: var(--grid-muted);
+  }
+}
+
+.duel-scores {
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+
+  > div {
+    padding: 0 0.25rem;
+  }
+
+  small {
+    display: block;
+  }
+}
+
+@media (max-width: 680px) {
+  .duel-modes {
+    grid-template-columns: 1fr;
+
+    label {
+      padding: 0.8rem;
+      row-gap: 0.2rem;
+    }
+
+    span {
+      grid-column: 2;
+    }
+  }
+
+  .duel-rate {
+    align-items: flex-end;
+  }
+
+  .duel-invite {
+    flex-wrap: wrap;
+
+    input {
+      flex-basis: 100%;
+    }
+  }
+
+  .duel-scores strong {
+    font-size: 1.13rem;
   }
 }

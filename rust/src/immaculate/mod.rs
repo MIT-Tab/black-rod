@@ -1,4 +1,5 @@
 mod catalog;
+pub(crate) mod duel;
 mod generate;
 mod near_miss;
 pub(crate) mod practice;
@@ -683,6 +684,10 @@ pub(crate) async fn leaderboard(
             "day":day.to_string(), "today_leaders": rankings.today, "week_leaders": rankings.week,
             "week_days": rankings.days, "all_time_leaders": rankings.all_time, "can_view_boards": can_view,
             "career_total_leaders": rankings.career_total, "career_average_leaders": rankings.career_average,
+            "duel_leaders": match duel::rankings(&state.pool, id).await {
+                Ok(tables) => tables,
+                Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+            },
             "infinite_leaders": match practice::rankings(&state.pool, id).await {
                 Ok(leaders) => leaders,
                 Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
@@ -991,7 +996,7 @@ async fn write_guess(
 }
 
 fn redirect_with_message(
-    path: &'static str,
+    path: &str,
     message: Option<&str>,
     headers: &HeaderMap,
     secret: &[u8],
@@ -1338,7 +1343,14 @@ pub(crate) async fn answers(
         return json_error(StatusCode::BAD_REQUEST, "Choose a grid and a square.");
     }
     let infinite = field("mode") == "infinite";
-    let (board, guesses) = if infinite {
+    let duel = field("mode") == "duel";
+    let (board, guesses) = if duel {
+        match duel::review(&state.pool, &fields, user_id, id, day).await {
+            Ok(Some(play)) => play,
+            Ok(None) => return json_error(StatusCode::NOT_FOUND, "This round is unavailable."),
+            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        }
+    } else if infinite {
         let Some(secret) = state.secret.as_deref() else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
@@ -1364,7 +1376,7 @@ pub(crate) async fn answers(
         };
         (board, guesses)
     };
-    if solved(&guesses).len() != CELLS {
+    if !duel && solved(&guesses).len() != CELLS {
         return json_error(
             StatusCode::FORBIDDEN,
             "Finish all nine squares to view valid answers.",

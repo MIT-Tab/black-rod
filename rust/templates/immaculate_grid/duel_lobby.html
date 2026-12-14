@@ -1,0 +1,73 @@
+{% extends "base/base.html" %}
+{% block extra_head %}
+    {{ block.super }}
+    {% render_bundle 'immaculate-grid' %}
+{% endblock extra_head %}
+{% block title %}Play 1v1 · Immaculate Grid{% endblock title %}
+{% block content %}
+    <main class="immaculate-grid mx-auto my-4 my-md-5" data-immaculate-grid>
+        <header class="immaculate-heading">
+            <a href="{% url 'core:immaculate_grid_infinite' %}">← Infinite mode</a>
+            <h1 class="mt-3">Immaculate Grid <span class="duel-badge">1v1</span></h1>
+            <p>Send a friend a link to play the same random grid. Rematch with a fresh board on the same link.</p>
+        </header>
+        {% for message in messages %}<p class="alert alert-warning" role="alert">{{ message }}</p>{% endfor %}
+        <form method="post" class="duel-setup" data-duel-setup>
+            {% csrf_token %}
+            <fieldset>
+                <legend class="h5 mb-3">Choose a mode</legend>
+                <div class="duel-modes">
+                    <label>
+                        <input type="radio" name="mode" value="race" checked>
+                        <strong>First to finish</strong>
+                        <span>Be first to solve all nine squares. No giving up.</span>
+                    </label>
+                    <label>
+                        <input type="radio" name="mode" value="points">
+                        <strong>Most points</strong>
+                        <span>Get the highest score, with or without a time limit.</span>
+                    </label>
+                    <label>
+                        <input type="radio" name="mode" value="penalty">
+                        <strong>Time penalty</strong>
+                        <span>Earn the most points after deductions for time spent.</span>
+                    </label>
+                </div>
+            </fieldset>
+            <fieldset data-settings="points" class="mt-3" hidden disabled>
+                <label for="duel-limit">Time limit in seconds <span class="text-muted">(optional)</span></label>
+                <input class="form-control" type="number" name="time_limit_seconds" id="duel-limit"
+                       min="30" max="3600" placeholder="No limit" aria-describedby="limit-help">
+                <small id="limit-help">Choose 30 to 3600 seconds or leave blank for unlimited time.</small>
+            </fieldset>
+            <fieldset data-settings="penalty" class="mt-3" hidden disabled>
+                <div class="duel-rate">
+                    <label>Points deducted
+                        <input class="form-control" type="number" min="1" max="100" name="penalty_points" value="1" required>
+                    </label>
+                    <label>Interval in seconds
+                        <input class="form-control" type="number" min="1" max="600" name="penalty_interval_seconds" value="5" required>
+                    </label>
+                </div>
+                <small>Each full interval costs points until you lock your score or finish the grid.</small>
+            </fieldset>
+            <div class="duel-actions mt-4">
+                <button class="btn btn-primary" type="submit">Create invite link</button>
+                <a href="{% url 'core:immaculate_grid_leaderboard' %}#leaders-duel">1v1 leaderboards</a>
+            </div>
+        </form>
+        {% if rooms %}
+            <section class="mt-4">
+                <h2 class="h5">Recent rooms</h2>
+                {% for room in rooms %}
+                    <a class="duel-recent" href="/immaculate-grid/infinite/1v1/{{ room.code }}/">
+                        <span><strong>{% if room.opponent %}vs. {{ room.opponent }}{% else %}Invite a friend{% endif %}</strong>
+                            <small class="d-block">{{ room.label }}</small>
+                        </span>
+                        <span>{% if room.round %}Round {{ room.round }} · {% endif %}{{ room.status }} →</span>
+                    </a>
+                {% endfor %}
+            </section>
+        {% endif %}
+    </main>
+{% endblock content %}

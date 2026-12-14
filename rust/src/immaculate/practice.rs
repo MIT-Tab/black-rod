@@ -43,7 +43,10 @@ fn seed() -> Result<u128, ring::error::Unspecified> {
     Ok(u128::from_be_bytes(bytes))
 }
 
-async fn generate(state: &AppState, day: NaiveDate) -> Result<Option<Board>, crate::ApiError> {
+pub(super) async fn generate(
+    state: &AppState,
+    day: NaiveDate,
+) -> Result<Option<Board>, crate::ApiError> {
     let id = seed().map_err(|_| crate::ApiError::Serialization)?;
     let mut conn = state.pool.acquire().await?;
     let catalog = catalog::load(&mut conn, day, &[]).await?;
