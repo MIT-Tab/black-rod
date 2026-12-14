@@ -650,7 +650,56 @@ pub(super) async fn public_page_cache(
     if let Some(cached) = state.page_html.get(&key).await {
         return cached.to_response(wants_gzip, crate::CacheStatus::Hit);
     }
-    let response = next.run(request).await;
+    // Moka runs one initializer per key. Only share responses that passed all
+    // cache checks. A rejected response belongs solely to the originating request.
+    let mut pending = Some(request);
+    let mut private = None;
+    let mut original_headers = None;
+    let cached = state
+        .page_html
+        .optionally_get_with(key, async {
+            let response = next.clone().run(pending.take().unwrap()).await;
+            match cacheable_html(response).await {
+                Ok((cached, headers)) => {
+                    original_headers = Some(headers);
+                    Some(cached)
+                }
+                Err(response) => {
+                    private = Some(response);
+                    None
+                }
+            }
+        })
+        .await;
+    let Some(cached) = cached else {
+        return match private {
+            Some(response) => response,
+            None => next.run(pending.unwrap()).await,
+        };
+    };
+    let Some(headers) = original_headers else {
+        return cached.to_response(wants_gzip, crate::CacheStatus::Hit);
+    };
+    let mut out = cached.to_response(wants_gzip, crate::CacheStatus::Miss);
+    // Preserve any non-conflicting headers set by inner layers.
+    for (name, value) in &headers {
+        if !matches!(
+            *name,
+            header::CONTENT_TYPE
+                | header::CONTENT_LENGTH
+                | header::CONTENT_ENCODING
+                | header::CACHE_CONTROL
+                | header::VARY
+        ) {
+            out.headers_mut().entry(name).or_insert(value.clone());
+        }
+    }
+    out
+}
+
+async fn cacheable_html(
+    response: Response,
+) -> Result<(std::sync::Arc<crate::CachedHtml>, HeaderMap), Response> {
     let is_html = response
         .headers()
         .get(header::CONTENT_TYPE)
@@ -667,29 +716,14 @@ pub(super) async fn public_page_cache(
         && !response.headers().contains_key(header::SET_COOKIE)
         && !response.headers().contains_key(header::CONTENT_ENCODING);
     if !can_store {
-        return response;
+        return Err(response);
     }
     let (parts, body) = response.into_parts();
     let Ok(bytes) = axum::body::to_bytes(body, 2 * 1024 * 1024).await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        return Err(StatusCode::INTERNAL_SERVER_ERROR.into_response());
     };
     let cached = std::sync::Arc::new(crate::CachedHtml::new(bytes));
-    state.page_html.insert(key, cached.clone()).await;
-    let mut out = cached.to_response(wants_gzip, crate::CacheStatus::Miss);
-    // Preserve any non-conflicting headers set by inner layers.
-    for (name, value) in &parts.headers {
-        if !matches!(
-            *name,
-            header::CONTENT_TYPE
-                | header::CONTENT_LENGTH
-                | header::CONTENT_ENCODING
-                | header::CACHE_CONTROL
-                | header::VARY
-        ) {
-            out.headers_mut().entry(name).or_insert(value.clone());
-        }
-    }
-    out
+    Ok((cached, parts.headers))
 }
 
 pub(super) async fn compression_and_timing(
@@ -709,7 +743,11 @@ pub(super) async fn compression_and_timing(
         let (mut parts, body) = response.into_parts();
         if let Ok(bytes) = axum::body::to_bytes(body, 4 * 1024 * 1024).await {
             if bytes.len() >= 1024
-                && let Some(compressed) = crate::gzip_bytes(&bytes)
+                && let Some(compressed) = match parts.extensions.get::<crate::cache::CachedBody>() {
+                    // Negotiation can replace JSON with HTML or indented JSON.
+                    Some(cached) if cached.bytes == bytes => cached.gzip(),
+                    _ => crate::gzip_bytes(&bytes),
+                }
             {
                 parts
                     .headers

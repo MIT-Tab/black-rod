@@ -422,7 +422,7 @@ async fn load(
     origin: &str,
     max: Option<i64>,
     path: &str,
-    columns: ScoreColumns,
+    columns: Option<ScoreColumns>,
 ) -> Result<Value, ApiError> {
     let mut tx = read_transaction(&state.pool).await?;
     let name = sqlx::query_scalar::<_, String>(TEAM)
@@ -473,7 +473,10 @@ async fn load(
             "team": team, "tournament": tournaments[&tournament],
         }));
     }
-    let cards = cards(&mut tx, id, &roster, origin, None, columns).await?;
+    let cards = match columns {
+        Some(columns) => cards(&mut tx, id, &roster, origin, None, columns).await?,
+        None => HashMap::new(),
+    };
     let mut performances = Vec::new();
     for (tournament_id, tournament) in tournaments {
         let awards = shown.remove(&tournament_id).unwrap_or_default();
@@ -533,7 +536,7 @@ pub(crate) async fn detail(
         .path_and_query()
         .map(|path| path.as_str())
         .unwrap_or_default();
-    match load(&state, id, &origin, max, path, ScoreColumns::Recorded).await {
+    match load(&state, id, &origin, max, path, Some(ScoreColumns::Recorded)).await {
         Ok(result) => api_response(Json(result)),
         Err(ApiError::NotFound(detail)) => json_error(StatusCode::NOT_FOUND, detail),
         Err(_) => json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error."),
@@ -589,15 +592,17 @@ pub(crate) async fn render_page(
             }
         }
     }
-    let data = load(state, id, "", None, "", ScoreColumns::BothSpeakers).await;
-    let Ok(data) = data else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
     let Ok(user) = session::user(&state.pool, headers, state.secret.as_deref()).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let all = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
         .any(|(name, _)| name == "all");
+    // Only signed-in viewers see tab cards. The expanded history also
+    // needs round records to include events with no award.
+    let columns = (user.is_authenticated || all).then_some(ScoreColumns::BothSpeakers);
+    let Ok(data) = load(state, id, "", None, "", columns).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
     let mut buttons = Vec::new();
     for (permission, name, suffix, class) in [
         ("remove_team", "Delete", "delete", "btn-danger"),

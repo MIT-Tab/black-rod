@@ -611,6 +611,21 @@ pub(crate) async fn cached_boards(
     }
 }
 
+pub(crate) async fn json_response(
+    state: &AppState,
+    key: Option<(uuid::Uuid, String, String)>,
+    payload: impl Serialize,
+) -> Response {
+    if let Some(key) = key
+        && let Ok(bytes) = serde_json::to_vec(&payload)
+    {
+        let body = crate::cache::CachedBody::new(bytes.into(), state.cache_lifetime);
+        state.standings_json.insert(key, body.clone()).await;
+        return body.into_response();
+    }
+    api_response(Json(payload))
+}
+
 pub(crate) async fn standings(
     State(state): State<AppState>,
     OriginalUri(uri): OriginalUri,
@@ -631,12 +646,9 @@ pub(crate) async fn standings(
         None
     };
     if let Some(key) = &cache_key
-        && let Some(bytes) = state.standings_json.get(key).await
+        && let Some(body) = state.standings_json.get(key).await
     {
-        return api_response((
-            [(axum::http::header::CONTENT_TYPE, "application/json")],
-            bytes,
-        ));
+        return body.into_response();
     }
     let season = requested_season(uri.query().unwrap_or_default(), state.current_season);
     let boards = cached_boards(&state, season, &origin, View::Api).await;
@@ -665,17 +677,7 @@ pub(crate) async fn standings(
         standings: filter_boards(&boards, &uri),
         links: json!({"self": proxy_url(&origin, endpoint)}),
     };
-    if let Some(key) = cache_key
-        && let Ok(bytes) = serde_json::to_vec(&payload)
-    {
-        let bytes = axum::body::Bytes::from(bytes);
-        state.standings_json.insert(key, bytes.clone()).await;
-        return api_response((
-            [(axum::http::header::CONTENT_TYPE, "application/json")],
-            bytes,
-        ));
-    }
-    api_response(Json(payload))
+    crate::standings::json_response(&state, cache_key, payload).await
 }
 
 pub(crate) fn available_seasons(current_season: i32) -> Vec<Value> {
