@@ -4,7 +4,6 @@ use std::{
 };
 
 use axum::{
-    Json,
     extract::{OriginalUri, State},
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -15,7 +14,7 @@ use serde_json::{Value, json};
 use sqlx::{AnyPool, AssertSqlSafe, Row, any::AnyRow};
 
 use crate::{
-    ApiError, AppState, api_response, json_error, options,
+    ApiError, AppState, json_error, options,
     points::{speaker_points_for_size, team_points_for_size},
     schedule::{qualification_label, requested_season, season_display},
     standings::{
@@ -565,12 +564,9 @@ pub(crate) async fn handle(
         None
     };
     if let Some(key) = &json_cache_key
-        && let Some(bytes) = state.standings_json.get(key).await
+        && let Some(body) = state.standings_json.get(key).await
     {
-        return api_response((
-            [(axum::http::header::CONTENT_TYPE, "application/json")],
-            bytes,
-        ));
+        return body.into_response();
     }
     let load = load(&state.pool, season, &origin);
     let replay = match generation {
@@ -631,17 +627,7 @@ pub(crate) async fn handle(
                 "full_standings": format!("{origin}/api/standings/?season={season}"),
             }),
         };
-        if let Some(key) = json_cache_key
-            && let Ok(bytes) = serde_json::to_vec(&payload)
-        {
-            let bytes = axum::body::Bytes::from(bytes);
-            state.standings_json.insert(key, bytes.clone()).await;
-            return api_response((
-                [(axum::http::header::CONTENT_TYPE, "application/json")],
-                bytes,
-            ));
-        }
-        api_response(Json(payload))
+        crate::standings::json_response(&state, json_cache_key, payload).await
     } else {
         let payload = Payload {
             season: season.to_string(),
@@ -653,17 +639,7 @@ pub(crate) async fn handle(
             standings: filter_boards(&replay.boards, &uri),
             links: json!({"self": format!("{origin}{path}"), "html": html}),
         };
-        if let Some(key) = json_cache_key
-            && let Ok(bytes) = serde_json::to_vec(&payload)
-        {
-            let bytes = axum::body::Bytes::from(bytes);
-            state.standings_json.insert(key, bytes.clone()).await;
-            return api_response((
-                [(axum::http::header::CONTENT_TYPE, "application/json")],
-                bytes,
-            ));
-        }
-        api_response(Json(payload))
+        crate::standings::json_response(&state, json_cache_key, payload).await
     }
 }
 

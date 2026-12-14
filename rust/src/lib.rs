@@ -245,7 +245,7 @@ pub struct AppState {
     cache_lifetime: Duration,
     import_cache: tournament_import::source::Cache,
     standings: Cache<(uuid::Uuid, String, i32), Arc<standings::Boards>>,
-    standings_json: Cache<(uuid::Uuid, String, String), Bytes>,
+    standings_json: Cache<(uuid::Uuid, String, String), cache::CachedBody>,
     replay: Cache<(uuid::Uuid, String, i32), Arc<replay::Replay>>,
     home: Cache<(uuid::Uuid, i32), Arc<standings::Boards>>,
     home_html: Cache<HomeHtmlKey, Arc<CachedHtml>>,
@@ -339,14 +339,12 @@ impl AppState {
                 .build(),
             standings_json: Cache::builder()
                 .time_to_live(lifetime)
-                .weigher(|_, body: &Bytes| u32::try_from(body.len()).unwrap_or(u32::MAX))
+                .weigher(|_, body: &cache::CachedBody| body.byte_weight())
                 .max_capacity(32 * 1024 * 1024)
                 .build(),
             public_json: Cache::builder()
                 .expire_after(cache::BodyExpiry)
-                .weigher(|_, body: &cache::CachedBody| {
-                    u32::try_from(body.bytes.len()).unwrap_or(u32::MAX)
-                })
+                .weigher(|_, body: &cache::CachedBody| body.byte_weight())
                 .max_capacity(16 * 1024 * 1024)
                 .build(),
             memcached: None,
@@ -720,14 +718,11 @@ async fn cached_json(state: AppState, headers: HeaderMap, item: Endpoint, path: 
             if let Some((cache, key)) = &remote {
                 cache.set(key, &body, state.cache_lifetime).await;
             }
-            Ok(cache::CachedBody {
-                bytes: body,
-                lifetime: state.cache_lifetime,
-            })
+            Ok(cache::CachedBody::new(body, state.cache_lifetime))
         })
         .await;
     match output {
-        Ok(body) => api_response(([(header::CONTENT_TYPE, "application/json")], body.bytes)),
+        Ok(body) => body.into_response(),
         Err(error) => match *error {
             ApiError::NotFound(detail) => json_error(StatusCode::NOT_FOUND, detail),
             _ => json_error(StatusCode::INTERNAL_SERVER_ERROR, "Internal server error."),

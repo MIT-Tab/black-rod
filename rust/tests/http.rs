@@ -642,3 +642,50 @@ async fn static_bundles_get_immutable_cache_headers_and_gzip() {
     );
     assert_eq!(second.headers()[header::CONTENT_ENCODING], "gzip");
 }
+
+#[tokio::test]
+async fn cached_gzip_preserves_uncompressed_and_indented_json() {
+    use std::io::Read;
+    let pool = fixture().await;
+    sqlx::query("UPDATE core_school SET name = $1 WHERE id = 7")
+        .bind("Long school name ".repeat(128))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let router = app(AppState::new(pool, 2026));
+    let fetch = |encoding: &'static str, accept: &'static str| {
+        let router = router.clone();
+        async move {
+            let request = Request::get("/api/schools/")
+                .header(header::HOST, "localhost")
+                .header(header::ACCEPT_ENCODING, encoding)
+                .header(header::ACCEPT, accept)
+                .body(Body::empty())
+                .unwrap();
+            let response = router.oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK);
+            let (parts, body) = response.into_parts();
+            let bytes = body.collect().await.unwrap().to_bytes();
+            if encoding == "gzip" {
+                assert_eq!(parts.headers[header::CONTENT_ENCODING], "gzip");
+                let mut decoded = Vec::new();
+                flate2::read::GzDecoder::new(&bytes[..])
+                    .read_to_end(&mut decoded)
+                    .unwrap();
+                decoded
+            } else {
+                assert!(!parts.headers.contains_key(header::CONTENT_ENCODING));
+                bytes.to_vec()
+            }
+        }
+    };
+    let compact = fetch("gzip", "application/json").await;
+    assert_eq!(compact, fetch("gzip;q=0", "application/json").await);
+    let pretty = fetch("gzip", "application/json; indent=2").await;
+    assert_ne!(compact, pretty);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&compact).unwrap(),
+        serde_json::from_slice::<Value>(&pretty).unwrap()
+    );
+    assert_eq!(compact, fetch("gzip", "application/json").await);
+}

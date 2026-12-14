@@ -2,6 +2,7 @@ use std::{
     collections::HashMap,
     io,
     net::SocketAddr,
+    sync::{Arc, OnceLock},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
@@ -499,10 +500,7 @@ impl Memcached {
         let expiry = bytes.first_chunk::<8>()?;
         let lifetime =
             Duration::from_secs(u64::from_be_bytes(*expiry).saturating_sub(epoch_seconds()));
-        (!lifetime.is_zero()).then(|| CachedBody {
-            bytes: Bytes::from(bytes).slice(8..),
-            lifetime,
-        })
+        (!lifetime.is_zero()).then(|| CachedBody::new(Bytes::from(bytes).slice(8..), lifetime))
     }
 
     pub(crate) async fn set(&self, key: &str, body: &Bytes, ttl: Duration) {
@@ -531,6 +529,39 @@ fn epoch_seconds() -> u64 {
 pub(crate) struct CachedBody {
     pub(crate) bytes: Bytes,
     pub(crate) lifetime: Duration,
+    gzip: Arc<OnceLock<Option<Bytes>>>,
+}
+
+impl CachedBody {
+    pub(crate) fn new(bytes: Bytes, lifetime: Duration) -> Self {
+        Self {
+            bytes,
+            lifetime,
+            gzip: Arc::default(),
+        }
+    }
+
+    pub(crate) fn byte_weight(&self) -> u32 {
+        // Moka weighs on insertion. Reserve space for the lazy compressed copy,
+        // which gzip_bytes only retains if smaller than the original.
+        u32::try_from(self.bytes.len().saturating_mul(2)).unwrap_or(u32::MAX)
+    }
+
+    pub(crate) fn gzip(&self) -> Option<Bytes> {
+        self.gzip
+            .get_or_init(|| crate::gzip_bytes(&self.bytes))
+            .clone()
+    }
+
+    pub(crate) fn into_response(self) -> axum::response::Response {
+        let mut response = crate::api_response((
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            self.bytes.clone(),
+        ));
+        // Keep the original JSON available to API negotiation and the LLM proxy.
+        response.extensions_mut().insert(self);
+        response
+    }
 }
 
 pub(crate) struct BodyExpiry;

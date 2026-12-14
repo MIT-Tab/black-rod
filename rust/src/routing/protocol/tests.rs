@@ -71,3 +71,69 @@ fn public_html_cache_allowlist_excludes_mutations_and_private_paths() {
         );
     }
 }
+
+#[tokio::test]
+async fn simultaneous_page_misses_share_only_cacheable_html() {
+    use axum::{Router, body::Body, http::Request, middleware, response::Html, routing::get};
+    use http_body_util::BodyExt;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tower::ServiceExt;
+
+    sqlx::any::install_default_drivers();
+    let pool = sqlx::any::AnyPoolOptions::new()
+        .connect_lazy("sqlite::memory:")
+        .unwrap();
+    let state = crate::AppState::new(pool, 2026);
+    let renders = Arc::new(AtomicUsize::new(0));
+    let count = renders.clone();
+    let router = Router::new()
+        .route(
+            "/games/",
+            get(move || {
+                let count = count.clone();
+                async move {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    tokio::task::yield_now().await;
+                    Html("shared")
+                }
+            }),
+        )
+        .route(
+            "/stats/",
+            get(|headers: HeaderMap| async move {
+                tokio::task::yield_now().await;
+                (
+                    [(header::SET_COOKIE, "private=1")],
+                    Html(headers["x-test"].to_str().unwrap().to_owned()),
+                )
+            }),
+        )
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            super::public_page_cache,
+        ));
+    let fetch = |path: &'static str, tag: &'static str| {
+        let app = router.clone();
+        async move {
+            let request = Request::get(path)
+                .header("x-test", tag)
+                .body(Body::empty())
+                .unwrap();
+            let response = app.oneshot(request).await.unwrap();
+            response.into_body().collect().await.unwrap().to_bytes()
+        }
+    };
+    let (a, b) = tokio::join!(fetch("/games/", "a"), fetch("/games/", "b"));
+    assert_eq!(a, "shared");
+    assert_eq!(b, a);
+    assert_eq!(renders.load(Ordering::SeqCst), 1);
+    state.invalidate_page_html();
+    assert_eq!(fetch("/games/", "c").await, "shared");
+    assert_eq!(renders.load(Ordering::SeqCst), 2);
+    let (a, b) = tokio::join!(fetch("/stats/", "a"), fetch("/stats/", "b"));
+    assert_eq!(a, "a");
+    assert_eq!(b, "b");
+}

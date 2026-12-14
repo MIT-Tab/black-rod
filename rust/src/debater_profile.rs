@@ -698,7 +698,7 @@ async fn summaries(
     debater: &Shared<OwnedDebater>,
     origin: &str,
     teams: &mut Teams,
-    columns: ScoreColumns,
+    columns: Option<ScoreColumns>,
 ) -> Result<Vec<SeasonSummary>, ApiError> {
     let mut seasons = BTreeMap::<String, Vec<(String, TournamentSummary)>>::new();
     let tournament_ids = profile.events.keys().copied().collect::<Vec<_>>();
@@ -724,7 +724,9 @@ async fn summaries(
             let cards = match team_cards.entry(team_id) {
                 std::collections::hash_map::Entry::Occupied(entry) => entry.into_mut(),
                 std::collections::hash_map::Entry::Vacant(entry) => {
-                    let loaded = if profile.teams_with_rounds.contains(&team_id) {
+                    let loaded = if let Some(columns) =
+                        columns.filter(|_| profile.teams_with_rounds.contains(&team_id))
+                    {
                         let people_json = team_obj
                             .debaters
                             .iter()
@@ -954,7 +956,7 @@ async fn load(
     origin: &str,
     max: Option<i64>,
     path: &str,
-    columns: ScoreColumns,
+    columns: Option<ScoreColumns>,
 ) -> Result<ProfilePayload, ApiError> {
     let mut tx = read_transaction(&state.pool).await?;
     let query = PERSON
@@ -1143,7 +1145,7 @@ pub(crate) async fn detail(
         &origin,
         max,
         path,
-        ScoreColumns::Recorded,
+        Some(ScoreColumns::Recorded),
     )
     .await
     {
@@ -1233,7 +1235,7 @@ pub(crate) async fn render_page(
         "",
         None,
         uri.path(),
-        ScoreColumns::BothSpeakers,
+        (state.debater_tab_cards && user.is_authenticated).then_some(ScoreColumns::BothSpeakers),
     )
     .await
     {

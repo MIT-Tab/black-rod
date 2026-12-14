@@ -1149,69 +1149,85 @@ pub(crate) async fn show(
     {
         return cached.to_response(accepts_gzip, crate::CacheStatus::Hit);
     }
-    let home = if is_home {
-        let data = standings::cached_boards(&state, season, "", View::Home).await;
-        match data {
-            Ok(data) => Some(data),
-            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-        }
-    } else {
-        None
-    };
-    let rows = |key| {
-        home.as_ref()
-            .and_then(|boards| boards.iter().find(|(name, _)| *name == key))
-            .map(|(_, rows)| from_json_slice(rows))
-            .unwrap_or_else(|| minijinja::Value::from(Vec::<minijinja::Value>::new()))
-    };
-    let template_name = match path {
-        "/" => "core/index.html",
-        "/standings/replay/" => "core/replay.html",
-        _ => "core/games.html",
-    };
-    let seasons: Vec<_> = (2004..=state.current_season)
-        .rev()
-        .map(|year| (year.to_string(), season_display(year)))
-        .collect();
-    let left_menu = menu(&user, path);
-    let bindings = context! {
-        request => context! { path, user, GET => query },
-        left_menu,
-        bundles => &bundles.scripts,
-        style_bundles => &bundles.styles,
-        inline_css => bundles.inline_css.as_deref(),
-        chunk_styles => &bundles.chunk_styles,
-        seasons,
-        current_season => season.to_string(),
-        season_display => season_display(season),
-        replay_api_url => format!("/api/standings/replay/?season={season}"),
-        live_sources,
-        live_season => state.current_season.to_string(),
-        render_noty => season <= 2020,
-        using_online_quals => matches!(season, 2020 | 2021),
-        online_qual_bar => 10,
-        online_seasons => matches!(season, 2020 | 2021).then_some([("2021", "2021-22"), ("2020", "2020-21")]),
-        toty => rows("toty"),
-        soty => rows("soty"),
-        coty => rows("coty"),
-        noty => rows("noty"),
-        online_quals => rows("online_quals"),
-        default,
-    };
-    let rendered = render_direct(template_name, bindings);
-    match rendered {
-        Ok(html) => {
-            if let Some(key) = cache_key {
-                let cached = Arc::new(crate::CachedHtml::new(axum::body::Bytes::from(html)));
-                state.home_html.insert(key, cached.clone()).await;
-                cached.to_response(accepts_gzip, crate::CacheStatus::Miss)
-            } else {
-                ([(header::VARY, "Cookie")], Html(html)).into_response()
+    let render = async {
+        let home = if is_home {
+            let data = standings::cached_boards(&state, season, "", View::Home).await;
+            match data {
+                Ok(data) => Some(data),
+                Err(_) => return None,
             }
-        }
-        Err(error) => {
-            eprintln!("Page template failed: {error}");
-            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        } else {
+            None
+        };
+        let rows = |key| {
+            home.as_ref()
+                .and_then(|boards| boards.iter().find(|(name, _)| *name == key))
+                .map(|(_, rows)| from_json_slice(rows))
+                .unwrap_or_else(|| minijinja::Value::from(Vec::<minijinja::Value>::new()))
+        };
+        let template_name = match path {
+            "/" => "core/index.html",
+            "/standings/replay/" => "core/replay.html",
+            _ => "core/games.html",
+        };
+        let seasons: Vec<_> = (2004..=state.current_season)
+            .rev()
+            .map(|year| (year.to_string(), season_display(year)))
+            .collect();
+        let left_menu = menu(&user, path);
+        let bindings = context! {
+            request => context! { path, user, GET => query },
+            left_menu,
+            bundles => &bundles.scripts,
+            style_bundles => &bundles.styles,
+            inline_css => bundles.inline_css.as_deref(),
+            chunk_styles => &bundles.chunk_styles,
+            seasons,
+            current_season => season.to_string(),
+            season_display => season_display(season),
+            replay_api_url => format!("/api/standings/replay/?season={season}"),
+            live_sources,
+            live_season => state.current_season.to_string(),
+            render_noty => season <= 2020,
+            using_online_quals => matches!(season, 2020 | 2021),
+            online_qual_bar => 10,
+            online_seasons => matches!(season, 2020 | 2021).then_some([("2021", "2021-22"), ("2020", "2020-21")]),
+            toty => rows("toty"),
+            soty => rows("soty"),
+            coty => rows("coty"),
+            noty => rows("noty"),
+            online_quals => rows("online_quals"),
+            default,
+        };
+        render_direct(template_name, bindings)
+            .map_err(|error| {
+                eprintln!("Page template failed: {error}");
+            })
+            .ok()
+    };
+    if let Some(key) = cache_key {
+        let entry = state
+            .home_html
+            .entry(key)
+            .or_optionally_insert_with(async {
+                render
+                    .await
+                    .map(|html| Arc::new(crate::CachedHtml::new(html.into())))
+            })
+            .await;
+        let Some(entry) = entry else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        let status = if entry.is_fresh() {
+            crate::CacheStatus::Miss
+        } else {
+            crate::CacheStatus::Hit
+        };
+        entry.value().to_response(accepts_gzip, status)
+    } else {
+        match render.await {
+            Some(html) => ([(header::VARY, "Cookie")], Html(html)).into_response(),
+            None => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         }
     }
 }
