@@ -1,0 +1,80 @@
+/* The admin change list and the public site share this layout. Keep the
+   actual headers and controls in the document when a row wraps. */
+@media screen and (max-width: 991.98px) {
+  table.stacked-table,
+  table.stacked-table > :is(thead, tbody, tfoot, caption) {
+    display: block;
+    min-width: 0;
+    width: 100%;
+    box-sizing: border-box;
+  }
+
+  table.stacked-table > thead > tr > th:not(:has(a, button, input)) {
+    position: absolute !important;
+    width: 1px !important;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+
+  table.stacked-table > thead > tr {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.25rem 0.75rem;
+    padding-block: 0.5rem;
+  }
+
+  table.stacked-table > thead:not(:has(a, button, input)) > tr {
+    padding: 0;
+  }
+
+  table.stacked-table > :is(tbody, tfoot) > tr {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(100%, 6.5rem), 1fr));
+    gap: 0.5rem 0.875rem;
+    padding: 0.75rem 0.375rem;
+    border-top: 1px solid var(--line, var(--hairline-color));
+    align-items: start;
+  }
+
+  table.stacked-table > :is(thead, tbody, tfoot) > tr > :is(td, th) {
+    position: static;
+    min-width: 0 !important;
+    width: auto !important;
+    padding: 0;
+    border: none;
+    white-space: normal !important;
+    overflow-wrap: anywhere;
+    text-align: left !important;
+    font-size: 0.9375rem;
+    line-height: 1.4;
+  }
+
+  table.stacked-table > :is(tbody, tfoot) > tr > :is([colspan], :has(form, input:not([type="checkbox"]), button, select, textarea, ul)) {
+    grid-column: 1 / -1;
+  }
+
+  #result_list.stacked-table thead th {
+    flex: none;
+    overflow-wrap: normal;
+    font-size: 0.8125rem;
+  }
+
+  table.stacked-table [data-column]::before {
+    content: attr(data-column);
+    content: attr(data-column) / "";
+    display: block;
+    font-size: 0.8125rem;
+    font-weight: 400;
+    color: var(--muted-ink, var(--body-quiet-color));
+  }
+
+  table.stacked-table :is(.d-flex, .btn-group, form) {
+    flex-wrap: wrap;
+  }
+
+  table.stacked-table :is(.btn, .text-nowrap) {
+    white-space: normal !important;
+  }
+}

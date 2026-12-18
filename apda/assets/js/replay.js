@@ -1,3 +1,5 @@
+import { showCoty } from "./coty";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SPEED_PRESETS = {
   slow: 1000,
@@ -167,7 +169,7 @@ const buildDebaterList = (debaters) => {
       }
       return escapeHtml(debater.name);
     })
-    .join(" & ");
+    .join('<span class="partner-separator"> &amp; </span>');
 };
 
 const buildTeamCell = (team) => {
@@ -339,8 +341,8 @@ const buildCotyDebaterBreakdown = (markers, highlightDate) => {
 const buildCotyDebaterCell = (entry) => {
   const name = escapeHtml(entry.debater.name);
   const link = entry.debater.url
-    ? `<a href="${entry.debater.url}">${name}</a>`
-    : name;
+    ? `<a aria-haspopup="dialog" href="${entry.debater.url}">${name}</a>`
+    : `<button type="button" aria-haspopup="dialog">${name}</button>`;
   if (entry.qualled) {
     return `<b>${link} *</b>`;
   }
@@ -425,6 +427,28 @@ const renderCotyRows = (
       `<td class="short-row"${recentClass}>${recent}</td>`,
     );
     tr.innerHTML = cells.join("");
+    tr.querySelector('[aria-haspopup="dialog"]').addEventListener(
+      "click",
+      (event) => {
+        showCoty(event, {
+          earned: entry.rawPoints,
+          contribution: entry.contribution,
+          sources: entry.markers.map((marker) => ({
+            name: marker.tournament?.name,
+            url: marker.tournament?.url,
+            place: marker.place,
+            points:
+              marker.marker_type === "qual_points"
+                ? (marker.raw_points ?? marker.points)
+                : 0,
+            qualification:
+              marker.qualification?.type > 0
+                ? marker.qualification.label
+                : null,
+          })),
+        });
+      },
+    );
     target.appendChild(tr);
   });
 };
@@ -485,34 +509,20 @@ const renderRows = (
         : "replay-marker-cell";
       return `<td class="${cellClass}">${buildMarkerCellContent(marker)}</td>`;
     });
-    // Narrow screens show every counted result in one stacked column.
-    const summaryItems = markers
-      .slice(0, markerSlots)
-      .map((marker) => {
-        const highlight =
-          highlightDate &&
-          marker.earned_on &&
-          marker.earned_on === highlightDate;
-        return `<li${highlight ? ' class="replay-marker-highlight"' : ""}>${buildMarkerCellContent(marker)}</li>`;
-      })
-      .join("");
-    const summaryCell = `<td class="replay-results-cell"><ul>${summaryItems}</ul></td>`;
     const primaryCell =
       row.type === "team"
         ? buildTeamCell(row.team)
         : buildDebaterCell(row.debater);
-    // Narrow screens fold this column under the primary name.
     const secondaryCell =
       row.type === "team"
         ? buildDebaterList(debaterListSource)
         : buildSchoolCell(row.school);
     tr.innerHTML = [
       `<td>${placePrefix}${row.displayPlace}</td>`,
-      `<td>${primaryCell}<div class="replay-subline">${secondaryCell}</div></td>`,
-      `<td class="replay-secondary-cell">${secondaryCell}</td>`,
+      `<td>${primaryCell}</td>`,
+      `<td>${secondaryCell}</td>`,
       `<td>${formatPoints(row.points)}</td>`,
       ...markerCells,
-      summaryCell,
     ].join("");
     target.appendChild(tr);
   });
@@ -932,6 +942,13 @@ const initReplayPage = () => {
 
   if (cotyBody) {
     cotyBody.addEventListener("click", (event) => {
+      if (
+        event.target.closest('[aria-haspopup="dialog"]') &&
+        event.defaultPrevented
+      ) {
+        stopPlayback();
+        return;
+      }
       const toggle = event.target.closest("[data-coty-toggle]");
       if (!toggle || !cotyBody.contains(toggle)) {
         return;

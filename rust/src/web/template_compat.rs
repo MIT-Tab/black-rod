@@ -896,5 +896,5 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         .replace("debater|qual_contribution:current_season|number", "debater.contribution|number")
         .replace(".get_absolute_url", ".url")
         .replace("speaker.debater.school.name", "speaker.school.name|default('')")
-        .replace("{{ team.team.debaters_display|safe }}", r#"{% for debater in team.team.debaters %}<a href="{{ debater.url }}">{{ debater.name }}</a>{% if not loop.last %} and {% endif %}{% endfor %}"#)
+        .replace("{{ team.team.debaters_display|safe }}", r#"{% for debater in team.team.debaters %}<a href="{{ debater.url }}">{{ debater.name }}</a>{% if not loop.last %}<span class="partner-separator"> and </span>{% endif %}{% endfor %}"#)
 }

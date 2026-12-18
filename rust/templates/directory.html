@@ -3,7 +3,7 @@
     {% if tag_filters %}<script src="/static/admin/js/vendor/jquery/jquery.min.js"></script>{% endif %}
 {% endblock jquery %}
 {% block content %}
-    <div class="row mt-lg-5 ml-lg-2 mr-lg-2 mb-lg-5 m-1">
+    <div class="directory row mt-lg-5 ml-lg-2 mr-lg-2 mb-lg-5 m-1">
         <div class="col-lg-3">
             {% for message in messages %}<div class="alert alert-info m-2">{{ message }}</div>{% endfor %}
             {% if warning %}<div class="alert {% if motion_warning %}alert-info{% else %}alert-warning{% endif %} m-2" role="alert">{{ warning }}</div>{% endif %}
@@ -46,7 +46,7 @@
                                 </div>
                             </div>
                         {% endif %}
-                        <div class="d-flex align-items-center">
+                        <div class="d-flex flex-wrap align-items-center">
                             <input type="submit" class="btn btn-info" value="Search">
                             {% if random_url %}<button type="submit" class="btn btn-secondary ml-2" formaction="{{ random_url }}">Random</button>{% endif %}
                             {% if clear_url %}<a class="btn btn-outline-secondary ml-2" href="{{ clear_url }}">Clear</a>{% endif %}
@@ -59,8 +59,10 @@
             <div class="card m-2">
                 <div class="card-body">
                     <h5 class="card-title">{{ title }}{% include "base/_buttons.html" %}</h5>
+                    {% set standings = request.path in ['/core/toty', '/core/soty', '/core/noty'] %}
+                    {% if standings %}<script type="application/json" id="school-abbreviations">{{ school_abbreviations|html_json }}</script>{% endif %}
                     <div class="table-container">
-                        <div class="table-responsive">
+                        <div class="table-responsive{% if standings %} standings-scroll{% endif %}{% if request.path == '/core/toty' %} team-standings{% endif %}">
                             <table class="table {% if striped %}table-striped{% else %}table-hover{% endif %}">
                                 <thead>
                                     <tr>
@@ -75,7 +77,12 @@
                                     {% for row in rows %}
                                         <tr class="{{ loop.cycle('even', 'odd') }}">
                                             {% for pieces in row %}
-                                                <td{% if resource_rows and loop.index in [3, 5] %} style="white-space: nowrap;"{% endif %}>{% for piece in pieces %}{% if piece.1 %}<a href="{{ piece.1 }}">{{ piece.0 }}</a>{% else %}{{ piece.0 }}{% endif %}{% if not loop.last %}{% if comma_cells %}, {% else %} and {% endif %}{% endif %}{% endfor %}</td>
+                                                {% if standings and loop.index > 4 %}
+                                                    {% set result = pieces[0][0]|split(' ', 1) %}
+                                                    <td>{{ result.0 }}{% if result.1 %} <span class="marker-name">{{ result.1 }}</span>{% endif %}</td>
+                                                {% else %}
+                                                    <td{% if resource_rows and loop.index in [3, 5] %} style="white-space: nowrap;"{% endif %}>{% for piece in pieces %}{% if piece.1 %}<a href="{{ piece.1 }}">{{ piece.0 }}</a>{% else %}{{ piece.0 }}{% endif %}{% if not loop.last %}{% if comma_cells %}, {% elif standings %}<span class="partner-separator"> and </span>{% else %} and {% endif %}{% endif %}{% endfor %}</td>
+                                                {% endif %}
                                             {% endfor %}
                                         </tr>
                                     {% endfor %}

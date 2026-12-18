@@ -211,7 +211,8 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     mobile.visit(&format!("{base}/?season=2025")).await;
     let standings = mobile
         .evaluate(
-            r#"
+            r#"return (async () => {
+                await document.fonts.ready;
                 const table = document.querySelector('#toty .table');
                 const row = table.tBodies[0].rows[0];
                 const viewport = document.documentElement.clientWidth;
@@ -219,57 +220,184 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                     document.querySelectorAll('.standings-tabs > li'),
                     tab => tab.getBoundingClientRect().top
                 ));
-                const seasonControls = ['toty', 'soty', 'coty'].map(tab => {
+                const seasonControls = [];
+                const misfitWords = [];
+                const distortedNames = [];
+                const hosts = new Map();
+                let sharedHosts = 0;
+                let consistentHosts = true;
+                let breakdown;
+                for (const tab of ['toty', 'soty', 'coty']) {
                     document.querySelector(`#${tab}_button`).click();
                     const panel = document.getElementById(tab);
+                    if (tab === 'coty') panel.querySelector('[data-ui-collapse]').click();
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+                    const scroll = panel.querySelector('.standings-scroll');
+                    const board = scroll.querySelector('table');
+                    const headers = [...board.tHead.rows[0].cells];
+                    const first = board.tBodies[0].rows[0];
+                    const columns = headers.every((header, i) => {
+                        const cell = first.cells[i];
+                        return header.offsetWidth && cell && cell.offsetWidth &&
+                            (i === 1 || i === 2 || getComputedStyle(cell).display === 'table-cell') &&
+                            Math.abs(header.getBoundingClientRect().x - cell.getBoundingClientRect().x) <= 1;
+                    });
+                    for (const link of board.querySelectorAll('tbody a')) {
+                        if (!link.getClientRects().length) continue;
+                        const cell = link.closest('td').getBoundingClientRect();
+                        for (let node = link; node && node.tagName !== 'TD'; node = node.parentElement) {
+                            if (getComputedStyle(node).transform !== 'none') distortedNames.push(link.textContent);
+                        }
+                        const nodes = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+                        for (let text = nodes.nextNode(); text; text = nodes.nextNode()) {
+                            for (const word of text.data.matchAll(/\p{L}+/gu)) {
+                                const range = document.createRange();
+                                range.setStart(text, word.index);
+                                range.setEnd(text, word.index + word[0].length);
+                                const rects = range.getClientRects();
+                                if (rects.length !== 1 || rects[0].left < cell.left - 1 ||
+                                    rects[0].right > cell.right + 1) misfitWords.push(word[0]);
+                            }
+                        }
+                    }
+                    if (tab !== 'coty') {
+                        for (const rank of board.querySelectorAll('tbody td:first-child')) {
+                            if (!rank.textContent.trim().startsWith('T-')) continue;
+                            const range = document.createRange();
+                            range.selectNodeContents(rank);
+                            if (range.getClientRects().length !== 1) misfitWords.push(rank.textContent.trim());
+                        }
+                        for (const link of board.querySelectorAll('tbody td:nth-child(n+5) a')) {
+                            const label = link.textContent.trim();
+                            if (tab === 'soty' && hosts.has(link.href)) {
+                                sharedHosts++;
+                                consistentHosts &&= hosts.get(link.href) === label;
+                            }
+                            if (tab === 'toty') hosts.set(link.href, label);
+                            if (/pro[- ]?ams?$/i.test(label)) consistentHosts = false;
+                        }
+                    } else {
+                        const trigger = panel.querySelector('tbody.show [data-coty-sources] a');
+                        trigger.focus();
+                        trigger.click();
+                        const popup = document.querySelector('#coty-dialog');
+                        const scores = [...popup.querySelectorAll('tbody tr')].map(tr => Number(tr.cells[2].textContent));
+                        breakdown = {
+                            open: popup.open && popup.querySelector('#coty-name').textContent === trigger.textContent,
+                            profile: popup.querySelector('.coty-profile').href === trigger.href,
+                            ranked: scores.length > 1 && scores.every((score, i) => !i || scores[i-1] >= score),
+                            total: popup.querySelector('.coty-total td').textContent,
+                            counted: popup.querySelector('.coty-counted td').textContent,
+                            bonus: popup.querySelector('.coty-bonus td').textContent,
+                            autoQual: !!popup.querySelector('.coty-quals li a[href*="/core/tournaments/"]'),
+                            fits: popup.scrollWidth <= popup.clientWidth + 1,
+                        };
+                        popup.querySelector('[data-ui-dialog-close]').click();
+                        breakdown.closed = !popup.open && document.activeElement === trigger;
+                    }
                     const toolbar = panel.querySelector('.standings-controls').getBoundingClientRect();
                     const replay = panel.querySelector('.watch-replay-btn');
                     const season = panel.querySelector('[data-ui-dropdown]').getBoundingClientRect();
                     const button = replay.getBoundingClientRect();
-                    return {
+                    seasonControls.push({
+                        columns: tab === 'coty' || (
+                            columns && headers.length === (tab === 'toty' ? 9 : 10) &&
+                            getComputedStyle(first).display === 'table-row' &&
+                            first.cells[2].getBoundingClientRect().top >= first.cells[1].getBoundingClientRect().bottom - 1
+                        ),
                         top: season.top,
+                        fits: scroll.scrollWidth <= scroll.clientWidth + (tab === 'soty' ? headers.at(-1).offsetWidth : 0) + 1,
                         aligned: button.top === season.top && button.height === season.height &&
                             season.right === toolbar.right && season.left - button.right === 8,
                         replayTab: new URL(replay.href).searchParams.get('default'),
-                    };
-                });
-                document.querySelector('#toty_button').click();
-                const splitWords = [];
-                for (const link of row.querySelectorAll('a')) {
-                    const text = link.firstChild;
-                    for (const word of text.textContent.matchAll(/\p{L}+/gu)) {
-                        const range = document.createRange();
-                        range.setStart(text, word.index);
-                        range.setEnd(text, word.index + word[0].length);
-                        if (range.getClientRects().length > 1) splitWords.push(word[0]);
-                    }
+                    });
                 }
+                document.querySelector('#toty_button').click();
                 return {
+                    columnsAligned: seasonControls.every(control => control.columns),
                     tabRows: tabTops.size,
+                    tablesFit: seasonControls.every(control => control.fits),
                     controlsAligned: seasonControls.every(
                         control => control.aligned && control.top === seasonControls[0].top
                     ),
                     replayTabs: seasonControls.map(control => control.replayTab),
-                    splitWords,
-                    textSize: parseFloat(getComputedStyle(row.cells[1]).fontSize),
+                    misfitWords,
+                    distortedNames,
+                    hostLabels: consistentHosts && sharedHosts > 0,
+                    breakdown,
+                    sourceSans: getComputedStyle(row.cells[2]).fontFamily.includes("Source Sans 3") &&
+                        document.fonts.check('12px "Source Sans 3 Variable"'),
+                    textSize: parseFloat(getComputedStyle(row.cells[2]).fontSize),
                     pointsVisible: row.cells[3].getBoundingClientRect().right <= viewport,
                     pageOverflow: document.documentElement.scrollWidth > viewport,
                 };
+            })();"#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(standings["columnsAligned"], true, "{standings}");
+    assert_eq!(standings["tablesFit"], true, "{standings}");
+    assert_eq!(standings["tabRows"], 1, "{standings}");
+    assert_eq!(standings["controlsAligned"], true, "{standings}");
+    assert_eq!(standings["replayTabs"], json!(["toty", "soty", "coty"]));
+    assert_eq!(standings["misfitWords"], json!([]), "{standings}");
+    assert_eq!(standings["distortedNames"], json!([]), "{standings}");
+    assert_eq!(standings["hostLabels"], true, "{standings}");
+    assert_eq!(standings["sourceSans"], true, "{standings}");
+    assert_eq!(
+        standings["breakdown"],
+        json!({
+            "open":true, "profile":true, "ranked":true, "total":"66", "counted":"60",
+            "bonus":"+6", "autoQual":true, "fits":true, "closed":true
+        }),
+        "{standings}"
+    );
+    assert_eq!(standings["pointsVisible"], true, "{standings}");
+    assert_eq!(standings["pageOverflow"], false, "{standings}");
+    assert!(
+        (12.0..=14.0).contains(&standings["textSize"].as_f64().unwrap()),
+        "{standings}"
+    );
+    mobile.audit(&base, &axe, MOBILE).await;
+    mobile
+        .visit(&format!("{base}/?season=2021&default=online_quals"))
+        .await;
+    let qualification = mobile
+        .evaluate(
+            r#"
+                const mark = document.querySelector('#online_quals abbr[title="Qualified"]');
+                return !!mark?.offsetWidth && mark.offsetWidth <= mark.parentElement.clientWidth;
             "#,
             json!([]),
         )
         .await;
-    assert_eq!(standings["tabRows"], 1, "{standings}");
-    assert_eq!(standings["controlsAligned"], true, "{standings}");
-    assert_eq!(standings["replayTabs"], json!(["toty", "soty", "coty"]));
-    assert_eq!(standings["splitWords"], json!([]), "{standings}");
-    assert_eq!(standings["pointsVisible"], true, "{standings}");
-    assert_eq!(standings["pageOverflow"], false, "{standings}");
-    assert!(
-        standings["textSize"].as_f64().unwrap() <= 14.0,
-        "{standings}"
+    assert_eq!(qualification, true);
+    mobile.visit(&format!("{base}/core/videos/")).await;
+    let directory = mobile
+        .session_call(
+            "/execute/async",
+            json!({
+                "script": r#"
+                    const done = arguments[0];
+                    document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+                        const table = document.querySelector('.table-container table');
+                        const container = table.parentElement;
+                        const cells = [...table.tBodies[0].rows[0].cells];
+                        done({
+                            fits: container.scrollWidth <= container.clientWidth + 1,
+                            labels: cells.every(cell => cell.dataset.column && cell.offsetWidth),
+                            sortable: !!table.querySelector('thead a').offsetWidth,
+                            linked: !!table.querySelector('tbody a').offsetWidth,
+                        });
+                    })));
+                "#, "args": []
+            }),
+        )
+        .await;
+    assert_eq!(
+        directory,
+        json!({"fits":true, "labels":true, "sortable":true, "linked":true})
     );
-    mobile.audit(&base, &axe, MOBILE).await;
     server.abort();
 }
 

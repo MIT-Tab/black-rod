@@ -1,13 +1,13 @@
 <div class="standings-controls mb-2">
     <div class="standings-season-controls">
         {% if show_replay %}
-            <a class="btn btn-outline-primary watch-replay-btn"
+            <a class="watch-replay-btn"
                href="{% url 'core:standings_replay' %}?season={{ current_season }}&amp;default={{ standings_tab }}">
                 Watch the season replay
             </a>
         {% endif %}
-        <div class="nav nav-pills dropdown">
-            <a class="nav-link dropdown-toggle active"
+        <div class="nav dropdown">
+            <a class="nav-link dropdown-toggle"
                data-ui-dropdown
                href="#"
                role="button"
@@ -26,6 +26,6 @@
         </div>
     </div>
     {% if standings_tab == 'coty' %}
-        <button class="btn btn-primary" type="button" id="expandAll">Expand / Collapse All</button>
+        <button type="button" id="expandAll">Expand / Collapse All</button>
     {% endif %}
 </div>

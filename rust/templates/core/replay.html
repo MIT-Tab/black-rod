@@ -5,35 +5,35 @@
     <meta name="llm:api:standings-replay" content="{{ replay_api_url }}">
 {% endblock extra_head %}
 {% block content %}
-    <div class="card m-lg-5 mt-2 m-1">
-        <div class="card-body"
-             id="standings-replay-root"
-             data-api-url="{{ replay_api_url }}"
-             data-season="{{ current_season }}">
-            <ul class="nav nav-pills nav-fill standings-tabs replay-tabs" role="tablist">
-                <li class="nav-item">
-                    <a class="nav-link {% if default == 'toty' %}active{% endif %}"
-                       data-ui-tab
-                       id="replay-toty-tab"
-                       href="#replay-toty"
-                       role="tab">Team of the Year</a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link {% if default == 'soty' %}active{% endif %}"
-                       data-ui-tab
-                       id="replay-soty-tab"
-                       href="#replay-soty"
-                       role="tab">Speaker of the Year</a>
-                </li>
-                <li class="nav-item">
-                    <a class="nav-link {% if default == 'coty' %}active{% endif %}"
-                       data-ui-tab
-                       id="replay-coty-tab"
-                       href="#replay-coty"
-                       role="tab">Club of the Year</a>
-                </li>
-            </ul>
-            <div class="replay-panel">
+    <script type="application/json" id="school-abbreviations">{{ school_abbreviations|html_json }}</script>
+    <div class="standings-page"
+         id="standings-replay-root"
+         data-api-url="{{ replay_api_url }}"
+         data-season="{{ current_season }}">
+        <ul class="nav nav-fill standings-tabs" role="tablist" aria-label="Standings">
+            <li class="nav-item">
+                <a class="nav-link {% if default == 'toty' %}active{% endif %}"
+                   data-ui-tab
+                   id="replay-toty-tab"
+                   href="#replay-toty"
+                   role="tab">Team of the Year</a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link {% if default == 'soty' %}active{% endif %}"
+                   data-ui-tab
+                   id="replay-soty-tab"
+                   href="#replay-soty"
+                   role="tab">Speaker of the Year</a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link {% if default == 'coty' %}active{% endif %}"
+                   data-ui-tab
+                   id="replay-coty-tab"
+                   href="#replay-coty"
+                   role="tab">Club of the Year</a>
+            </li>
+        </ul>
+        <div class="replay-panel">
                 <div class="replay-status">
                     <div class="replay-date-label" id="replay-date-label" aria-live="polite">Loading timeline...</div>
                     <a class="replay-back-link" data-replay-board-link href="{% url 'core:index' %}?season={{ current_season }}&amp;default={{ default }}">&larr; Back to standings</a>
@@ -71,8 +71,8 @@
                             <option value="turbo">Turbo</option>
                         </select>
                     </label>
-                    <div class="nav nav-pills dropdown replay-season-dropdown">
-                        <a class="nav-link dropdown-toggle active"
+                    <div class="nav dropdown replay-season-dropdown">
+                        <a class="nav-link dropdown-toggle"
                            data-ui-dropdown
                            href="#"
                            role="button"
@@ -98,15 +98,14 @@
                         <thead>
                             <tr>
                                 <th scope="col" width="5%">#</th>
-                                <th scope="col">School<span class="replay-narrow-label"> / Debaters</span></th>
-                                <th scope="col" class="replay-secondary-cell">Debaters</th>
-                                <th scope="col">Points</th>
-                                <th scope="col" class="replay-marker-cell">1</th>
-                                <th scope="col" class="replay-marker-cell">2</th>
-                                <th scope="col" class="replay-marker-cell">3</th>
-                                <th scope="col" class="replay-marker-cell">4</th>
-                                <th scope="col" class="replay-marker-cell">5</th>
-                                <th scope="col" class="replay-results-cell">Results</th>
+                                <th scope="col" abbr="Team">School</th>
+                                <th scope="col">Debaters</th>
+                                <th scope="col" abbr="Pts">Points</th>
+                                <th scope="col">1</th>
+                                <th scope="col">2</th>
+                                <th scope="col">3</th>
+                                <th scope="col">4</th>
+                                <th scope="col">5</th>
                             </tr>
                         </thead>
                         <tbody id="replay-toty-body">
@@ -127,16 +126,15 @@
                         <thead>
                             <tr>
                                 <th scope="col">#</th>
-                                <th scope="col">Debater<span class="replay-narrow-label"> / School</span></th>
-                                <th scope="col" class="replay-secondary-cell">School / Debater</th>
-                                <th scope="col">Points<span class="replay-wide-label"> (Contribution)</span></th>
-                                <th scope="col" class="replay-marker-cell">1</th>
-                                <th scope="col" class="replay-marker-cell">2</th>
-                                <th scope="col" class="replay-marker-cell">3</th>
-                                <th scope="col" class="replay-marker-cell">4</th>
-                                <th scope="col" class="replay-marker-cell">5</th>
-                                <th scope="col" class="replay-marker-cell">6</th>
-                                <th scope="col" class="replay-results-cell">Results</th>
+                                <th scope="col">Debater</th>
+                                <th scope="col">School</th>
+                                <th scope="col" abbr="Pts">Points</th>
+                                <th scope="col">1</th>
+                                <th scope="col">2</th>
+                                <th scope="col">3</th>
+                                <th scope="col">4</th>
+                                <th scope="col">5</th>
+                                <th scope="col">6</th>
                             </tr>
                         </thead>
                         <tbody id="replay-soty-body">
@@ -163,9 +161,9 @@
                             <tr>
                                 <th scope="col" width="10%">#</th>
                                 <th scope="col" width="20%">School</th>
-                                <th scope="col" width="10%">Points</th>
-                                <th scope="col" width="25%">Debater (qualified for the National Championship*)</th>
-                                <th scope="col" width="15%">Points (Contribution)</th>
+                                <th scope="col" width="10%" abbr="Pts">Points</th>
+                                <th scope="col" width="25%">Debater (qualified<span class="standings-wide-label"> for the National Championship</span>*)</th>
+                                <th scope="col" width="15%">Points (Contrib<span class="standings-wide-label">ution</span>)</th>
                                 <th scope="col" width="20%">Recent</th>
                             </tr>
                         </thead>
@@ -180,6 +178,6 @@
                     </div>
                 </div>
             </div>
-        </div>
     </div>
+{% include "core/_coty_dialog.html" %}
 {% endblock content %}

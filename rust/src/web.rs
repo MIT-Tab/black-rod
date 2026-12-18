@@ -696,6 +696,10 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/core/live.html"),
     ),
     (
+        "core/_coty_dialog.html",
+        include_str!("../templates/core/_coty_dialog.html"),
+    ),
+    (
         "core/_standings_controls.html",
         include_str!("../templates/core/_standings_controls.html"),
     ),
@@ -786,6 +790,10 @@ static TEMPLATES: LazyLock<Result<Environment<'static>, minijinja::Error>> = Laz
             .replace('>', r"\u003E")
             .replace('&', r"\u0026")
     };
+    // Leave this as plain text so HTML autoescaping also protects attribute quotes.
+    environment.add_filter("json_attr", move |value: minijinja::Value| {
+        html_json(&value)
+    });
     environment.add_filter("html_json", move |value: minijinja::Value| {
         minijinja::Value::from_safe_string(html_json(&value))
     });
@@ -1112,10 +1120,12 @@ pub(crate) async fn show(
     let path = uri.path();
     let season = requested_season(raw_query, state.current_season);
     let is_home = path == "/";
+    let using_online_quals = standings::using_online_quals(season);
     let default: &'static str = match query.get("default").map(|value| value.as_ref()) {
         Some("soty") => "soty",
         Some("coty") => "coty",
         Some("noty") if is_home => "noty",
+        Some("online_quals") if is_home && using_online_quals => "online_quals",
         _ => "toty",
     };
     let live_sources = if is_home
@@ -1159,6 +1169,11 @@ pub(crate) async fn show(
         } else {
             None
         };
+        let school_abbreviations = if is_home || path == "/standings/replay/" {
+            standings::school_abbreviations(&state.pool).await
+        } else {
+            Vec::new()
+        };
         let rows = |key| {
             home.as_ref()
                 .and_then(|boards| boards.iter().find(|(name, _)| *name == key))
@@ -1188,10 +1203,11 @@ pub(crate) async fn show(
             replay_api_url => format!("/api/standings/replay/?season={season}"),
             live_sources,
             live_season => state.current_season.to_string(),
+            school_abbreviations,
             render_noty => season <= 2020,
-            using_online_quals => matches!(season, 2020 | 2021),
+            using_online_quals,
             online_qual_bar => 10,
-            online_seasons => matches!(season, 2020 | 2021).then_some([("2021", "2021-22"), ("2020", "2020-21")]),
+            online_seasons => using_online_quals.then_some([("2021", "2021-22"), ("2020", "2020-21")]),
             toty => rows("toty"),
             soty => rows("soty"),
             coty => rows("coty"),

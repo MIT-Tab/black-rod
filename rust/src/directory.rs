@@ -1600,7 +1600,13 @@ pub(crate) async fn page(
     } else {
         Vec::new()
     };
+    let school_abbreviations = if matches!(kind, Kind::Standing(_)) {
+        crate::standings::school_abbreviations(&state.pool).await
+    } else {
+        Vec::new()
+    };
     let page_values = context! {
+        school_abbreviations,
         messages, fields, season_filters, title => kind.title(), buttons, rows, columns, pagination,
         random_url => is_media.then(|| format!("{}random", uri.path())),
         clear_url => is_motion.then_some("/core/motions/"),

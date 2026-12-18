@@ -1,11 +1,13 @@
 {% extends "site_admin/base_site.html" %}
 {% block extrastyle %}
     {{ super() }}<link rel="stylesheet" href="/static/admin/css/changelists.css">
+    <link rel="stylesheet" href="/static/css/mobile-tables.css">
     {% if edit_speakers %}<link rel="stylesheet" href="/static/admin/css/forms.css">{% endif %}
     {% if actions or edit_speakers %}<script src="/admin/jsi18n/"></script>{% endif %}
     {% for medium,asset in css %}<link href="/static/{{ asset }}" media="{{ medium }}" rel="stylesheet">{% endfor %}
 {% endblock %}
 {% block extrahead %}
+    <script defer src="/static/js/mobile_tables.js"></script>
     {{ super() }}
     {% for asset in js %}<script src="/static/{{ asset }}"></script>{% endfor %}
     <script src="/static/admin/js/filters.js" defer></script>

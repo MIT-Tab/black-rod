@@ -19,6 +19,8 @@ use crate::{
     schools::{DEBATER_COLUMNS, Debater, School},
 };
 
+pub(crate) mod coty;
+
 const GENERATION: &str = ":1:black-rod:rust:standings-generation:v1";
 
 pub(crate) async fn generation(state: &AppState) -> Option<uuid::Uuid> {
@@ -140,6 +142,23 @@ struct Standing {
     markers: Vec<Marker>,
     #[serde(flatten)]
     entity: Value,
+}
+
+// The same school can appear in team, school and tournament labels. Send the
+// small list of public abbreviations once, keeping API and score data intact.
+pub(crate) async fn school_abbreviations(pool: &AnyPool) -> Vec<(String, String)> {
+    sqlx::query_as(
+        "SELECT name, short_name FROM core_school
+         WHERE NOT temporary AND NOT synthetic AND TRIM(short_name) <> ''
+           AND LENGTH(short_name) < LENGTH(name)
+         ORDER BY LENGTH(name) DESC, name, id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap_or_else(|error| {
+        eprintln!("Could not load school abbreviations: {error}");
+        Vec::new()
+    })
 }
 
 pub(crate) type Boards = Vec<(&'static str, Vec<Value>)>;
@@ -411,11 +430,19 @@ impl Board {
         } else {
             HashMap::new()
         };
-        let breakdowns = if matches!(self, Self::Schools) {
+        let mut breakdowns = if matches!(self, Self::Schools) {
             coty_breakdowns(pool, season, origin, None, view != View::Home).await?
         } else {
             HashMap::new()
         };
+        if view == View::Home && !breakdowns.is_empty() {
+            let mut sources = coty::sources(pool, season).await?;
+            for entry in breakdowns.values_mut().flatten() {
+                if let Some(id) = entry["debater"]["id"].as_i64() {
+                    entry["sources"] = Value::Array(sources.remove(&id).unwrap_or_default());
+                }
+            }
+        }
         let mut result = Vec::with_capacity(rows.len());
         for row in rows {
             let points: f64 = row.try_get("points")?;
@@ -502,7 +529,7 @@ impl Board {
 fn render_noty(season: i32) -> bool {
     season <= 2020
 }
-fn using_online_quals(season: i32) -> bool {
+pub(crate) fn using_online_quals(season: i32) -> bool {
     matches!(season, 2020 | 2021)
 }
 
