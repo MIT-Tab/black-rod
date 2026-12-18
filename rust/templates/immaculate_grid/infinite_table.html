@@ -1,12 +1,16 @@
-<div class="immaculate-rankings-scroll mt-4" role="region" aria-labelledby="leaders-infinite" tabindex="0">
+<div class="ranking-heading">
+    <h2 class="h5 mb-0" id="leaders-infinite">Top 10 completed grids</h2>
+    <a href="{% url 'core:immaculate_grid_infinite' %}">Play Infinite</a>
+</div>
+<div class="immaculate-rankings-scroll infinite-rankings" role="region" aria-labelledby="leaders-infinite" tabindex="0">
     <table class="table immaculate-rankings-table mb-0">
-        <caption id="leaders-infinite">Infinite mode top 10 · Completed grids</caption>
+        <caption class="sr-only">Infinite mode top 10</caption>
         <thead class="thead-light">
             <tr>
                 <th scope="col">Rank</th>
                 <th scope="col" class="immaculate-ranking-player">Player</th>
                 <th scope="col" class="text-right">Score</th>
-                <th scope="col">Completed</th>
+                <th scope="col" class="ranking-date">Completed</th>
                 <th scope="col" class="text-right">Guesses</th>
             </tr>
         </thead>
@@ -17,9 +21,10 @@
                     <th scope="row" class="immaculate-ranking-player">
                         <a href="{% url 'core:immaculate_grid_infinite_result' entry.share_key %}">{{ entry.name }}</a>
                         {% if entry.is_viewer %}<span class="font-weight-normal">(you)</span>{% endif %}
+                        <time class="d-sm-none" datetime="{{ entry.day|date:'Y-m-d' }}"><span class="sr-only">Completed </span>{{ entry.day|date:"M j, Y" }}</time>
                     </th>
                     <td class="text-right font-weight-bold">{{ entry.score }}</td>
-                    <td>{{ entry.day|date:"M j, Y" }}</td>
+                    <td class="ranking-date"><time datetime="{{ entry.day|date:'Y-m-d' }}">{{ entry.day|date:"M j, Y" }}</time></td>
                     <td class="text-right">{{ entry.attempts }}</td>
                 </tr>
             {% empty %}

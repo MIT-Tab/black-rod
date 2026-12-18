@@ -390,7 +390,18 @@ const PUBLIC: &[(&str, &str)] = &[
 
 const STAFF: &[(&str, &str)] = &[
     ("/immaculate-grid/", ".immaculate-grid"),
-    ("/immaculate-grid/leaderboard/", ".immaculate-grid"),
+    (
+        "/immaculate-grid/leaderboard/",
+        ".ranking-periods a[href='#leaders-today'][aria-current]",
+    ),
+    (
+        "/immaculate-grid/leaderboard/#leaders-infinite",
+        ".ranking-modes a[href='#leaders-infinite'][aria-current]",
+    ),
+    (
+        "/immaculate-grid/leaderboard/#duel-points",
+        ".ranking-periods a[href='#duel-points'][aria-current]",
+    ),
     ("/DOTY", "caption"),
     ("/core/admin-tools/", ".card"),
     ("/core/admin/scheduling/", ".card"),
