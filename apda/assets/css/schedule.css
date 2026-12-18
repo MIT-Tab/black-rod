@@ -5,8 +5,8 @@
   --cut: var(--ui-control-border);
   --sub: var(--muted-ink);
   color: var(--text);
-  width: min(100%, 68rem);
-  margin: 2rem auto;
+  width: min(94%, 1020px);
+  margin: 38px auto;
 }
 #schedule [hidden] {
   display: none !important;
@@ -74,6 +74,7 @@
   justify-content: space-between;
 }
 #schedule header {
+  padding-bottom: 18px;
   align-items: baseline;
 }
 #schedule h1 {
@@ -122,7 +123,7 @@
 }
 #schedule .dates td,
 #schedule .dates th {
-  padding: 0.625rem 0.875rem;
+  padding: 13px 18px;
   text-align: left;
   vertical-align: middle;
   font-weight: 400;

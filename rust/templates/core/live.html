@@ -4,13 +4,12 @@
 {% block title %}Live APDA Standings{% endblock title %}
 
 {% block content %}
+    <div class="text-right mx-lg-5 mt-3 mb-n2">
+        <a class="btn btn-outline-primary" href="{% url 'core:index' %}">Official standings</a>
+    </div>
     <script type="application/json" id="school-abbreviations">{{ school_abbreviations|html_json }}</script>
-    <main class="standings-page">
-        <header class="results-heading">
-            <h1>Live standings</h1>
-            <a href="{% url 'core:index' %}">Official standings</a>
-        </header>
-        <p class="text-muted mb-3" role="note">
+    <div class="standings-page">
+        <p class="small text-muted mb-3" role="note">
             Results highlighted in yellow are live and have not been reviewed by a human.
         </p>
         <ul class="nav nav-fill standings-tabs" id="oty_pills" role="tablist" aria-label="Standings">
@@ -209,6 +208,6 @@
                     </div>
                 {% endif %}
             </div>
-    </main>
+    </div>
 {% include "core/_coty_dialog.html" %}
 {% endblock content %}

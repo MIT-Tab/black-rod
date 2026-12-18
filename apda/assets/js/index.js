@@ -105,7 +105,7 @@ function initCreateDebaterWidget() {
 // The tag picker creates its own search input beside the labeled select.
 document.addEventListener("dal-element-initialized", ({ detail }) => {
   const field = detail.element;
-  if (!field.matches(".directory-filters select[multiple]")) return;
+  if (!field.matches(".directory select[multiple]")) return;
   const input = field.nextElementSibling?.querySelector(
     ".select2-search__field",
   );
@@ -122,17 +122,6 @@ function initPageModules() {
   if (leaderboard) initLeaderboard(leaderboard);
   initCreateDebaterWidget();
   initStandings();
-
-  // Let phone users reach the first result without scrolling through the form.
-  const filters = document.querySelector(".directory-filters");
-  if (filters) {
-    const wide = window.matchMedia("(min-width: 992px)");
-    filters.open = wide.matches;
-    wide.addEventListener("change", () => {
-      if (!filters.contains(document.activeElement))
-        filters.open = wide.matches;
-    });
-  }
 
   const teamsInput = document.getElementById("teams");
   if (teamsInput) {

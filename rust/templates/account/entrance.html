@@ -3,11 +3,11 @@
     {% if errors[key] %}<ul class="errorlist{% if key == '__all__' %} nonfield{% endif %}">{% for problem in errors[key] %}<li>{{ problem }}</li>{% endfor %}</ul>{% endif %}
 {% endmacro %}
 {% macro password_policy() %}<ul><li>Your password can’t be too similar to your other personal information.</li><li>Your password must contain at least 8 characters.</li><li>Your password can’t be a commonly used password.</li><li>Your password can’t be entirely numeric.</li></ul>{% endmacro %}
-{% block account_content %}
+{% block content %}
 <h1>{{ title }}</h1>
 {% if kind in ["signup","login"] %}
-    {% if kind == "signup" %}<p>Already have an account? <a href="/accounts/login/{{ next_query }}">Sign in</a>.</p>
-    {% else %}<p>New to APDA Results? <a href="/accounts/signup/{{ next_query }}">Create an account</a>.</p>{% endif %}
+    {% if kind == "signup" %}<p>Already have an account? Then please <a href="/accounts/login/{{ next_query }}">sign in</a>.</p>
+    {% else %}<p>If you have not created an account yet, then please <a href="/accounts/signup/{{ next_query }}">sign up</a> first.</p>{% endif %}
     <form method="post" action="/accounts/{{ kind }}/">
         <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">
         {{ errors_at("__all__") }}
@@ -39,12 +39,14 @@
                 <input type="password" name="password" placeholder="Password" autocomplete="current-password" required aria-describedby="id_password_helptext" id="id_password"{% if errors.password %} aria-invalid="true"{% endif %}>
                 <span class="helptext" id="id_password_helptext"><a href="/accounts/password/reset/">Forgot your password?</a></span>
             </p>
-            <p><input type="checkbox" name="remember" id="id_remember"{% if remember %} checked{% endif %}> <label for="id_remember">Remember me</label></p>
+            <p><label for="id_remember">Remember Me:</label> <input type="checkbox" name="remember" id="id_remember"{% if remember %} checked{% endif %}></p>
         {% endif %}
         {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
-        <button type="submit" class="btn btn-primary">{{ title }}</button>
+        <button type="submit">{{ title }}</button>
     </form>
-    <a class="btn btn-outline-primary mt-3" href="/accounts/apdaonline/login/?process=login{{ provider_query }}">Continue with APDAOnline</a>
+    <hr>
+    <h2>Or use a third-party</h2>
+    <ul><li><a title="APDAOnline" href="/accounts/apdaonline/login/?process=login{{ provider_query }}">APDAOnline</a></li></ul>
 {% elif kind == "logout" %}
     <p>Are you sure you want to sign out?</p>
     <form method="post" action="/accounts/logout/">
@@ -59,6 +61,6 @@
 {% elif kind == "social-error" %}
     <p>An error occurred while attempting to login via your third-party account.</p>
 {% elif kind == "social-cancelled" %}
-    <p>You decided to cancel logging in to our site using one of your existing accounts. If this was a mistake, please proceed to <a href="/accounts/login/">Sign in</a>.</p>
+    <p>You decided to cancel logging in to our site using one of your existing accounts. If this was a mistake, please proceed to <a href="/accounts/login/">sign in</a>.</p>
 {% endif %}
 {% endblock %}

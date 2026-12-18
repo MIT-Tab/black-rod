@@ -95,7 +95,7 @@ pub(super) async fn exercise_profile_serialization(pool: &AnyPool) {
     let (status, _, html) = support::send(&app, "GET", &path, &[], "").await;
     assert_eq!(status, StatusCode::OK);
     let page = Html::parse_document(&html);
-    let headings = Selector::parse(".record-info h1").unwrap();
+    let headings = Selector::parse("h5.card-title").unwrap();
     assert!(
         page.select(&headings)
             .any(|heading| heading.text().collect::<String>().trim() == "Morgan Li"),
@@ -906,7 +906,7 @@ async fn reindex_and_profile_mutations_refresh_search_in_both_workers() {
     let writer = support::state(pool.clone()).with_release_root(directory.path());
     let reader = support::state(peer).with_release_root(directory.path());
     let workers = [black_rod::app(writer.clone()), black_rod::app(reader)];
-    let matches = Selector::parse("tbody td:first-child > a").unwrap();
+    let matches = Selector::parse("tbody td > a:first-child").unwrap();
     let search = async |app: &axum::Router| {
         let (status, _, body) = support::send(app, "GET", "/search/?q=Indexrefresh", &[], "").await;
         assert_eq!(status, StatusCode::OK);
