@@ -36,14 +36,7 @@
     // Measure the original layout together, including newly opened tabs and dialogs.
     const widths = new WeakMap();
     const labelled = new WeakSet();
-    const observer = new ResizeObserver((entries) => {
-      const changed = entries.filter(({ target, contentRect }) => {
-        const previous = widths.get(target);
-        widths.set(target, contentRect.width);
-        return previous !== contentRect.width;
-      });
-      if (!changed.length) return;
-      const parents = new Set(changed.map(({ target }) => target));
+    function fitTables(parents) {
       const affected = tables.filter((table) =>
         parents.has(table.parentElement),
       );
@@ -64,7 +57,21 @@
         }
         table.classList.add("stacked-table");
       });
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const changed = entries.filter(({ target, contentRect }) => {
+        const previous = widths.get(target);
+        widths.set(target, contentRect.width);
+        return previous !== contentRect.width;
+      });
+      if (!changed.length) return;
+      const parents = new Set(changed.map(({ target }) => target));
+      // Reflowing rows changes the observed container's height. Let the
+      // current batch of resize notifications finish before changing it.
+      requestAnimationFrame(() => fitTables(parents));
     });
+
     function observeTables() {
       observer.disconnect();
       tables.forEach((table) => {

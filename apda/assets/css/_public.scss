@@ -1,0 +1,80 @@
+// Use the standings palette within the existing panels and column layout.
+:is(.directory, .record, .search-results, .statistics-page, .elo-dashboard) .table {
+  > :is(thead, tbody, tfoot) > tr > :is(th, td) { border: 0; }
+  > thead th { font-weight: 700; }
+  > tbody > tr:nth-child(even):not(.shaded) { background: var(--ui-stripe); }
+  &.table-striped > tbody > tr:nth-child(odd) { background: transparent; }
+  > tbody > tr:hover > td { background: var(--surface-hover); }
+  &.stacked-table > tbody > tr { border: 0; }
+
+  &.stacked-table thead:has(a) tr {
+    background: var(--surface-hover);
+    padding: 0.2rem 0.625rem;
+  }
+}
+
+.record {
+  .nav { font-size: 1.0625rem; }
+  .card-title + hr { clear: both; }
+  .recorded-rounds .table > tbody > tr:not(.shaded) { background: transparent; }
+  .recorded-rounds .shaded {
+    background: var(--surface-hover);
+    color: var(--heading);
+    td:first-child { font-weight: 600; }
+  }
+}
+
+.directory {
+  .select2-container--default .select2-selection--multiple {
+    border-radius: var(--ui-radius);
+    border-color: var(--ui-control-border);
+  }
+  th a { display: block; }
+}
+
+.account-content {
+  overflow-wrap: anywhere;
+  input:not([type="checkbox"], [type="radio"], [type="hidden"]), select {
+    max-width: 100%;
+    padding: 0.375rem 0.65rem;
+    border: 1px solid var(--ui-control-border);
+    border-radius: var(--ui-radius);
+    background: var(--surface);
+  }
+  input::placeholder { color: var(--muted-ink); }
+  .errorlist { color: #a32535; }
+  [data-theme="dark"] & .errorlist { color: #ffabb0; }
+}
+
+@media (min-width: 992px) {
+  .recorded-rounds .shaded td:is(:nth-child(2), :nth-child(3)) { white-space: nowrap; }
+}
+
+// Give text more room before a wide table needs to scroll or wrap.
+@media (max-width: 1399.98px) {
+  .record .table:not(.stacked-table),
+  .directory .table-responsive:not(.standings-scroll) .table:not(.stacked-table) {
+    font-size: 0.9375rem;
+    th, td { padding-inline: 0.3125rem; }
+  }
+}
+
+@media (max-width: 991.98px) {
+  .record { --gutter: 0px; }
+  .record .nav { gap: 0.25rem 0.875rem; }
+  .directory .table-responsive:not(.standings-scroll) .table:not(.stacked-table) {
+    th, td { padding-inline: 0.25rem; }
+  }
+}
+
+@media (max-width: 374.98px) {
+  .directory .card-body:has(.table-container) { padding-inline: 0.375rem; }
+}
+
+@media (max-width: 359.98px) {
+  .container-fluid:has(> .directory) { padding-inline: 0.375rem; }
+  .directory .table-responsive:not(.standings-scroll) .table:not(.stacked-table) {
+    font-size: 0.875rem;
+    th, td { padding-inline: 0.1875rem; }
+  }
+}

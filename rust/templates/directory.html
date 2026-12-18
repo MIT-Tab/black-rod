@@ -36,10 +36,10 @@
                         {% endfor %}
                         {% if season_filters %}
                             <div id="div_id_season_filter" class="form-group">
-                                <label class="">Season Filter</label>
+                                <label for="id_{{ season_filters[0].name }}">Season Filter</label>
                                 <div>
                                     {% for field in season_filters %}
-                                        <select name="{{ field.name }}" class="form-control select" id="id_{{ field.name }}">
+                                        <select name="{{ field.name }}" class="form-control select" id="id_{{ field.name }}"{% if not loop.first %} aria-label="Season"{% endif %}>
                                             {% for value, label in field.options %}<option value="{{ value }}"{% if field.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
                                         </select>
                                     {% endfor %}
@@ -47,8 +47,8 @@
                             </div>
                         {% endif %}
                         <div class="d-flex flex-wrap align-items-center">
-                            <input type="submit" class="btn btn-info" value="Search">
-                            {% if random_url %}<button type="submit" class="btn btn-secondary ml-2" formaction="{{ random_url }}">Random</button>{% endif %}
+                            <input type="submit" class="btn btn-primary" value="Search">
+                            {% if random_url %}<button type="submit" class="btn btn-outline-primary ml-2" formaction="{{ random_url }}">Random</button>{% endif %}
                             {% if clear_url %}<a class="btn btn-outline-secondary ml-2" href="{{ clear_url }}">Clear</a>{% endif %}
                         </div>
                     </form>
@@ -92,13 +92,13 @@
                         {% if pagination %}
                             <nav aria-label="Table navigation">
                                 <ul class="pagination justify-content-left">
-                                    {% if previous %}<li class="previous page-item"><a href="{{ previous }}" class="page-link"><span aria-hidden="true">&laquo;</span></a></li>{% endif %}
+                                    {% if previous %}<li class="previous page-item"><a href="{{ previous }}" class="page-link" aria-label="Previous page"><span aria-hidden="true">&laquo;</span></a></li>{% endif %}
                                     {% for page in pagination %}
                                         <li class="page-item{% if page.active %} active{% endif %}">
-                                            <a class="page-link"{% if page.url %} href="{{ page.url }}"{% endif %}>{{ page.label }}</a>
+                                            <a class="page-link"{% if page.active %} aria-current="page"{% endif %}{% if page.url %} href="{{ page.url }}"{% endif %}>{{ page.label }}</a>
                                         </li>
                                     {% endfor %}
-                                    {% if next %}<li class="next page-item"><a href="{{ next }}" class="page-link"><span aria-hidden="true">&raquo;</span></a></li>{% endif %}
+                                    {% if next %}<li class="next page-item"><a href="{{ next }}" class="page-link" aria-label="Next page"><span aria-hidden="true">&raquo;</span></a></li>{% endif %}
                                 </ul>
                             </nav>
                         {% endif %}

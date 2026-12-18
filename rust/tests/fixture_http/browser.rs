@@ -383,7 +383,11 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                         const table = document.querySelector('.table-container table');
                         const container = table.parentElement;
                         const cells = [...table.tBodies[0].rows[0].cells];
+                        const search = document.querySelector('.directory form input[type=submit]');
                         done({
+                            searchAbove: !!search.offsetWidth &&
+                                search.getBoundingClientRect().bottom <= table.getBoundingClientRect().top,
+                            sourceSans: getComputedStyle(table).fontFamily.includes('Source Sans 3'),
                             fits: container.scrollWidth <= container.clientWidth + 1,
                             labels: cells.every(cell => cell.dataset.column && cell.offsetWidth),
                             sortable: !!table.querySelector('thead a').offsetWidth,
@@ -396,7 +400,10 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         .await;
     assert_eq!(
         directory,
-        json!({"fits":true, "labels":true, "sortable":true, "linked":true})
+        json!({
+            "searchAbove":true, "sourceSans":true, "fits":true,
+            "labels":true, "sortable":true, "linked":true
+        })
     );
     server.abort();
 }

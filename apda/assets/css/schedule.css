@@ -1,40 +1,12 @@
-body:has(#schedule) {
-  background: #fff;
-}
 #schedule {
-  --roman: Gelasio, Georgia, serif;
-  --link: #1f4799;
-  --heading: #182b55;
-  --notice: #f0f3f9;
-  --back: white;
-  --text: #212735;
-  --cut: #a2b0c4;
-  --line: #d3d9e2;
-  --sub: #4d5867;
+  --notice: var(--surface-hover);
+  --back: var(--page-background);
+  --text: var(--ink);
+  --cut: var(--ui-control-border);
+  --sub: var(--muted-ink);
   color: var(--text);
-  font: 16px/1.4 var(--roman);
   width: min(94%, 1020px);
   margin: 38px auto;
-}
-:is([data-theme="dark"], [data-darkmode="dark"]) body:has(#schedule) {
-  background: #090909;
-}
-:is([data-theme="dark"], [data-darkmode="dark"]) #schedule {
-  --link: #a9ceff;
-  --text: #e9e9e8;
-  --heading: #f5f3ed;
-  --notice: #191919;
-  --back: #090909;
-  --line: #414141;
-  --sub: #bdbdbd;
-  --cut: #858585;
-  color-scheme: dark;
-}
-:is([data-theme="dark"], [data-darkmode="dark"]) #schedule .dates tbody tr {
-  background: var(--back);
-}
-:is([data-theme="dark"], [data-darkmode="dark"]) #schedule .dates tbody tr:hover {
-  background: var(--notice);
 }
 #schedule [hidden] {
   display: none !important;
@@ -102,14 +74,12 @@ body:has(#schedule) {
   justify-content: space-between;
 }
 #schedule header {
-  border-bottom: 1px solid var(--cut);
   padding-bottom: 18px;
   align-items: baseline;
 }
 #schedule h1 {
   color: var(--heading);
-  font: 400 40px/1.1 var(--roman);
-  letter-spacing: -0.025em;
+  font-size: 2rem;
   margin: 0;
 }
 #schedule nav {
@@ -143,8 +113,7 @@ body:has(#schedule) {
   width: 100%;
   table-layout: fixed;
   color: var(--text);
-  font: 16px/1.36 var(--roman);
-  border: 1px solid var(--line);
+  line-height: 1.36;
 }
 #schedule .dates .when {
   width: 22%;
@@ -157,7 +126,6 @@ body:has(#schedule) {
   padding: 13px 18px;
   text-align: left;
   vertical-align: middle;
-  border: 1px solid var(--line);
   font-weight: 400;
 }
 #schedule .dates thead th {
@@ -165,7 +133,6 @@ body:has(#schedule) {
   font-weight: bold;
   background: var(--notice);
   color: var(--heading);
-  border-block: 1px solid var(--cut);
   padding-block: 9px;
 }
 #schedule .dates tbody td {
@@ -182,8 +149,14 @@ body:has(#schedule) {
   color: var(--sub);
   font-size: 14px;
 }
+#schedule .dates tbody tr:nth-child(even of :not([hidden])) {
+  background: var(--ui-stripe);
+}
 #schedule .dates tbody tr:hover {
-  background: color-mix(in srgb, var(--notice) 58%, transparent);
+  background: var(--notice);
+}
+#schedule .dates a:not(:hover) {
+  text-decoration: none;
 }
 #noevents {
   margin-block: 20px;
@@ -191,7 +164,7 @@ body:has(#schedule) {
 }
 #schedule .season-title {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 14px;
 }
 #schedule #seasons {
@@ -203,9 +176,11 @@ body:has(#schedule) {
   align-items: center;
   min-height: 38px;
   cursor: pointer;
-  font: 400 23px/1.2 var(--roman);
-  letter-spacing: -0.018em;
-  color: var(--link);
+  font-size: 1rem;
+  background: var(--nav-background);
+  color: white;
+  border-radius: var(--ui-radius);
+  padding: 0.4rem 0.75rem;
   gap: 10px;
 }
 #schedule #seasons summary::-webkit-details-marker {
@@ -307,9 +282,6 @@ body:has(#schedule) {
   }
   #schedule h1 {
     font-size: 29px;
-  }
-  #schedule #seasons summary {
-    font-size: 21px;
   }
   #schedule .filters {
     padding-block: 15px;

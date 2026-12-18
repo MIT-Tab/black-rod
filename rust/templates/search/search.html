@@ -1,6 +1,6 @@
 {% extends "base/base.html" %}
 {% block content %}
-    <div class="card mt-5 mb-5 mr-2 ml-2">
+    <div class="search-results card mt-5 mb-5 mr-2 ml-2">
         <div class="card-body">
             <h5 class="card-title">Search Results</h5>
             <table class="table table-bordered table-striped table-hover">
@@ -29,7 +29,7 @@
                         {% if page.has_previous %}
                             <li class="previous page-item">
                                 <a href="?q={{ query }}&page={{ page.previous_page_number }}"
-                                   class="page-link">
+                                   class="page-link" aria-label="Previous page">
                                     <span aria-hidden="true">&laquo;</span>
                                 </a>
                             </li>
@@ -37,7 +37,7 @@
                         {% if page.has_next %}
                             <li class="next page-item">
                                 <a href="?q={{ query }}&page={{ page.next_page_number }}"
-                                   class="page-link">
+                                   class="page-link" aria-label="Next page">
                                     <span aria-hidden="true">&raquo;</span>
                                 </a>
                             </li>
