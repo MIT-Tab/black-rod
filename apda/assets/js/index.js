@@ -7,6 +7,7 @@ import "../css/dark-mode.scss";
 
 import initHoverPrefetch from "./prefetch";
 import initLeaderboard from "./grid_leaderboard";
+import initStandings from "./standings";
 
 function getCookie(name) {
   let cookieValue = null;
@@ -105,6 +106,7 @@ function initPageModules() {
   const leaderboard = document.querySelector(".immaculate-leaderboard");
   if (leaderboard) initLeaderboard(leaderboard);
   initCreateDebaterWidget();
+  initStandings();
 
   const teamsInput = document.getElementById("teams");
   if (teamsInput) {

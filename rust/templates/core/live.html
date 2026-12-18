@@ -7,31 +7,28 @@
     <div class="text-right mx-lg-5 mt-3 mb-n2">
         <a class="btn btn-outline-primary" href="{% url 'core:index' %}">Official standings</a>
     </div>
-    <div class="card m-lg-5 mt-2 m-1">
-        <div class="card-body">
-            <p class="small text-muted mb-3" role="note">
-                Results highlighted in yellow are live and have not been reviewed by a human.
-            </p>
-            <h5 class="card-title text-white">
-                <ul class="nav nav-pills nav-fill standings-tabs" id="oty_pills" role="tablist">
-                    <li class="nav-item pr-2">
-                        <a class="nav-link active" id="toty_button" data-ui-tab href="#toty">Team of the Year</a>
-                    </li>
-                    <li class="nav-item pr-2">
-                        <a class="nav-link" id="soty_button" data-ui-tab href="#soty">Speaker of the Year</a>
-                    </li>
-                    {% if boards.noty %}
-                        <li class="nav-item pr-2">
-                            <a class="nav-link" id="noty_button" data-ui-tab href="#noty">Novice of the Year</a>
-                        </li>
-                    {% endif %}
-                    <li class="nav-item pr-2">
-                        <a class="nav-link" id="coty_button" data-ui-tab href="#coty">Club of the Year</a>
-                    </li>
-                </ul>
-            </h5>
+    <div class="standings-page">
+        <p class="small text-muted mb-3" role="note">
+            Results highlighted in yellow are live and have not been reviewed by a human.
+        </p>
+        <ul class="nav nav-fill standings-tabs" id="oty_pills" role="tablist" aria-label="Standings">
+            <li class="nav-item">
+                <a class="nav-link active" id="toty_button" data-ui-tab href="#toty">Team of the Year</a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" id="soty_button" data-ui-tab href="#soty">Speaker of the Year</a>
+            </li>
+            {% if boards.noty %}
+                <li class="nav-item">
+                    <a class="nav-link" id="noty_button" data-ui-tab href="#noty">Novice of the Year</a>
+                </li>
+            {% endif %}
+            <li class="nav-item">
+                <a class="nav-link" id="coty_button" data-ui-tab href="#coty">Club of the Year</a>
+            </li>
+        </ul>
 
-            <div class="tab-content" id="results">
+        <div class="tab-content" id="results">
                 <div class="tab-pane fade active show" id="toty" role="tabpanel">
                     <div class="table-responsive standings-scroll">
                         <table class="table table-hover">
@@ -116,9 +113,7 @@
                 </div>
 
                 <div class="tab-pane fade" id="coty" role="tabpanel">
-                    <h5>
-                        <a class="btn btn-primary float-left nav-link mb-3" href="" id="expandAll">Expand / Collapse All</a>
-                    </h5>
+                    <button type="button" id="expandAll" class="mb-2">Expand / Collapse All</button>
                     <div class="table-responsive standings-scroll">
                         <table class="table table-hover">
                             <thead>
@@ -211,6 +206,5 @@
                     </div>
                 {% endif %}
             </div>
-        </div>
     </div>
 {% endblock content %}

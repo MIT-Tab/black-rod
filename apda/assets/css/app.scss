@@ -5,6 +5,7 @@
 @use "ui/overlays";
 @use "ui/utilities";
 @use "mobile-results";
+@use "standings";
 
 .table>tbody>tr>td {
     vertical-align: middle;
@@ -55,11 +56,6 @@ nav.navbar {
 
 .shaded {
     background-color: rgba(0, 0, 0, 0.05);
-}
-
-.replay-tabs {
-    gap: 0.5rem;
-    margin-bottom: 0.75rem;
 }
 
 .replay-panel {
@@ -200,60 +196,6 @@ nav.navbar {
     margin-bottom: 0.5rem;
 }
 
-.standings-controls {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 0.5rem;
-}
-
-.standings-season-controls {
-    display: flex;
-    gap: 0.5rem;
-    margin-left: auto;
-    max-width: 100%;
-    font-size: 1rem;
-    font-weight: 600;
-    line-height: 1.25;
-}
-
-.standings-season-controls .watch-replay-btn,
-.standings-season-controls .dropdown-toggle {
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    padding: calc(0.5rem - 1px) 0.85rem;
-    border: 1px solid transparent;
-    font-size: inherit;
-    font-weight: inherit;
-    line-height: inherit;
-}
-
-.standings-season-controls .watch-replay-btn {
-    border-color: currentColor;
-    background: color-mix(in srgb, var(--ui-accent) 8%, transparent);
-}
-
-.standings-season-controls .watch-replay-btn:hover {
-    background: #045fb0;
-    color: white;
-}
-
-.standings-season-controls .dropdown {
-    flex-shrink: 0;
-}
-
-@media (min-width: 576px) {
-    .standings-controls {
-        flex-direction: row;
-        align-items: center;
-    }
-
-    .standings-controls > #expandAll {
-        order: -1;
-    }
-}
-
 .replay-coty-row-collapsed {
     display: none;
 }
@@ -368,26 +310,6 @@ nav.navbar {
         > .card-body {
             padding-left: 0.35rem;
             padding-right: 0.35rem;
-        }
-    }
-}
-
-@media (max-width: 575.98px) {
-    .standings-tabs {
-        gap: 0.25rem;
-        font-size: 0.8125rem;
-
-        > .nav-item {
-            flex-basis: 30%;
-            padding-right: 0 !important;
-        }
-
-        .nav-link {
-            display: flex;
-            align-items: center;
-            justify-content: center;
-            height: 100%;
-            padding: 0.5rem 0.35rem;
         }
     }
 }

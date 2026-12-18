@@ -17,47 +17,44 @@
             <a class="alert-link" href="{% url 'core:live_standings' %}">See live standings &rarr;</a>
         </div>
     {% endif %}
-    <div class="card m-lg-5 mt-2 m-1">
-        <div class="card-body">
-            <h5 class="card-title text-white">
-                <ul class="nav nav-pills nav-fill standings-tabs" id="oty_pills" role="tablist">
-                    <li class="nav-item pr-2">
-                        <a class="nav-link {% if default == 'toty' %}active{% endif %}"
-                           id="toty_button"
-                           data-ui-tab
-                           href="#toty">Team of the Year</a>
-                    </li>
-                    <li class="nav-item pr-2">
-                        <a class="nav-link {% if default == 'soty' %}active{% endif %}"
-                           id="soty_button"
-                           data-ui-tab
-                           href="#soty">Speaker of the Year</a>
-                    </li>
-                    {% if render_noty %}
-                        <li class="nav-item pr-2">
-                            <a class="nav-link {% if default == 'noty' %}active{% endif %}"
-                               id="noty_button"
-                               data-ui-tab
-                               href="#noty">Novice of the Year</a>
-                        </li>
-                    {% endif %}
-                    <li class="nav-item pr-2">
-                        <a class="nav-link {% if default == 'coty' %}active{% endif %}"
-                           id="coty_button"
-                           data-ui-tab
-                           href="#coty">Club of the Year</a>
-                    </li>
-                    {% if using_online_quals %}
-                        <li class="nav-item pr-2">
-                            <a class="nav-link {% if default == 'online_quals' %}active{% endif %}"
-                               id="online_qual_button"
-                               data-ui-tab
-                               href="#online_quals">Online Qualifier Points</a>
-                        </li>
-                    {% endif %}
-                </ul>
-            </h5>
-            <div class="tab-content" id="results">
+    <div class="standings-page">
+        <ul class="nav nav-fill standings-tabs" id="oty_pills" role="tablist" aria-label="Standings">
+            <li class="nav-item">
+                <a class="nav-link {% if default == 'toty' %}active{% endif %}"
+                   id="toty_button"
+                   data-ui-tab
+                   href="#toty">Team of the Year</a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link {% if default == 'soty' %}active{% endif %}"
+                   id="soty_button"
+                   data-ui-tab
+                   href="#soty">Speaker of the Year</a>
+            </li>
+            {% if render_noty %}
+                <li class="nav-item">
+                    <a class="nav-link {% if default == 'noty' %}active{% endif %}"
+                       id="noty_button"
+                       data-ui-tab
+                       href="#noty">Novice of the Year</a>
+                </li>
+            {% endif %}
+            <li class="nav-item">
+                <a class="nav-link {% if default == 'coty' %}active{% endif %}"
+                   id="coty_button"
+                   data-ui-tab
+                   href="#coty">Club of the Year</a>
+            </li>
+            {% if using_online_quals %}
+                <li class="nav-item">
+                    <a class="nav-link {% if default == 'online_quals' %}active{% endif %}"
+                       id="online_qual_button"
+                       data-ui-tab
+                       href="#online_quals">Online Qualifier Points</a>
+                </li>
+            {% endif %}
+        </ul>
+        <div class="tab-content" id="results">
                 <div class="tab-pane fade {% if default == 'toty' %}active show{% endif %}"
                      id="toty"
                      role="tabpanel">
@@ -92,8 +89,7 @@
                             {% for team in toty %}
                                 <tr>
                                     <td>
-                                        {% if team.tied %}T-{% endif %}
-                                        {{ team.place }}
+                                        {% if team.tied %}T-{% endif %}{{ team.place }}
                                     </td>
                                     <td>
                                         <a href="{{ team.team.get_absolute_url }}">{{ team.team.name }}</a>
@@ -152,22 +148,22 @@
                         <th scope="col">Debater</th>
                         <th scope="col">School</th>
                         <th scope="col">Points</th>
-                        <th scop="col">
+                        <th scope="col">
                             1
                         </th>
-                        <th scop="col">
+                        <th scope="col">
                             2
                         </th>
-                        <th scop="col">
+                        <th scope="col">
                             3
                         </th>
-                        <th scop="col">
+                        <th scope="col">
                             4
                         </th>
-                        <th scop="col">
+                        <th scope="col">
                             5
                         </th>
-                        <th scop="col">
+                        <th scope="col">
                             6
                         </th>
                     </thead>
@@ -175,8 +171,7 @@
                         {% for speaker in soty %}
                             <tr>
                                 <td>
-                                    {% if speaker.tied %}T-{% endif %}
-                                    {{ speaker.place }}
+                                    {% if speaker.tied %}T-{% endif %}{{ speaker.place }}
                                 </td>
                                 <td>
                                     <a href="{% url 'core:debater_detail' pk=speaker.debater.id %}">{{ speaker.debater.name }}</a>
@@ -249,8 +244,7 @@
                     <tbody>
                         <tr >
                             <td>
-                                {% if school.tied %}T-{% endif %}
-                                {{ school.place }}
+                                {% if school.tied %}T-{% endif %}{{ school.place }}
                             </td>
                             <td>
                                 <a href="{{ school.school.get_absolute_url }}?season={{ request.GET.season }}">{{ school.school.name }}</a>
@@ -320,8 +314,7 @@
             {% for speaker in noty %}
                 <tr>
                     <td>
-                        {% if speaker.tied %}T-{% endif %}
-                        {{ speaker.place }}
+                        {% if speaker.tied %}T-{% endif %}{{ speaker.place }}
                     </td>
                     <td>
                         <a href="{% url 'core:debater_detail' pk=speaker.debater.id %}">{{ speaker.debater.name }}</a>
@@ -382,23 +375,23 @@
             <th scope="col">Debater</th>
             <th scope="col">School</th>
             <th scope="col">Points</th>
-            <th scope="col">Qualled</th>
-            <th scop="col">
+            <th scope="col" aria-label="Qualified">Qual<span class="standings-wide-label">led</span></th>
+            <th scope="col">
                 1
             </th>
-            <th scop="col">
+            <th scope="col">
                 2
             </th>
-            <th scop="col">
+            <th scope="col">
                 3
             </th>
-            <th scop="col">
+            <th scope="col">
                 4
             </th>
-            <th scop="col">
+            <th scope="col">
                 5
             </th>
-            <th scop="col">
+            <th scope="col">
                 6
             </th>
         </thead>
@@ -406,8 +399,7 @@
             {% for speaker in online_quals %}
                 <tr>
                     <td>
-                        {% if speaker.tied %}T-{% endif %}
-                        {{ speaker.place }}
+                        {% if speaker.tied %}T-{% endif %}{{ speaker.place }}
                     </td>
                     <td>
                         <a href="{% url 'core:debater_detail' pk=speaker.debater.id %}">{{ speaker.debater.name }}</a>
@@ -461,7 +453,6 @@
     </table>
     </div>
 {% endcache %}
-</div>
 </div>
 </div>
 </div>

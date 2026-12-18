@@ -59,8 +59,9 @@
             <div class="card m-2">
                 <div class="card-body">
                     <h5 class="card-title">{{ title }}{% include "base/_buttons.html" %}</h5>
+                    {% set standings = request.path in ['/core/toty', '/core/soty', '/core/noty'] %}
                     <div class="table-container">
-                        <div class="table-responsive">
+                        <div class="table-responsive{% if standings %} standings-scroll{% endif %}{% if request.path == '/core/toty' %} team-standings{% endif %}">
                             <table class="table {% if striped %}table-striped{% else %}table-hover{% endif %}">
                                 <thead>
                                     <tr>
@@ -75,7 +76,12 @@
                                     {% for row in rows %}
                                         <tr class="{{ loop.cycle('even', 'odd') }}">
                                             {% for pieces in row %}
-                                                <td{% if resource_rows and loop.index in [3, 5] %} style="white-space: nowrap;"{% endif %}>{% for piece in pieces %}{% if piece.1 %}<a href="{{ piece.1 }}">{{ piece.0 }}</a>{% else %}{{ piece.0 }}{% endif %}{% if not loop.last %}{% if comma_cells %}, {% else %} and {% endif %}{% endif %}{% endfor %}</td>
+                                                {% if standings and loop.index > 4 %}
+                                                    {% set result = pieces[0][0]|split(' ', 1) %}
+                                                    <td>{{ result.0 }}{% if result.1 %} <span class="marker-name">{{ result.1 }}</span>{% endif %}</td>
+                                                {% else %}
+                                                    <td{% if resource_rows and loop.index in [3, 5] %} style="white-space: nowrap;"{% endif %}>{% for piece in pieces %}{% if piece.1 %}<a href="{{ piece.1 }}">{{ piece.0 }}</a>{% else %}{{ piece.0 }}{% endif %}{% if not loop.last %}{% if comma_cells %}, {% else %} and {% endif %}{% endif %}{% endfor %}</td>
+                                                {% endif %}
                                             {% endfor %}
                                         </tr>
                                     {% endfor %}

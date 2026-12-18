@@ -211,7 +211,8 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     mobile.visit(&format!("{base}/?season=2025")).await;
     let standings = mobile
         .evaluate(
-            r#"
+            r#"return (async () => {
+                await document.fonts.ready;
                 const table = document.querySelector('#toty .table');
                 const row = table.tBodies[0].rows[0];
                 const viewport = document.documentElement.clientWidth;
@@ -219,55 +220,75 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                     document.querySelectorAll('.standings-tabs > li'),
                     tab => tab.getBoundingClientRect().top
                 ));
-                const seasonControls = ['toty', 'soty', 'coty'].map(tab => {
+                const seasonControls = [];
+                const misfitWords = [];
+                for (const tab of ['toty', 'soty', 'coty']) {
                     document.querySelector(`#${tab}_button`).click();
                     const panel = document.getElementById(tab);
                     if (tab === 'coty') panel.querySelector('[data-ui-collapse]').click();
+                    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
                     const scroll = panel.querySelector('.standings-scroll');
+                    const board = scroll.querySelector('table');
+                    const headers = [...board.tHead.rows[0].cells];
+                    const first = board.tBodies[0].rows[0];
+                    const columns = headers.every((header, i) => {
+                        const cell = first.cells[i];
+                        return header.offsetWidth && cell && cell.offsetWidth &&
+                            getComputedStyle(cell).display === 'table-cell' &&
+                            Math.abs(header.offsetLeft - cell.offsetLeft) <= 1;
+                    });
+                    for (const link of board.querySelectorAll('tbody a')) {
+                        if (!link.getClientRects().length) continue;
+                        const cell = link.closest('td').getBoundingClientRect();
+                        const nodes = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+                        for (let text = nodes.nextNode(); text; text = nodes.nextNode()) {
+                            for (const word of text.data.matchAll(/\p{L}+/gu)) {
+                                const range = document.createRange();
+                                range.setStart(text, word.index);
+                                range.setEnd(text, word.index + word[0].length);
+                                const rects = range.getClientRects();
+                                if (rects.length !== 1 || rects[0].left < cell.left - 1 ||
+                                    rects[0].right > cell.right + 1) misfitWords.push(word[0]);
+                            }
+                        }
+                    }
                     const toolbar = panel.querySelector('.standings-controls').getBoundingClientRect();
                     const replay = panel.querySelector('.watch-replay-btn');
                     const season = panel.querySelector('[data-ui-dropdown]').getBoundingClientRect();
                     const button = replay.getBoundingClientRect();
-                    return {
+                    seasonControls.push({
+                        columns: tab === 'coty' || (columns && headers.length === (tab === 'toty' ? 9 : 10)),
                         top: season.top,
                         fits: scroll.scrollWidth <= scroll.clientWidth + 1,
                         aligned: button.top === season.top && button.height === season.height &&
                             season.right === toolbar.right && season.left - button.right === 8,
                         replayTab: new URL(replay.href).searchParams.get('default'),
-                    };
-                });
-                document.querySelector('#toty_button').click();
-                const splitWords = [];
-                for (const link of row.querySelectorAll('a')) {
-                    const text = link.firstChild;
-                    for (const word of text.textContent.matchAll(/\p{L}+/gu)) {
-                        const range = document.createRange();
-                        range.setStart(text, word.index);
-                        range.setEnd(text, word.index + word[0].length);
-                        if (range.getClientRects().length > 1) splitWords.push(word[0]);
-                    }
+                    });
                 }
+                document.querySelector('#toty_button').click();
                 return {
+                    columnsAligned: seasonControls.every(control => control.columns),
                     tabRows: tabTops.size,
                     tablesFit: seasonControls.every(control => control.fits),
                     controlsAligned: seasonControls.every(
                         control => control.aligned && control.top === seasonControls[0].top
                     ),
                     replayTabs: seasonControls.map(control => control.replayTab),
-                    splitWords,
+                    misfitWords,
                     textSize: parseFloat(getComputedStyle(row.cells[1]).fontSize),
                     pointsVisible: row.cells[3].getBoundingClientRect().right <= viewport,
                     pageOverflow: document.documentElement.scrollWidth > viewport,
                 };
-            "#,
+            })();"#,
             json!([]),
         )
         .await;
+    assert_eq!(standings["columnsAligned"], true, "{standings}");
     assert_eq!(standings["tablesFit"], true, "{standings}");
     assert_eq!(standings["tabRows"], 1, "{standings}");
     assert_eq!(standings["controlsAligned"], true, "{standings}");
     assert_eq!(standings["replayTabs"], json!(["toty", "soty", "coty"]));
-    assert_eq!(standings["splitWords"], json!([]), "{standings}");
+    assert_eq!(standings["misfitWords"], json!([]), "{standings}");
     assert_eq!(standings["pointsVisible"], true, "{standings}");
     assert_eq!(standings["pageOverflow"], false, "{standings}");
     assert!(

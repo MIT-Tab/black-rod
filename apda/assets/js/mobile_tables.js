@@ -51,7 +51,11 @@
       if (!narrow.matches) return;
       const wide = affected.filter((table) => {
         const width = widths.get(table.parentElement);
-        return width > 0 && table.offsetWidth > width + 1;
+        // A form control can overflow a cell even when the table itself fits.
+        return (
+          width > 0 &&
+          Math.max(table.offsetWidth, table.scrollWidth) > width + 1
+        );
       });
       wide.forEach((table) => {
         if (!labelled.has(table)) {
