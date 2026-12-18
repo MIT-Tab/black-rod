@@ -666,6 +666,17 @@ async fn provisional_markers_sort_with_reviewed_points_and_expose_the_school_bre
     let names = Selector::parse("#coty_1 td.short-row b").unwrap();
     let values: Vec<_> = page.select(&names).map(element_text).collect();
     assert_eq!(values, ["Fixture Albright *", "Fixture Bell *"]);
+    let sources = Selector::parse("#coty_1 td[data-coty-sources]").unwrap();
+    let cells = page.select(&sources).collect::<Vec<_>>();
+    assert_eq!(cells.len(), 2);
+    for cell in cells {
+        let events: Vec<Value> =
+            serde_json::from_str(cell.attr("data-coty-sources").unwrap()).unwrap();
+        assert!(events.iter().any(|item| item["live"] == true
+            && item["points"] == 14.0
+            && item["place"] == 1
+            && item["name"] == "Coverage Live University"));
+    }
 }
 
 #[tokio::test]

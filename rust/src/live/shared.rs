@@ -11,7 +11,7 @@ use crate::{
 const LOCK_SECONDS: u32 = 60;
 
 fn key(season: i32) -> String {
-    format!(":1:live-standings:v4:{season}")
+    format!(":1:live-standings:v5:{season}")
 }
 
 async fn active_key(cache: &Memcached, season: i32) -> Option<String> {

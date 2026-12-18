@@ -222,6 +222,11 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                 ));
                 const seasonControls = [];
                 const misfitWords = [];
+                const distortedNames = [];
+                const hosts = new Map();
+                let sharedHosts = 0;
+                let consistentHosts = true;
+                let breakdown;
                 for (const tab of ['toty', 'soty', 'coty']) {
                     document.querySelector(`#${tab}_button`).click();
                     const panel = document.getElementById(tab);
@@ -234,12 +239,15 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                     const columns = headers.every((header, i) => {
                         const cell = first.cells[i];
                         return header.offsetWidth && cell && cell.offsetWidth &&
-                            getComputedStyle(cell).display === 'table-cell' &&
-                            Math.abs(header.offsetLeft - cell.offsetLeft) <= 1;
+                            (i === 1 || i === 2 || getComputedStyle(cell).display === 'table-cell') &&
+                            Math.abs(header.getBoundingClientRect().x - cell.getBoundingClientRect().x) <= 1;
                     });
                     for (const link of board.querySelectorAll('tbody a')) {
                         if (!link.getClientRects().length) continue;
                         const cell = link.closest('td').getBoundingClientRect();
+                        for (let node = link; node && node.tagName !== 'TD'; node = node.parentElement) {
+                            if (getComputedStyle(node).transform !== 'none') distortedNames.push(link.textContent);
+                        }
                         const nodes = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
                         for (let text = nodes.nextNode(); text; text = nodes.nextNode()) {
                             for (const word of text.data.matchAll(/\p{L}+/gu)) {
@@ -252,14 +260,53 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                             }
                         }
                     }
+                    if (tab !== 'coty') {
+                        for (const rank of board.querySelectorAll('tbody td:first-child')) {
+                            if (!rank.textContent.trim().startsWith('T-')) continue;
+                            const range = document.createRange();
+                            range.selectNodeContents(rank);
+                            if (range.getClientRects().length !== 1) misfitWords.push(rank.textContent.trim());
+                        }
+                        for (const link of board.querySelectorAll('tbody td:nth-child(n+5) a')) {
+                            const label = link.textContent.trim();
+                            if (tab === 'soty' && hosts.has(link.href)) {
+                                sharedHosts++;
+                                consistentHosts &&= hosts.get(link.href) === label;
+                            }
+                            if (tab === 'toty') hosts.set(link.href, label);
+                            if (/pro[- ]?ams?$/i.test(label)) consistentHosts = false;
+                        }
+                    } else {
+                        const trigger = panel.querySelector('tbody.show [data-coty-sources] a');
+                        trigger.focus();
+                        trigger.click();
+                        const popup = document.querySelector('#coty-dialog');
+                        const scores = [...popup.querySelectorAll('tbody tr')].map(tr => Number(tr.cells[2].textContent));
+                        breakdown = {
+                            open: popup.open && popup.querySelector('#coty-name').textContent === trigger.textContent,
+                            profile: popup.querySelector('.coty-profile').href === trigger.href,
+                            ranked: scores.length > 1 && scores.every((score, i) => !i || scores[i-1] >= score),
+                            total: popup.querySelector('.coty-total td').textContent,
+                            counted: popup.querySelector('.coty-counted td').textContent,
+                            bonus: popup.querySelector('.coty-bonus td').textContent,
+                            autoQual: !!popup.querySelector('.coty-quals li a[href*="/core/tournaments/"]'),
+                            fits: popup.scrollWidth <= popup.clientWidth + 1,
+                        };
+                        popup.querySelector('[data-ui-dialog-close]').click();
+                        breakdown.closed = !popup.open && document.activeElement === trigger;
+                    }
                     const toolbar = panel.querySelector('.standings-controls').getBoundingClientRect();
                     const replay = panel.querySelector('.watch-replay-btn');
                     const season = panel.querySelector('[data-ui-dropdown]').getBoundingClientRect();
                     const button = replay.getBoundingClientRect();
                     seasonControls.push({
-                        columns: tab === 'coty' || (columns && headers.length === (tab === 'toty' ? 9 : 10)),
+                        columns: tab === 'coty' || (
+                            columns && headers.length === (tab === 'toty' ? 9 : 10) &&
+                            getComputedStyle(first).display === 'table-row' &&
+                            first.cells[2].getBoundingClientRect().top >= first.cells[1].getBoundingClientRect().bottom - 1
+                        ),
                         top: season.top,
-                        fits: scroll.scrollWidth <= scroll.clientWidth + 1,
+                        fits: scroll.scrollWidth <= scroll.clientWidth + (tab === 'soty' ? headers.at(-1).offsetWidth : 0) + 1,
                         aligned: button.top === season.top && button.height === season.height &&
                             season.right === toolbar.right && season.left - button.right === 8,
                         replayTab: new URL(replay.href).searchParams.get('default'),
@@ -275,7 +322,12 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                     ),
                     replayTabs: seasonControls.map(control => control.replayTab),
                     misfitWords,
-                    textSize: parseFloat(getComputedStyle(row.cells[1]).fontSize),
+                    distortedNames,
+                    hostLabels: consistentHosts && sharedHosts > 0,
+                    breakdown,
+                    sourceSans: getComputedStyle(row.cells[2]).fontFamily.includes("Source Sans 3") &&
+                        document.fonts.check('12px "Source Sans 3 Variable"'),
+                    textSize: parseFloat(getComputedStyle(row.cells[2]).fontSize),
                     pointsVisible: row.cells[3].getBoundingClientRect().right <= viewport,
                     pageOverflow: document.documentElement.scrollWidth > viewport,
                 };
@@ -289,10 +341,21 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     assert_eq!(standings["controlsAligned"], true, "{standings}");
     assert_eq!(standings["replayTabs"], json!(["toty", "soty", "coty"]));
     assert_eq!(standings["misfitWords"], json!([]), "{standings}");
+    assert_eq!(standings["distortedNames"], json!([]), "{standings}");
+    assert_eq!(standings["hostLabels"], true, "{standings}");
+    assert_eq!(standings["sourceSans"], true, "{standings}");
+    assert_eq!(
+        standings["breakdown"],
+        json!({
+            "open":true, "profile":true, "ranked":true, "total":"66", "counted":"60",
+            "bonus":"+6", "autoQual":true, "fits":true, "closed":true
+        }),
+        "{standings}"
+    );
     assert_eq!(standings["pointsVisible"], true, "{standings}");
     assert_eq!(standings["pageOverflow"], false, "{standings}");
     assert!(
-        standings["textSize"].as_f64().unwrap() <= 14.0,
+        (12.0..=14.0).contains(&standings["textSize"].as_f64().unwrap()),
         "{standings}"
     );
     mobile.audit(&base, &axe, MOBILE).await;

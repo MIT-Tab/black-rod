@@ -415,6 +415,83 @@ async fn result_entry_displays_individual_recipients_and_rejects_invalid_entries
 }
 
 #[tokio::test]
+async fn club_popup_includes_every_scoring_result_and_only_the_contributors_visible_events() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Club University").await;
+    let away = school(&pool, "Partner University").await;
+    let person = profile(&pool, "First Contributor", campus, Some("2026")).await;
+    let partner = profile(&pool, "Other Contributor", away, Some("2026")).await;
+    let (app, browser) = admin(&pool, 2026).await;
+    let bp = event(&pool, campus, "Yale IV", 2, 2026, 9).await;
+    save(&app, &browser, bp, &[person], None).await;
+    let qual = event(&pool, campus, "Regional Open", 4, 2026, 9).await;
+    save(&app, &browser, qual, &[person], None).await;
+    for index in 1..=6 {
+        let title = format!(r#"Open "{index}" & Invitational"#);
+        let open = event(&pool, campus, &title, 0, 2026, 10).await;
+        save(&app, &browser, open, &[], Some((person, partner, 1))).await;
+        if index == 1 {
+            sqlx::query(
+                "INSERT INTO core_teamresult_hidden_from_debaters (teamresult_id,debater_id)
+                SELECT id, $1 FROM core_teamresult WHERE tournament_id=$2",
+            )
+            .bind(person)
+            .bind(open)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    let (status, _, page) = browser.get(&app, "/?season=2026&default=coty").await;
+    assert_eq!(status, StatusCode::OK);
+    let markup = Html::parse_document(&page);
+    let events = |id| {
+        let selector = Selector::parse(&format!(
+            "#coty [data-coty-sources] a[href*='/debaters/{id}?']"
+        ))
+        .unwrap();
+        let link = markup.select(&selector).next().unwrap();
+        let data = link
+            .ancestors()
+            .filter_map(scraper::ElementRef::wrap)
+            .find_map(|node| node.attr("data-coty-sources"))
+            .unwrap();
+        serde_json::from_str::<Vec<Value>>(data).unwrap()
+    };
+    let sources = events(person);
+    let labels = sources
+        .iter()
+        .filter_map(|source| source["qualification"].as_str())
+        .collect::<Vec<_>>();
+    assert_eq!(labels, ["Yale IV", "Expansion"]);
+    assert_eq!(
+        sources
+            .iter()
+            .filter(|source| source["points"] == 14.0)
+            .count(),
+        5
+    );
+    assert!(
+        !sources
+            .iter()
+            .any(|source| source["name"] == r#"Open "1" & Invitational"#)
+    );
+    let other = events(partner);
+    assert_eq!(other.len(), 6);
+    assert!(
+        other
+            .iter()
+            .any(|source| source["name"] == r#"Open "1" & Invitational"#)
+    );
+    assert!(
+        other
+            .iter()
+            .all(|source| source["place"] == 1 && source["points"] == 14.0)
+    );
+}
+
+#[tokio::test]
 async fn club_replay_places_the_bonus_on_the_later_regular_qualification() {
     let (_directory, pool) = support::empty_sqlite().await;
     let campus = school(&pool, "Replay University").await;

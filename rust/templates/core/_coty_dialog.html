@@ -1,0 +1,27 @@
+<dialog class="modal coty-dialog" id="coty-dialog" aria-labelledby="coty-name" closedby="any">
+    <header>
+        <div>
+            <h2 id="coty-name"></h2>
+            <a class="coty-profile">View profile</a>
+        </div>
+        <button type="button" class="close" data-ui-dialog-close aria-label="Close" autofocus>&times;</button>
+    </header>
+    <div class="coty-body">
+        <table aria-label="COTY points by tournament">
+            <thead>
+                <tr><th scope="col">Tournament</th><th scope="col">Place</th><th scope="col">Points</th></tr>
+            </thead>
+            <tbody></tbody>
+            <tfoot>
+                <tr class="coty-counted"><th scope="row" colspan="2">Points counted</th><td></td></tr>
+                <tr class="coty-bonus"><th scope="row" colspan="2">Qualification bonus</th><td></td></tr>
+                <tr class="coty-total"><th scope="row" colspan="2">COTY contribution</th><td></td></tr>
+            </tfoot>
+        </table>
+        <p class="coty-note"></p>
+        <section class="coty-quals">
+            <h3>Auto-quals</h3>
+            <ul></ul>
+        </section>
+    </div>
+</dialog>

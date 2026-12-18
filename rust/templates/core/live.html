@@ -7,6 +7,7 @@
     <div class="text-right mx-lg-5 mt-3 mb-n2">
         <a class="btn btn-outline-primary" href="{% url 'core:index' %}">Official standings</a>
     </div>
+    <script type="application/json" id="school-abbreviations">{{ school_abbreviations|html_json }}</script>
     <div class="standings-page">
         <p class="small text-muted mb-3" role="note">
             Results highlighted in yellow are live and have not been reviewed by a human.
@@ -35,9 +36,9 @@
                             <thead>
                                 <tr>
                                     <th scope="col" width="5%">#</th>
-                                    <th scope="col">School</th>
+                                    <th scope="col" abbr="Team">School</th>
                                     <th scope="col">Debaters</th>
-                                    <th scope="col">Points</th>
+                                    <th scope="col" abbr="Pts">Points</th>
                                     <th scope="col">1</th>
                                     <th scope="col">2</th>
                                     <th scope="col">3</th>
@@ -78,7 +79,7 @@
                                     <th scope="col">#</th>
                                     <th scope="col">Debater</th>
                                     <th scope="col">School</th>
-                                    <th scope="col">Points</th>
+                                    <th scope="col" abbr="Pts">Points</th>
                                     <th scope="col">1</th>
                                     <th scope="col">2</th>
                                     <th scope="col">3</th>
@@ -119,9 +120,9 @@
                             <thead>
                                 <th scope="col" width="10%">#</th>
                                 <th scope="col" width="20%">School</th>
-                                <th scope="col" width="10%">Points</th>
-                                <th scope="col" width="30%">Debater (qualified for the National Championship*)</th>
-                                <th scope="col" width="10%">Points (Contribution)</th>
+                                <th scope="col" width="10%" abbr="Pts">Points</th>
+                                <th scope="col" width="30%">Debater (qualified<span class="standings-wide-label"> for the National Championship</span>*)</th>
+                                <th scope="col" width="10%">Points (Contrib<span class="standings-wide-label">ution</span>)</th>
                                 <th scope="col" width="20%">Auto-Quals</th>
                             </thead>
                             {% for school in boards.coty %}
@@ -139,10 +140,11 @@
                                     {% for debater in school.debaters %}
                                         <tr>
                                             {% if forloop.first %}<td colspan="3" rowspan="{{ forloop.revcounter }}"></td>{% endif %}
-                                            <td class="short-row">
+                                            <td class="short-row" data-coty-sources="{{ debater.sources|json_attr }}"
+                                                data-points="{{ debater.points }}" data-contribution="{{ debater.contribution }}">
                                                 {% if debater.qualled_live %}<mark class="bg-warning">{% endif %}
                                                 {% if debater.qualled %}<b>{% endif %}
-                                                    {% if debater.url %}<a href="{{ debater.url }}">{{ debater.name }}</a>{% else %}{{ debater.name }}{% endif %}
+                                                    {% if debater.url %}<a aria-haspopup="dialog" href="{{ debater.url }}">{{ debater.name }}</a>{% else %}<button type="button" aria-haspopup="dialog">{{ debater.name }}</button>{% endif %}
                                                 {% if debater.qualled %}*</b>{% endif %}
                                                 {% if debater.qualled_live %}</mark>{% endif %}
                                             </td>
@@ -172,7 +174,7 @@
                                         <th scope="col">#</th>
                                         <th scope="col">Debater</th>
                                         <th scope="col">School</th>
-                                        <th scope="col">Points</th>
+                                        <th scope="col" abbr="Pts">Points</th>
                                         <th scope="col">1</th>
                                         <th scope="col">2</th>
                                         <th scope="col">3</th>
@@ -207,4 +209,5 @@
                 {% endif %}
             </div>
     </div>
+{% include "core/_coty_dialog.html" %}
 {% endblock content %}

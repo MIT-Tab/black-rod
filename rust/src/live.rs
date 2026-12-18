@@ -586,6 +586,7 @@ struct Contribution {
     base_bonus: bool,
     bonus: bool,
     quals: Vec<Value>,
+    sources: Vec<Value>,
 }
 
 impl Coty {
@@ -612,6 +613,7 @@ impl Coty {
                     base_bonus: false,
                     bonus: false,
                     quals: Vec::new(),
+                    sources: Vec::new(),
                 }),
         )
     }
@@ -644,7 +646,7 @@ impl Coty {
                 live |= points_live || qualled_live || contribution_live;
                 total += points;
                 json!({"name": entry.name, "url": entry.url, "points": entry.points, "contribution": points,
-                       "qualled": entry.qualified, "quals": entry.quals,
+                       "qualled": entry.qualified, "quals": entry.quals, "sources": entry.sources,
                        "points_live": points_live, "qualled_live": qualled_live, "contribution_live": contribution_live})
             }).collect::<Vec<_>>();
             if total > 0.0 {
@@ -720,6 +722,11 @@ async fn base_coty(pool: &AnyPool, season: i32) -> Result<Coty, ApiError> {
                         .push(json!({"label": qualification_label(code), "live": false}));
                 }
             }
+        }
+    }
+    for (id, sources) in crate::standings::coty::sources(pool, season).await? {
+        if let Some(entry) = coty.entries.get_mut(&format!("debater:{id}")) {
+            entry.sources = sources;
         }
     }
     Ok(coty)
@@ -885,6 +892,9 @@ async fn apply(
             };
             if flags.qual && points > 0.0 {
                 entry.points += points;
+                entry
+                    .sources
+                    .push(json!({"name":name,"url":url,"points":points,"place":place,"live":true}));
                 used = true;
             }
             if place > 0 && place <= flags.bar {
@@ -895,6 +905,11 @@ async fn apply(
                 };
                 if !entry.quals.iter().any(|qual| qual["label"] == label) {
                     entry.quals.push(json!({"label":label,"live":true}));
+                    if code > 0 {
+                        entry
+                            .sources
+                            .push(json!({"name":name,"url":url,"qualification":label,"live":true}));
+                    }
                 }
                 entry.qualified = true;
                 entry.bonus |= awards_bonus(code, season);
@@ -1009,7 +1024,8 @@ pub(crate) async fn page(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     let common = web::base_context(&state, &user, &uri);
-    let bindings = context! {boards => &data.boards, active_sources => &data.active_sources,
+    let school_abbreviations = crate::standings::school_abbreviations(&state.pool).await;
+    let bindings = context! {school_abbreviations, boards => &data.boards, active_sources => &data.active_sources,
     current_season => state.current_season.to_string()};
     match web::render("core/live.html", context! {..common, ..bindings}) {
         Ok(html) => ([(header::VARY, "Cookie")], Html(html)).into_response(),

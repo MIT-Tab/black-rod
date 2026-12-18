@@ -1,3 +1,5 @@
+import { showCoty } from "./coty";
+
 const DAY_MS = 24 * 60 * 60 * 1000;
 const SPEED_PRESETS = {
   slow: 1000,
@@ -167,7 +169,7 @@ const buildDebaterList = (debaters) => {
       }
       return escapeHtml(debater.name);
     })
-    .join(" & ");
+    .join('<span class="partner-separator"> &amp; </span>');
 };
 
 const buildTeamCell = (team) => {
@@ -339,8 +341,8 @@ const buildCotyDebaterBreakdown = (markers, highlightDate) => {
 const buildCotyDebaterCell = (entry) => {
   const name = escapeHtml(entry.debater.name);
   const link = entry.debater.url
-    ? `<a href="${entry.debater.url}">${name}</a>`
-    : name;
+    ? `<a aria-haspopup="dialog" href="${entry.debater.url}">${name}</a>`
+    : `<button type="button" aria-haspopup="dialog">${name}</button>`;
   if (entry.qualled) {
     return `<b>${link} *</b>`;
   }
@@ -425,6 +427,28 @@ const renderCotyRows = (
       `<td class="short-row"${recentClass}>${recent}</td>`,
     );
     tr.innerHTML = cells.join("");
+    tr.querySelector('[aria-haspopup="dialog"]').addEventListener(
+      "click",
+      (event) => {
+        showCoty(event, {
+          earned: entry.rawPoints,
+          contribution: entry.contribution,
+          sources: entry.markers.map((marker) => ({
+            name: marker.tournament?.name,
+            url: marker.tournament?.url,
+            place: marker.place,
+            points:
+              marker.marker_type === "qual_points"
+                ? (marker.raw_points ?? marker.points)
+                : 0,
+            qualification:
+              marker.qualification?.type > 0
+                ? marker.qualification.label
+                : null,
+          })),
+        });
+      },
+    );
     target.appendChild(tr);
   });
 };
@@ -918,6 +942,13 @@ const initReplayPage = () => {
 
   if (cotyBody) {
     cotyBody.addEventListener("click", (event) => {
+      if (
+        event.target.closest('[aria-haspopup="dialog"]') &&
+        event.defaultPrevented
+      ) {
+        stopPlayback();
+        return;
+      }
       const toggle = event.target.closest("[data-coty-toggle]");
       if (!toggle || !cotyBody.contains(toggle)) {
         return;

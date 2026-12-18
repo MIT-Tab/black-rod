@@ -17,6 +17,7 @@
             <a class="alert-link" href="{% url 'core:live_standings' %}">See live standings &rarr;</a>
         </div>
     {% endif %}
+    <script type="application/json" id="school-abbreviations">{{ school_abbreviations|html_json }}</script>
     <div class="standings-page">
         <ul class="nav nav-fill standings-tabs" id="oty_pills" role="tablist" aria-label="Standings">
             <li class="nav-item">
@@ -66,9 +67,9 @@
                         <table class="table table-hover">
                         <thead>
                             <th scope="col" width="5%">#</th>
-                            <th scope="col">School</th>
+                            <th scope="col" abbr="Team">School</th>
                             <th scope="col">Debaters</th>
-                            <th scope="col">Points</th>
+                            <th scope="col" abbr="Pts">Points</th>
                             <th scope="col">
                                 1
                             </th>
@@ -147,7 +148,7 @@
                         <th scope="col">#</th>
                         <th scope="col">Debater</th>
                         <th scope="col">School</th>
-                        <th scope="col">Points</th>
+                        <th scope="col" abbr="Pts">Points</th>
                         <th scope="col">
                             1
                         </th>
@@ -235,9 +236,9 @@
                 <thead>
                     <th scope="col" width="10%">#</th>
                     <th scope="col" width="20%">School</th>
-                    <th scope="col" width="10%">Points</th>
-                    <th scope="col" width="30%">Debater (qualified for the National Championship*)</th>
-                    <th scope="col" width="10%">Points (Contribution)</th>
+                    <th scope="col" width="10%" abbr="Pts">Points</th>
+                    <th scope="col" width="30%">Debater (qualified<span class="standings-wide-label"> for the National Championship</span>*)</th>
+                    <th scope="col" width="10%">Points (Contrib<span class="standings-wide-label">ution</span>)</th>
                     <th scope="col" width="20%">Auto-Quals</th>
                 </thead>
                 {% for school in coty %}
@@ -259,9 +260,10 @@
                         {% for debater in school.school|relevant_debaters:current_season %}
                             <tr>
                                 {% if forloop.first %}<td colspan="3" rowspan="{{ forloop.revcounter }}"></td>{% endif %}
-                                <td class="short-row">
+                                <td class="short-row" data-coty-sources="{{ debater.sources|json_attr }}"
+                                    data-points="{{ debater.points }}" data-contribution="{{ debater.contribution }}">
                                     {% if debater.qualled %}<b>{% endif %}
-                                        <a href="{{ debater.debater.get_absolute_url }}?season={{ current_season }}">{{ debater.debater.name }}</a>
+                                        <a aria-haspopup="dialog" href="{{ debater.debater.get_absolute_url }}?season={{ current_season }}">{{ debater.debater.name }}</a>
                                         {% if debater.qualled %}*</b>{% endif %}
                                 </td>
                                 <td class="short-row">{{ debater.points|number }} ({{ debater|qual_contribution:current_season|number }})</td>
@@ -293,7 +295,7 @@
             <th scope="col">#</th>
             <th scope="col">Debater</th>
             <th scope="col">School</th>
-            <th scope="col">Points</th>
+            <th scope="col" abbr="Pts">Points</th>
             <th scope="col">
                 1
             </th>
@@ -374,8 +376,8 @@
             <th scope="col">#</th>
             <th scope="col">Debater</th>
             <th scope="col">School</th>
-            <th scope="col">Points</th>
-            <th scope="col" aria-label="Qualified">Qual<span class="standings-wide-label">led</span></th>
+            <th scope="col" abbr="Pts">Points</th>
+            <th scope="col" aria-label="Qualified" abbr="Q">Qualled</th>
             <th scope="col">
                 1
             </th>
@@ -456,4 +458,5 @@
 </div>
 </div>
 </div>
+{% include "core/_coty_dialog.html" %}
 {% endblock content %}

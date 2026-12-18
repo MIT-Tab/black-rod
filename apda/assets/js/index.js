@@ -1,6 +1,7 @@
 import "./mobile_tables";
 import "../css/mobile-tables.css";
 import "./ui";
+import "@fontsource-variable/source-sans-3";
 import "../css/app.scss";
 import "../css/navigation.scss";
 import "../css/dark-mode.scss";

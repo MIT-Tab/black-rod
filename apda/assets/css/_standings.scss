@@ -1,18 +1,21 @@
-// Use APDA's navigation type and colors throughout the season boards.
-.standings-page {
+// Carry the navigation colors through the season boards.
+.standings-page, dialog.coty-dialog, .directory .standings-scroll {
+  font-family: "Source Sans 3 Variable", "Be Vietnam Pro", system-ui, sans-serif;
   --board-navy: #103466;
   --board-link: #204282;
   --board-text: var(--board-navy);
   --board-stripe: color-mix(in srgb, var(--apda-nav-surface-hover) 50%, var(--page-background));
-
-  margin: 1.5rem clamp(0.5rem, 20vw - 12rem, 4rem) 3rem;
-  font: 400 1rem/1.4 "PT Sans", Arial, sans-serif;
 
   [data-theme="dark"] & {
     --board-navy: #10315d;
     --board-link: #b6d1fc;
     --board-text: var(--ink);
   }
+}
+
+.standings-page {
+  margin: 1.5rem clamp(0.5rem, 20vw - 12rem, 4rem) 3rem;
+  line-height: 1.4;
 
   .standings-scroll > .table {
     font-variant-numeric: tabular-nums;
@@ -116,7 +119,8 @@
 @media screen and (min-width: 992px) {
   .standings-page .standings-scroll > .table {
     font-size: clamp(0.875rem, 1.4vw, 1rem);
-    th, td { padding-inline: clamp(0.2rem, 2.5vw - 1.5rem, 0.7rem); }
+    th, td { padding-inline: clamp(0.12rem, 2vw - 1.25rem, 0.65rem); }
+    td:nth-child(n+5) a { font-size: 0.95em; }
   }
 }
 
@@ -127,84 +131,166 @@
 @media (max-width: 575.98px) {
   .standings-tabs {
     margin-bottom: 0.5rem;
-    font-size: clamp(0.75rem, 3.65vw, 0.9375rem);
-    > .nav-item { flex-basis: 30%; }
+    font-size: clamp(0.75rem, 3.6vw, 1rem);
+    > .nav-item { flex-basis: auto; }
   }
   .standings-controls { font-size: 0.875rem; }
 }
 
-// Use the same columns on phones as on desktop. The fixed layout keeps
-// tournament slots aligned even when names wrap or replay scores change.
 @media screen and (max-width: 991.98px) {
   .standings-scroll > .table {
     margin-bottom: 0;
-    font: 400 clamp(0.625rem, 3vw, 0.9375rem)/1.2 "PT Sans", Arial, sans-serif;
+    font-size: clamp(0.6875rem, 3vw, 0.9375rem);
+    line-height: 1.3;
+    text-rendering: geometricPrecision;
 
     th, td {
-      padding: 0.55em 0.17em;
-      text-wrap: balance;
+      padding: 0.55em 0.13em;
       overflow-wrap: normal;
       word-break: normal;
       hyphens: none;
     }
 
     > tbody > tr > td { vertical-align: top; }
-    thead th:first-child { width: 6.2%; }
-    thead th:nth-child(2) { width: 15.8%; }
-    thead th:nth-child(3) { width: 14%; }
-    thead th:nth-child(4) { width: 9.3%; }
-
-    tr > :first-child:not(.short-row, [colspan]) { white-space: nowrap; }
     tr > :nth-child(n+4):not([colspan], .short-row) { text-align: center; }
-    tr > :is(:nth-child(2), :nth-child(3)) { letter-spacing: -0.015em; }
 
-    // Put the score on the same baseline in every slot.
+    // Give every score the same baseline. Let the browser size the columns
+    // from the actual names, with a local scrollbar for exceptionally wide rows.
     tbody td:nth-child(n+5) :is(a, .marker-name) {
       display: block;
-      font-size: 0.86em;
-      letter-spacing: -0.012em;
-      margin-top: 0.22em;
+      font-size: clamp(0.6rem, 2.45vw, 0.875rem);
+      line-height: 1.4;
+      margin-top: 0.15em;
     }
 
-    .standings-phrase { white-space: nowrap; }
+    .standings-abbr { text-decoration: none; }
     mark { padding: 0; }
     .replay-row-enter { transform: none !important; }
-
-    // Without JavaScript let the browser size columns to their longest word.
-    &.fitted-standings {
-      table-layout: fixed;
-      :is(th, td):has(.standings-label) { overflow: clip; }
-      .standings-label {
-        display: block;
-        min-width: min-content;
-        transform-origin: left;
-        transform: scaleX(var(--label-scale, 1));
-      }
-    }
   }
 
   :is(#toty, #replay-toty) .standings-scroll, .standings-scroll.team-standings {
-    thead th:nth-child(2) { width: 14.5%; }
-    thead th:nth-child(3) { width: 18.4%; }
+    tbody td:nth-child(3) a { display: block; }
+    tbody td:nth-child(3) a ~ a { margin-top: 0.15em; }
+    .partner-separator { display: none; }
   }
 
-  #online_quals .standings-scroll thead th:nth-child(5) { width: 6%; }
   .standings-wide-label { display: none; }
 
   :is(#coty, #replay-coty) .standings-scroll > .table {
-    font-size: clamp(0.6875rem, 3.15vw, 0.9375rem);
-    thead th:nth-child(2) { width: 22%; }
-    thead th:nth-child(3) { width: 12%; }
-    thead th:nth-child(4) { width: 25%; }
-    thead th:nth-child(5) { width: 18%; }
-    thead th:nth-child(6) { width: auto; }
     thead th:nth-child(n+4) { font-size: 0.9em; text-align: left; }
     .btn-link { font-size: inherit; }
   }
 
   .directory .standings-scroll {
-    thead th:first-child { width: 9%; }
     thead a { display: block; padding-block: 0.5em; }
     thead th { vertical-align: middle; }
+  }
+}
+
+@media screen and (max-width: 767.98px) {
+  // Keep one native table row and each numbered result in its own column.
+  // The two adjacent blocks share one column on phones. Club breakdowns
+  // and sortable directory headings keep their separate columns.
+  .standings-page .standings-scroll:has(th:nth-child(7)) {
+    margin-inline: -0.2rem;
+    width: auto;
+    > .table {
+      tr > :first-child:not([colspan]) {
+        white-space: nowrap;
+        font-size: 0.92em;
+        padding-inline: 0.05em 0.2em;
+      }
+      // Keep both column headers in the accessibility tree.
+      thead th:is(:nth-child(2), :nth-child(3)) { display: block; }
+      thead th:nth-child(3) { height: 0; padding: 0; overflow: hidden; }
+      tr > :nth-child(n+5) { padding-inline: 0.09em; }
+      tbody td:is(:nth-child(2), :nth-child(3)) {
+        display: block;
+        padding-right: 0.25em;
+        font-size: clamp(0.71875rem, 3.2vw, 1rem);
+      }
+      tbody td:nth-child(2) { padding-bottom: 0; font-weight: 500; }
+      tbody td:nth-child(3) { padding-top: 0.12em; }
+    }
+  }
+
+  :is(#toty, #replay-toty) .standings-scroll tbody td:nth-child(2) a {
+    font-weight: 600;
+    color: var(--board-text);
+  }
+  :is(#soty, #replay-soty, #noty, #online_quals) .standings-scroll tbody td:nth-child(3) {
+    &, a { color: var(--muted-ink); }
+  }
+}
+
+.short-row [aria-haspopup="dialog"] {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 35%, transparent);
+  text-underline-offset: 0.18em;
+  &:hover, &:focus-visible { text-decoration-color: currentColor; }
+}
+.short-row button[aria-haspopup="dialog"] {
+  font: inherit;
+  text-align: inherit;
+  color: var(--board-link);
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
+dialog.coty-dialog {
+  width: min(26rem, 100% - 1.5rem);
+  max-height: min(90dvh, 46rem);
+  border: 0;
+  border-radius: 3px;
+  box-shadow: 0 5px 20px rgb(13 28 43 / 16%);
+  font-size: 0.9375rem;
+  line-height: 1.32;
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+
+  &::backdrop { background: rgb(10 25 48 / 44%); }
+  &[open] { display: flex; flex-direction: column; }
+  a { color: var(--board-link); }
+  header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    padding: 1.25rem 0.75rem 0.75rem 1.25rem;
+    div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.75rem; }
+    h2 { color: var(--board-text); font-size: 1.2rem; margin: 0; }
+    a { font-size: 0.8125rem; text-decoration: underline; text-underline-offset: 0.2em; }
+  }
+  .close { flex: none; width: 2.5rem; height: 2.5rem; margin-top: -0.45rem; color: inherit; }
+  .coty-body { padding: 0 1.25rem 1.25rem; overflow-y: auto; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 0.22rem 0; }
+  th { font-weight: 500; }
+  thead th { font-size: 0.8125rem; color: var(--muted-ink); padding-bottom: 0.45rem; }
+  :is(thead, tbody) tr > :nth-child(2) { white-space: nowrap; padding-inline: 0.8rem; }
+  tr > :last-child { text-align: right; white-space: nowrap; }
+  tbody tr:last-child td { padding-bottom: 0.7rem; }
+  tbody:not(:empty) + tfoot { border-top: 1px solid var(--ui-line); }
+  tfoot {
+    font-size: 0.8125rem;
+    th { font-weight: 400; }
+    th, td { padding-block: 0.15rem; }
+    tr:first-child > * { padding-top: 0.6rem; }
+    .coty-total > * { padding-top: 0.45rem; font-size: 0.9375rem; font-weight: 600; color: var(--board-text); }
+  }
+
+  .coty-note { color: var(--muted-ink); margin: 0.5rem 0 0; font-size: 0.8125rem; }
+  .coty-quals { margin-top: 1.25rem; }
+  h3 { font-size: inherit; color: var(--board-text); margin: 0 0 0.35rem; }
+  ul { list-style: none; margin: 0; padding: 0; font-size: 0.8125rem; }
+  li { display: flex; justify-content: space-between; gap: 1rem; }
+  li + li { margin-top: 0.35rem; }
+  li > span:last-child:not(:only-child) { text-align: right; }
+
+  @media (max-width: 375px) {
+    font-size: 0.8125rem;
+    header { padding-left: 1rem; }
+    .coty-body { padding-inline: 1rem; }
+    :is(thead, tbody) tr > :nth-child(2) { padding-inline: 0.55rem; }
   }
 }

@@ -1,94 +1,93 @@
-function wrapTournament(link) {
-  if (
-    link.childNodes.length !== 1 ||
-    link.firstChild.nodeType !== Node.TEXT_NODE
-  )
-    return;
-  const name = link.textContent;
-  // Joint hosts such as WashU/Villanova can break at the slash.
-  if (/\S\/\S/.test(name)) {
-    const [first, ...hosts] = name.split("/");
-    link.replaceChildren(first);
-    hosts.forEach((host) =>
-      link.append("/", document.createElement("wbr"), host),
-    );
-    return;
-  }
+import { initCoty } from "./coty";
 
-  // Keep "of Chicago" together if it's about as long as "University".
-  const parts = name.match(/^(.* )((?:of|and) \S+)(.*)$/);
-  if (!parts) return;
-  const [, start, phrase, end] = parts;
-  const longest = Math.max(...name.split(" ").map((word) => word.length));
-  if (phrase.length > longest + 1) return;
-  const pair = document.createElement("span");
-  pair.className = "standings-phrase";
-  pair.textContent = phrase;
-  link.replaceChildren(start, pair, end);
+// Resolve a host the same way on every board, regardless of its column width.
+// Keep distinguishing suffixes such as "II" and the initials in team names.
+function shortName(name, schools) {
+  return name
+    .split(/\s*\/\s*/)
+    .map((part) => {
+      const host = schools.find(
+        ([full]) => part === full || part.startsWith(`${full} `),
+      );
+      return host ? host[1] + part.slice(host[0].length) : part;
+    })
+    .join(" / ");
 }
 
-function standingLabel(cell) {
-  const existing = cell.querySelector(".standings-label");
-  if (existing) return existing;
-
-  let label = cell.cellIndex >= 4 && cell.querySelector("a, .marker-name");
-  if (label) {
-    wrapTournament(label);
-  } else {
-    label = document.createElement("span");
-    label.append(...cell.childNodes);
-    cell.append(label);
-  }
-  label.classList.add("standings-label");
-  return label;
+function abbreviate(label, text) {
+  if (!text || label.textContent.trim() === text) return;
+  const abbr = document.createElement("abbr");
+  abbr.title = label.textContent.trim();
+  abbr.textContent = text;
+  abbr.className = "standings-abbr";
+  abbr.setAttribute("aria-label", abbr.title);
+  label.replaceChildren(abbr);
 }
 
-// Keep the score and the link separate. Only condense a label if a single
-// word is wider than its column after the browser has wrapped it.
-function fitStandings(table) {
-  if (!table.offsetWidth) return;
-  table.classList.add("fitted-standings");
-  const cells = [...table.querySelectorAll("th, td:not([colspan])")].filter(
-    (cell) =>
-      cell.clientWidth &&
-      (cell.scrollWidth > cell.clientWidth ||
-        cell.querySelector(".standings-label")),
-  );
-  const labels = cells.map(standingLabel);
+function restore(table) {
+  table
+    .querySelectorAll(".standings-abbr")
+    .forEach((abbr) => abbr.replaceWith(abbr.title));
+}
 
-  // Read untransformed widths as a batch before updating any labels.
-  const scales = labels.map((label, i) => {
-    const cell = cells[i];
-    const padding = parseFloat(getComputedStyle(cell).paddingLeft);
-    return (cell.clientWidth - padding * 2) / label.offsetWidth;
+function compactLabels(table, schools) {
+  const team = table.closest("#toty, #replay-toty, .team-standings");
+  const club = table.closest("#coty, #replay-coty");
+  const school = team || club ? 2 : 3;
+  table.querySelectorAll("th[abbr]").forEach((header) => {
+    abbreviate(header, header.abbr);
   });
-  labels.forEach((label, i) => {
-    label.style.setProperty("--label-scale", Math.min(scales[i], 1));
-  });
+
+  // Only school and event labels have short forms. Leave every debater alone.
+  table
+    .querySelectorAll(
+      `tbody td:nth-child(${school}):not([colspan], .short-row)`,
+    )
+    .forEach((cell) => {
+      const label = cell.querySelector("a") || cell;
+      if (!label.childElementCount) {
+        abbreviate(label, shortName(label.textContent.trim(), schools));
+      }
+    });
+  if (club) return;
+  table
+    .querySelectorAll("tbody td:nth-child(n+5) :is(a, .marker-name)")
+    .forEach((label) => {
+      const name = label.textContent
+        .trim()
+        .replace(/^\((.+)\)$/, "$1")
+        .replace(/\s+pro[- ]?ams?$/i, "");
+      abbreviate(label, shortName(name, schools));
+    });
 }
 
 export default function initStandings() {
+  const data = document.getElementById("school-abbreviations");
+  if (!data) return;
+  initCoty();
+  const schools = JSON.parse(data.textContent);
+  // Hosts that also appear in the archives without a school record.
+  schools.push(
+    ["Washington University in St. Louis", "WashU"],
+    ["Franklin and Marshall", "F&M"],
+    ["University of Delaware", "UDel"],
+  );
   const tables = document.querySelectorAll(".standings-scroll > table");
-  if (!tables.length) return;
-  const narrow = window.matchMedia("(max-width: 991.98px)");
-  function update(table) {
-    if (narrow.matches) fitStandings(table);
-  }
-  const observer = new ResizeObserver((entries) => {
-    // Wrapping can change the observed height. Finish this resize cycle first.
-    requestAnimationFrame(() =>
-      entries.forEach(({ target }) => update(target)),
-    );
-  });
+  const mobile = window.matchMedia("screen and (max-width: 991.98px)");
+  const update = (table) => {
+    restore(table);
+    if (mobile.matches) compactLabels(table, schools);
+  };
   tables.forEach((table) => {
     update(table);
-    observer.observe(table);
     if (table.closest("#standings-replay-root")) {
       new MutationObserver(() => update(table)).observe(table.tBodies[0], {
         childList: true,
       });
     }
   });
-  if (document.fonts.status === "loading")
-    document.fonts.ready.then(() => tables.forEach(update));
+  const updateAll = () => tables.forEach(update);
+  mobile.addEventListener("change", updateAll);
+  window.addEventListener("beforeprint", () => tables.forEach(restore));
+  window.addEventListener("afterprint", updateAll);
 }

@@ -696,6 +696,10 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/core/live.html"),
     ),
     (
+        "core/_coty_dialog.html",
+        include_str!("../templates/core/_coty_dialog.html"),
+    ),
+    (
         "core/_standings_controls.html",
         include_str!("../templates/core/_standings_controls.html"),
     ),
@@ -786,6 +790,10 @@ static TEMPLATES: LazyLock<Result<Environment<'static>, minijinja::Error>> = Laz
             .replace('>', r"\u003E")
             .replace('&', r"\u0026")
     };
+    // Leave this as plain text so HTML autoescaping also protects attribute quotes.
+    environment.add_filter("json_attr", move |value: minijinja::Value| {
+        html_json(&value)
+    });
     environment.add_filter("html_json", move |value: minijinja::Value| {
         minijinja::Value::from_safe_string(html_json(&value))
     });
@@ -1161,6 +1169,11 @@ pub(crate) async fn show(
         } else {
             None
         };
+        let school_abbreviations = if is_home || path == "/standings/replay/" {
+            standings::school_abbreviations(&state.pool).await
+        } else {
+            Vec::new()
+        };
         let rows = |key| {
             home.as_ref()
                 .and_then(|boards| boards.iter().find(|(name, _)| *name == key))
@@ -1190,6 +1203,7 @@ pub(crate) async fn show(
             replay_api_url => format!("/api/standings/replay/?season={season}"),
             live_sources,
             live_season => state.current_season.to_string(),
+            school_abbreviations,
             render_noty => season <= 2020,
             using_online_quals,
             online_qual_bar => 10,
