@@ -3,7 +3,7 @@
     {% if tag_filters %}<script src="/static/admin/js/vendor/jquery/jquery.min.js"></script>{% endif %}
 {% endblock jquery %}
 {% block content %}
-    <div class="row mt-lg-5 ml-lg-2 mr-lg-2 mb-lg-5 m-1">
+    <div class="directory row mt-lg-5 ml-lg-2 mr-lg-2 mb-lg-5 m-1">
         <div class="col-lg-3">
             {% for message in messages %}<div class="alert alert-info m-2">{{ message }}</div>{% endfor %}
             {% if warning %}<div class="alert {% if motion_warning %}alert-info{% else %}alert-warning{% endif %} m-2" role="alert">{{ warning }}</div>{% endif %}
@@ -46,7 +46,7 @@
                                 </div>
                             </div>
                         {% endif %}
-                        <div class="d-flex align-items-center">
+                        <div class="d-flex flex-wrap align-items-center">
                             <input type="submit" class="btn btn-info" value="Search">
                             {% if random_url %}<button type="submit" class="btn btn-secondary ml-2" formaction="{{ random_url }}">Random</button>{% endif %}
                             {% if clear_url %}<a class="btn btn-outline-secondary ml-2" href="{{ clear_url }}">Clear</a>{% endif %}

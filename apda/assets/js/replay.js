@@ -485,34 +485,20 @@ const renderRows = (
         : "replay-marker-cell";
       return `<td class="${cellClass}">${buildMarkerCellContent(marker)}</td>`;
     });
-    // Narrow screens show every counted result in one stacked column.
-    const summaryItems = markers
-      .slice(0, markerSlots)
-      .map((marker) => {
-        const highlight =
-          highlightDate &&
-          marker.earned_on &&
-          marker.earned_on === highlightDate;
-        return `<li${highlight ? ' class="replay-marker-highlight"' : ""}>${buildMarkerCellContent(marker)}</li>`;
-      })
-      .join("");
-    const summaryCell = `<td class="replay-results-cell"><ul>${summaryItems}</ul></td>`;
     const primaryCell =
       row.type === "team"
         ? buildTeamCell(row.team)
         : buildDebaterCell(row.debater);
-    // Narrow screens fold this column under the primary name.
     const secondaryCell =
       row.type === "team"
         ? buildDebaterList(debaterListSource)
         : buildSchoolCell(row.school);
     tr.innerHTML = [
       `<td>${placePrefix}${row.displayPlace}</td>`,
-      `<td>${primaryCell}<div class="replay-subline">${secondaryCell}</div></td>`,
-      `<td class="replay-secondary-cell">${secondaryCell}</td>`,
+      `<td>${primaryCell}</td>`,
+      `<td>${secondaryCell}</td>`,
       `<td>${formatPoints(row.points)}</td>`,
       ...markerCells,
-      summaryCell,
     ].join("");
     target.appendChild(tr);
   });

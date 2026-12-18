@@ -222,12 +222,15 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                 const seasonControls = ['toty', 'soty', 'coty'].map(tab => {
                     document.querySelector(`#${tab}_button`).click();
                     const panel = document.getElementById(tab);
+                    if (tab === 'coty') panel.querySelector('[data-ui-collapse]').click();
+                    const scroll = panel.querySelector('.standings-scroll');
                     const toolbar = panel.querySelector('.standings-controls').getBoundingClientRect();
                     const replay = panel.querySelector('.watch-replay-btn');
                     const season = panel.querySelector('[data-ui-dropdown]').getBoundingClientRect();
                     const button = replay.getBoundingClientRect();
                     return {
                         top: season.top,
+                        fits: scroll.scrollWidth <= scroll.clientWidth + 1,
                         aligned: button.top === season.top && button.height === season.height &&
                             season.right === toolbar.right && season.left - button.right === 8,
                         replayTab: new URL(replay.href).searchParams.get('default'),
@@ -246,6 +249,7 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                 }
                 return {
                     tabRows: tabTops.size,
+                    tablesFit: seasonControls.every(control => control.fits),
                     controlsAligned: seasonControls.every(
                         control => control.aligned && control.top === seasonControls[0].top
                     ),
@@ -259,6 +263,7 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
             json!([]),
         )
         .await;
+    assert_eq!(standings["tablesFit"], true, "{standings}");
     assert_eq!(standings["tabRows"], 1, "{standings}");
     assert_eq!(standings["controlsAligned"], true, "{standings}");
     assert_eq!(standings["replayTabs"], json!(["toty", "soty", "coty"]));
@@ -270,6 +275,32 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         "{standings}"
     );
     mobile.audit(&base, &axe, MOBILE).await;
+    mobile.visit(&format!("{base}/core/videos/")).await;
+    let directory = mobile
+        .session_call(
+            "/execute/async",
+            json!({
+                "script": r#"
+                    const done = arguments[0];
+                    document.fonts.ready.then(() => requestAnimationFrame(() => requestAnimationFrame(() => {
+                        const table = document.querySelector('.table-container table');
+                        const container = table.parentElement;
+                        const cells = [...table.tBodies[0].rows[0].cells];
+                        done({
+                            fits: container.scrollWidth <= container.clientWidth + 1,
+                            labels: cells.every(cell => cell.dataset.column && cell.offsetWidth),
+                            sortable: !!table.querySelector('thead a').offsetWidth,
+                            linked: !!table.querySelector('tbody a').offsetWidth,
+                        });
+                    })));
+                "#, "args": []
+            }),
+        )
+        .await;
+    assert_eq!(
+        directory,
+        json!({"fits":true, "labels":true, "sortable":true, "linked":true})
+    );
     server.abort();
 }
 

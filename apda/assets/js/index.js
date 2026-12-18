@@ -1,3 +1,5 @@
+import "./mobile_tables";
+import "../css/mobile-tables.css";
 import "./ui";
 import "../css/app.scss";
 import "../css/navigation.scss";
