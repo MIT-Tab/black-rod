@@ -275,6 +275,19 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         "{standings}"
     );
     mobile.audit(&base, &axe, MOBILE).await;
+    mobile
+        .visit(&format!("{base}/?season=2021&default=online_quals"))
+        .await;
+    let qualification = mobile
+        .evaluate(
+            r#"
+                const mark = document.querySelector('#online_quals abbr[title="Qualified"]');
+                return !!mark?.offsetWidth && mark.offsetWidth <= mark.parentElement.clientWidth;
+            "#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(qualification, true);
     mobile.visit(&format!("{base}/core/videos/")).await;
     let directory = mobile
         .session_call(

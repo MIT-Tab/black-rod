@@ -1,5 +1,3 @@
-@media (min-width: 992px) { .qualification-label { display: none; } }
-
 @media screen and (max-width: 991.98px) {
   // Keep the rank and total aligned across entries. Tournament scores flow
   // beneath the names in their original counting order.
@@ -63,7 +61,7 @@
         overflow-wrap: anywhere;
 
         > a { display: inline; }
-        &:not(.replay-marker-cell):not(:has(a)),
+        &:not(.replay-marker-cell):not(:has(a, abbr)),
         &:empty { display: none; }
       }
     }
@@ -72,9 +70,13 @@
   .replay-wide-label { display: none; }
 
   #online_quals .standings-scroll > .table tbody td:nth-child(5) {
-    display: block;
     grid-area: 2 / 4;
     text-align: right;
+
+    abbr {
+      text-decoration: none;
+      &::before { content: attr(title); }
+    }
   }
 
   #online_quals .standings-scroll > .table tbody td:nth-child(3) {

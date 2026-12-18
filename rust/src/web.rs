@@ -1112,10 +1112,12 @@ pub(crate) async fn show(
     let path = uri.path();
     let season = requested_season(raw_query, state.current_season);
     let is_home = path == "/";
+    let using_online_quals = standings::using_online_quals(season);
     let default: &'static str = match query.get("default").map(|value| value.as_ref()) {
         Some("soty") => "soty",
         Some("coty") => "coty",
         Some("noty") if is_home => "noty",
+        Some("online_quals") if is_home && using_online_quals => "online_quals",
         _ => "toty",
     };
     let live_sources = if is_home
@@ -1189,9 +1191,9 @@ pub(crate) async fn show(
             live_sources,
             live_season => state.current_season.to_string(),
             render_noty => season <= 2020,
-            using_online_quals => matches!(season, 2020 | 2021),
+            using_online_quals,
             online_qual_bar => 10,
-            online_seasons => matches!(season, 2020 | 2021).then_some([("2021", "2021-22"), ("2020", "2020-21")]),
+            online_seasons => using_online_quals.then_some([("2021", "2021-22"), ("2020", "2020-21")]),
             toty => rows("toty"),
             soty => rows("soty"),
             coty => rows("coty"),

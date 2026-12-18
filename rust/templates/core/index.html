@@ -417,7 +417,7 @@
                     </td>
                     <td>{{ speaker.points|number }}</td>
                     <td>
-                        {% if speaker.points >= online_qual_bar %}<span class="qualification-label">Qualified</span>*{% endif %}
+                        {% if speaker.points >= online_qual_bar %}<abbr title="Qualified">*</abbr>{% endif %}
                     </td>
                     <td>
                         {% if not speaker.marker_one == 0 %}

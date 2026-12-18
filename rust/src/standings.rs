@@ -502,7 +502,7 @@ impl Board {
 fn render_noty(season: i32) -> bool {
     season <= 2020
 }
-fn using_online_quals(season: i32) -> bool {
+pub(crate) fn using_online_quals(season: i32) -> bool {
     matches!(season, 2020 | 2021)
 }
 
