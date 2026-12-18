@@ -3,7 +3,11 @@
         <h2 class="h4 mb-0" id="duel-title">1v1 leaderboards</h2>
         <a href="/immaculate-grid/infinite/1v1/">Play 1v1</a>
     </div>
-    <p class="mt-2 mb-0">Top 10 per mode. Races rank by winning time. Points games rank by final score, including penalties. Only finished rounds with at least one guess by the ranked player count.</p>
+    <nav class="ranking-periods" aria-label="1v1 rankings">
+        {% for table in duel_leaders %}
+            <a href="#duel-{{ table.mode }}">{{ table.label }}</a>
+        {% endfor %}
+    </nav>
     {% for table in duel_leaders %}
         <div class="immaculate-rankings-scroll mt-3" role="region" aria-labelledby="duel-{{ table.mode }}" tabindex="0">
             <table class="table immaculate-rankings-table mb-0">
@@ -38,4 +42,5 @@
             </table>
         </div>
     {% endfor %}
+    <p class="ranking-note">Top 10 per mode. Races rank by winning time. Points include penalties. Players must make at least one guess in a finished round to qualify.</p>
 </section>
