@@ -2,16 +2,17 @@
 (() => {
   function initTables() {
     const narrow = window.matchMedia("(max-width: 991.98px)");
-    const tables = [
-      ...document.querySelectorAll("table.table, #result_list"),
-    ].filter(
-      (table) =>
-        table.tHead?.rows.length === 1 &&
-        !table.closest(
-          ".standings-scroll, .marker-standings, .formset-table, .speaks-statistics-table, .infinite-rankings",
-        ),
-    );
-    if (!tables.length) return;
+    const findTables = () =>
+      [...document.querySelectorAll("table.table, #result_list")].filter(
+        (table) =>
+          table.tHead?.rows.length === 1 &&
+          !table.closest(
+            ".standings-scroll, .marker-standings, .formset-table, .speaks-statistics-table, .infinite-rankings",
+          ),
+      );
+    const schedule = document.getElementById("scheduling-latest-schedule-body");
+    let tables = findTables();
+    if (!tables.length && !schedule) return;
 
     function labelRows(table) {
       const headers = [...table.tHead.rows[0].cells].map((cell) =>
@@ -68,8 +69,17 @@
         else table.classList.remove("stacked-table");
       });
     }
+    // The scheduler replaces the entire results table after each improvement.
+    if (schedule) {
+      new MutationObserver(() => {
+        tables = findTables();
+        observeTables();
+      }).observe(schedule, { childList: true });
+    }
     narrow.addEventListener("change", observeTables);
     observeTables();
+    if (document.fonts.status === "loading")
+      document.fonts.ready.then(observeTables);
   }
 
   if (document.readyState === "loading") {

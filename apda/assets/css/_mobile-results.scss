@@ -128,7 +128,6 @@
     --gutter: 0px;
 
     .card { margin-inline: 0 !important; }
-    .select2-container { min-width: 0 !important; max-width: 100%; }
     .pagination { flex-wrap: wrap; }
     .stacked-table thead tr::before {
       content: "Sort by";
@@ -143,6 +142,11 @@
 
   .immaculate-rankings:has(.stacked-table) > p { display: none; }
 
+  .immaculate-rankings-scroll .stacked-table {
+    .immaculate-ranking-player { position: static; }
+    tr.table-primary { background: var(--duel-selected); }
+  }
+
   .speaks-statistics-table {
     tr { overflow-wrap: anywhere; }
     @media (max-width: 359.98px) {
@@ -156,9 +160,7 @@
   }
 
   .statistics-page canvas { max-width: 100%; }
-}
 
-@media screen and (max-width: 991.98px) {
   // Keep the drag handle, place and delete action together as rows are added.
   .formset-table {
     display: block;
@@ -180,9 +182,19 @@
       > td { border: 0; padding: 0.25rem; }
       .place-number { text-align: left !important; font-weight: 600; }
       .place-number::before { content: "Place "; }
-      .form-fields { grid-column: 1 / -1; grid-row: 2; min-width: 0; }
+      .form-fields {
+        grid-column: 1 / -1;
+        grid-row: 2;
+        min-width: 0;
+        :is(.row, .form-row) { --gutter: 0px; }
+      }
     }
   }
 
-  #data-entry-form .select2-container { min-width: 0 !important; max-width: 100%; }
+  // Select2 attaches the open menu to the body and sets a 20em minimum on both containers.
+  body > .select2-container--open,
+  :is(.directory, .stacked-table, #data-entry-form, #debater_create_form) .select2-container {
+    min-width: 0 !important;
+    max-width: 100%;
+  }
 }
