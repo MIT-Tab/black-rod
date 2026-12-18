@@ -3,13 +3,10 @@
 {% block title %}
     {{ object.title }}
 {% endblock title %}
+{% block record_heading %}{{ object.title }}{% endblock record_heading %}
 {% block detail_view %}
     <table class="table table-bordered">
         <tbody>
-            <tr>
-                <th scope="row">Title</th>
-                <td>{{ object.title }}</td>
-            </tr>
             <tr>
                 <th scope="row">Type</th>
                 <td>{{ object.get_resource_type_display }}</td>
@@ -46,18 +43,16 @@
 {% block added_information_view %}
     <div class="card">
         <div class="card-body">
-            <h5 class="card-title">Description</h5>
+            <h2 class="h5">Description</h2>
             {% if object.description %}
                 <p style="white-space: pre-wrap;">{{ object.description }}</p>
             {% else %}
                 <p class="text-muted">No description provided.</p>
             {% endif %}
             {% if object.usage_permissions %}
-                <hr />
-                <h6 class="mb-2">Usage Permissions</h6>
+                <h2 class="h5">Usage Permissions</h2>
                 <p style="white-space: pre-wrap;">{{ object.usage_permissions }}</p>
             {% endif %}
-            <hr />
             <a href="{{ object.content_link }}" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
                 View Resource ↗
             </a>

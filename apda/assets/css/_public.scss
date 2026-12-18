@@ -1,0 +1,228 @@
+// Directory and record pages use the same gutters and hierarchy as the boards.
+.results-page {
+  max-width: 80rem;
+  margin: clamp(1rem, 3vw, 2rem) auto 3rem;
+  .table { margin-bottom: 0; }
+}
+
+:is(.results-page, .results-heading) h1 {
+  font-size: clamp(1.625rem, 2.4vw, 2rem);
+  overflow-wrap: anywhere;
+}
+
+.standings-page > .results-heading {
+  margin-block: 1rem 0.5rem;
+  a { text-decoration: underline; text-underline-offset: 0.2em; }
+}
+
+.reading-page {
+  max-width: 46rem;
+  overflow-wrap: anywhere;
+}
+
+.video-details {
+  overflow-wrap: anywhere;
+  h2:not(:first-child) { margin-top: 1.25rem; }
+}
+
+.record-video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  display: block;
+  border: 0;
+}
+
+.results-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+  margin-bottom: 1rem;
+
+  h1 { margin: 0 auto 0 0; }
+}
+
+// Only reading tables lose the cell borders. Editable grids keep their rules.
+:is(.results-page, .statistics-page, .elo-dashboard) .table {
+  > :is(thead, tbody, tfoot) > tr > :is(th, td) { border: 0; }
+  > thead th { font-weight: 700; }
+  > tbody > tr:nth-child(even):not(.shaded) { background: var(--ui-stripe); }
+  &.table-striped > tbody > tr:nth-child(odd) { background: transparent; }
+  > tbody > tr:hover > td { background: var(--surface-hover); }
+  &.stacked-table > tbody > tr { border: 0; }
+
+  &.stacked-table thead:has(a) tr {
+    background: var(--surface-hover);
+    padding: 0.2rem 0.625rem;
+  }
+}
+
+.search-page {
+  max-width: 50rem;
+  h1 { margin-bottom: 1rem; }
+  table { margin-bottom: 1rem; }
+}
+
+.directory, .record {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: start;
+  > * { min-width: 0; }
+}
+
+.directory-tools { margin-bottom: 1rem; }
+.directory-filters {
+  summary {
+    color: var(--link);
+    font-weight: 600;
+    padding-block: 0.5rem;
+    width: fit-content;
+  }
+  form { margin-top: 0.75rem; }
+  label { margin-bottom: 0.25rem; font-weight: 500; }
+  .form-group { margin-bottom: 0.75rem; }
+  .form-control + .form-control { margin-top: 0.375rem; }
+  .select2-container--default .select2-selection--multiple {
+    border-radius: var(--ui-radius);
+    border-color: var(--ui-control-border);
+    min-height: 2.5rem;
+  }
+}
+.directory-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.directory-results {
+  .pagination { margin-top: 1rem; }
+  th a { display: block; }
+  th a:hover { text-underline-offset: 0.2em; }
+  td[colspan]:only-child { padding-block: 1rem; }
+}
+
+.record {
+  row-gap: 1.5rem;
+  .card {
+    background: transparent;
+    border: 0;
+    border-radius: 0;
+  }
+  .card-body { padding: 0; }
+  .card + .card { margin-top: 1.75rem; }
+  .card-title { margin-bottom: 0.75rem; }
+  .nav { margin-bottom: 0; font-size: 1.0625rem; }
+  .card-title:has(> .float-right) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.375rem 1rem;
+  }
+  .nav-fill { justify-content: space-around; }
+  .recorded-rounds .table > tbody > tr:not(.shaded) { background: transparent; }
+  .recorded-rounds .shaded {
+    background: var(--surface-hover);
+    color: var(--heading);
+    td:first-child { font-weight: 600; }
+  }
+}
+
+.record-links { display: none; }
+.record-info {
+  overflow-wrap: anywhere;
+  .results-heading h1 { flex-basis: 100%; }
+  .table th { color: var(--heading); font-weight: 600; width: 39%; }
+  .table :is(th, td) { vertical-align: top; }
+  .table ul { padding-left: 0; list-style: none; margin-bottom: 0; }
+  .table li + li { margin-top: 0.5rem; }
+}
+.record-related:not(:has(*)) { display: none; }
+
+@media (min-width: 992px) {
+  .results-page { width: 93%; }
+  .recorded-rounds {
+    td { padding-block: 0.375rem; }
+    .shaded td { padding-block: 0.625rem; }
+    .shaded td:is(:nth-child(2), :nth-child(3)) { white-space: nowrap; }
+  }
+  .directory, .record {
+    column-gap: clamp(1.75rem, 3.5vw, 3.5rem);
+    grid-template-rows: min-content 1fr;
+  }
+  .directory {
+    grid-template-columns: minmax(14rem, 22%) minmax(0, 1fr);
+    grid-template-areas: "tools title" "tools results";
+    .results-heading { grid-area: title; }
+    .directory-tools { grid-area: tools; }
+    .directory-results { grid-area: results; }
+  }
+  .directory-filters summary {
+    font-size: 1.25rem;
+    color: var(--heading);
+    padding-block: 0.3125rem;
+  }
+  .record {
+    grid-template-columns: minmax(18rem, 30%) minmax(0, 1fr);
+    grid-template-areas: "info results" "related results";
+    .record-info { grid-area: info; }
+    .record-related { grid-area: related; }
+    .record-results { grid-area: results; }
+  }
+}
+
+// Leave room for names when the sidebar first appears.
+@media (min-width: 992px) and (max-width: 1399.98px) {
+  .directory, .record {
+    width: 98%;
+    column-gap: 1.75rem;
+    .table {
+      font-size: 0.9375rem;
+      th, td { padding-inline: 0.3125rem; }
+    }
+  }
+}
+
+@media (max-width: 991.98px) {
+  .directory {
+    .results-heading { margin-bottom: 0; }
+    &:has(.standings-scroll) { margin-inline: 0.35rem; }
+    .table-responsive:not(.standings-scroll) .table:not(.stacked-table) {
+      font-size: 0.9375rem;
+      th, td { padding-inline: 0.25rem; }
+    }
+  }
+  .record-info .results-heading:has(+ .record-links) { margin-bottom: 0.25rem; }
+  .record-links {
+    display: flex;
+    flex-wrap: wrap;
+    column-gap: 1rem;
+    margin-bottom: 0.5rem;
+    a { padding-block: 0.375rem; text-decoration: underline; text-underline-offset: 0.2em; }
+  }
+  .record :is(.card-title, [role="tablist"]) { scroll-margin-top: 1rem; }
+  .record {
+    .table:not(.stacked-table) { font-size: 0.9375rem; }
+    .table:not(.stacked-table) :is(td, th) { padding-inline: 0.375rem; }
+    .nav { gap: 0.25rem 0.875rem; }
+  }
+}
+
+.account-content {
+  max-width: 28rem;
+  margin: clamp(1.5rem, 6vw, 4rem) auto;
+  overflow-wrap: anywhere;
+
+  h1 { margin-bottom: 1rem; }
+  h2 { margin-top: 1.75rem; font-size: 1.25rem; }
+  label { font-weight: 500; margin-bottom: 0.25rem; }
+  input:not([type="checkbox"], [type="radio"], [type="hidden"], [type="submit"]), select {
+    display: block;
+    width: 100%;
+    min-height: 2.5rem;
+    padding: 0.375rem 0.65rem;
+    border: 1px solid var(--ui-control-border);
+    border-radius: var(--ui-radius);
+    background: var(--surface);
+  }
+  input::placeholder { color: var(--muted-ink); }
+  .helptext { font-size: 0.9375rem; }
+  .errorlist { color: #a32535; }
+  [data-theme="dark"] & .errorlist { color: #ffabb0; }
+  .account-links { display: flex; flex-wrap: wrap; gap: 0.5rem 1rem; margin-bottom: 1.5rem; }
+}

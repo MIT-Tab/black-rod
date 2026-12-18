@@ -31,6 +31,7 @@ type Fields = HashMap<String, String>;
 type Errors = HashMap<&'static str, Vec<String>>;
 
 pub(crate) struct Visit {
+    uri: axum::http::Uri,
     pub(crate) headers: HeaderMap,
     pub(crate) origin: String,
     pub(crate) fields: Option<Fields>,
@@ -70,6 +71,7 @@ pub(crate) async fn visit(state: &AppState, request: Request) -> Result<Visit, B
         .or_else(|| query.get("next"))
         .map_or_else(String::new, |next| login::safe_next(next, &origin));
     Ok(Visit {
+        uri: parts.uri,
         headers: parts.headers,
         origin,
         fields,
@@ -91,14 +93,13 @@ pub(crate) fn render(
         .as_deref()
         .map(|secret| flash::messages(&visit.headers, secret))
         .unwrap_or_default();
-    let assets = state.bundles();
+    let common = web::base_context(state, user, &visit.uri);
+    let page_context = context! { ..common, ..bindings };
     let html = web::render(
         page,
         context! {
-            csrf=>token, user, next=>&visit.next, messages=>&notices,
-            bundles=>&assets.scripts, style_bundles=>&assets.styles,
-            inline_css=>assets.inline_css.as_deref(), chunk_styles=>&assets.chunk_styles,
-            ..bindings
+            csrf=>token, next=>&visit.next, messages=>&notices,
+            ..page_context
         },
     )
     .map_err(|error| {

@@ -11,10 +11,6 @@
     <table class="table table-bordered">
         <tbody>
             <tr>
-                <th scope="row">Name</th>
-                <td>{{ object.name }}</td>
-            </tr>
-            <tr>
                 <th scope="row">Debaters</th>
                 <td>
                     <ul>
@@ -34,17 +30,17 @@
 {% block added_information_view %}
     <div class="card mb-2">
         <div class="card-body">
-            <h5 class="card-title pb-2">
+            <h5 class="card-title">
                 Team Results
                 {% if user.is_authenticated %}
                     <ul class="nav nav-pills float-right">
                         {% if not 'all' in request.GET %}
-                            <li clas="nav-item">
+                            <li class="nav-item">
                                 <a class="nav-link"
                                    href="{{ request.path }}?season={{ current_season }}&all=1">All Results</a>
                             </li>
                         {% else %}
-                            <li clas="nav-item">
+                            <li class="nav-item">
                                 <a class="nav-link"
                                    href="{{ request.path }}?season={{ current_season }}">Awards Only</a>
                             </li>
@@ -52,7 +48,6 @@
                     </ul>
                 {% endif %}
             </h5>
-            <hr />
             {% include "base/results/full_team.html" with results=team_results %}
         </div>
     </div>
@@ -61,10 +56,9 @@
         {% if not object.hybrid and totys|length > 0 %}
             <div class="card">
                 <div class="card-body">
-                    <h5 class="card-title pb-2">
+                    <h5 class="card-title">
                         <a href="{% url 'core:index' %}?default=toty">TOTY</a>
                     </h5>
-                    <hr />
                     <table class="table table-bordered table-hover table-striped">
                         <thead>
                             <th>Place</th>

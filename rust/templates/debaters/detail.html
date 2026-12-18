@@ -24,6 +24,14 @@
     {% endif %}
 {% endblock extra_buttons %}
 {% block detail_view %}
+    {% if teams or videos or totys or sotys or notys %}
+        <nav class="record-links" aria-label="Debater sections">
+            <a href="#debater-results">Results</a>
+            {% if videos %}<a href="#videos">Videos</a>{% endif %}
+            {% if totys or sotys or notys %}<a href="#otys_pills">Standings</a>{% endif %}
+            {% if teams %}<a href="#partners">Partners</a>{% endif %}
+        </nav>
+    {% endif %}
     {% if object.user == request.user or request.user.is_superuser %}
         <div class="mb-3">
             <a href="{% url 'core:debater_profile_edit' object.pk %}" class="btn btn-primary btn-sm">
@@ -32,13 +40,9 @@
         </div>
     {% endif %}
     
-    <div class="table-responsive" tabindex="0" role="region" aria-label="Tournament results">
+    <div class="table-responsive" tabindex="0" role="region" aria-label="Debater details">
         <table class="table table-bordered">
             <tbody>
-                <tr>
-                    <th scope="row">Name</th>
-                    <td>{{ object.name }}</td>
-                </tr>
                 <tr>
                     <th scope="row">School</th>
                     <td>
@@ -112,8 +116,8 @@
     {% if totys|length > 0 or sotys|length > 0 or notys|length > 0 %}
         <div class="card mt-3 mb-3">
             <div class="card-body">
-                <h5 class="card-title pb-2">
-                    <ul class="nav nav-pills nav-fill" id="otys_pills" role="tablist">
+                <h5 class="card-title">
+                    <ul class="nav nav-pills nav-fill" id="otys_pills" role="tablist" aria-label="Season standings">
                         {% if totys|length > 0 %}
                             <li class="nav-item">
                                 <a class="nav-link active" id="_TOTY" data-ui-tab href="#toty">TOTY</a>
@@ -238,8 +242,7 @@
     {% endif %}
     <div class="card mb-2">
         <div class="card-body">
-            <h5 class="card-title">Partners</h5>
-            <hr />
+            <h2 class="h5 card-title" id="partners">Partners</h2>
             <ul>
                 {% for team in teams %}
                     <li>
@@ -285,17 +288,17 @@
 {% block added_information_view %}
     <div class="card mb-3">
         <div class="card-body">
-            <h5 class="card-title pb-2">
+            <h5 class="card-title" id="debater-results">
                 Results
                 <ul class="nav nav-pills float-right">
                     {% if user.is_authenticated %}
                         {% if not 'all' in request.GET %}
-                            <li clas="nav-item">
+                            <li class="nav-item">
                                 <a class="nav-link"
                                    href="{{ request.path }}?season={{ current_season }}&all=1">All Results</a>
                             </li>
                         {% else %}
-                            <li clas="nav-item">
+                            <li class="nav-item">
                                 <a class="nav-link"
                                    href="{{ request.path }}?season={{ current_season }}">Awards Only</a>
                             </li>
@@ -321,7 +324,6 @@
                     </li>
                 </ul>
             </h5>
-            <hr />
             {% for tournament in results %}
                 {% if tournament.tab_card and user.is_authenticated %}
                     <dialog class="modal" id="tournament_{{ tournament.id }}" aria-labelledby="tournament_{{ tournament.id }}-title" closedby="any">
@@ -425,8 +427,8 @@
     </div>
     <div class="card">
         <div class="card-body">
-            <h5 class="card-title pb-2">Videos</h5>
-            <div class="table-responsive" tabindex="0" role="region" aria-label="Judged rounds">
+            <h2 class="h5 card-title" id="videos">Videos</h2>
+            <div class="table-responsive" tabindex="0" role="region" aria-label="Videos">
                 <table class="table table-bordered">
                     <thead>
                         <th>ID</th>

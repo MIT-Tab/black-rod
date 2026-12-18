@@ -18,6 +18,13 @@
     {% endif %}
 {% endblock extra_buttons %}
 {% block detail_view %}
+    {% if varsity_team_results or novice_team_results or varsity_speaker_results or novice_speaker_results or object.videos.all %}
+        <nav class="record-links" aria-label="Tournament sections">
+            {% if varsity_team_results or novice_team_results %}<a href="#team-results">Teams</a>{% endif %}
+            {% if varsity_speaker_results or novice_speaker_results %}<a href="#speaker-results">Speakers</a>{% endif %}
+            {% if object.videos.all %}<a href="#videos">Videos</a>{% endif %}
+        </nav>
+    {% endif %}
     {% if archive_available %}
         <a class="btn btn-outline-primary mb-3" href="/core/tournaments/{{ object.id }}/tab-cards/">Tab Cards</a>
     {% endif %}
@@ -37,10 +44,6 @@
 
     <table class="table table-bordered">
         <tbody>
-            <tr>
-                <th scope="row">Name</th>
-                <td>{{ object.name }}</td>
-            </tr>
             <tr>
                 <th scope="row">Host School</th>
                 <td>
@@ -117,9 +120,9 @@
     {% if tab_cards_search_enabled and tab_cards_available and user.is_authenticated %}
         <div class="card mt-3 mb-3" id="tab-cards">
             <div class="card-body">
-                <h5 class="card-title pb-2">Teams</h5>
+                <h5 class="card-title">Teams</h5>
                 <div class="form-group">
-                    <label>Search Tab Cards</label>
+                    <label for="teams">Search Tab Cards</label>
                     <input type="text" class="form-control" id="teams" placeholder="Team Name">
                 </div>
                 <table id="team_list">
@@ -141,9 +144,9 @@
     {% if varsity_team_results|length > 0 or novice_team_results|length > 0 %}
         <div class="card mb-3">
             <div class="card-body">
-                <h5 class="card-title pb-2">
+                <h5 class="card-title" id="team-results">
                     Team Results
-                    <ul class="nav nav-pills float-right" id="results_pills" role="tablist">
+                    <ul class="nav nav-pills float-right" role="tablist" aria-label="Team results">
                         {% if varsity_team_results|length > 0 %}
                             <li class="nav-item">
                                 <a class="nav-link active"
@@ -162,7 +165,6 @@
                         {% endif %}
                     </ul>
                 </h5>
-                <hr />
                 <div class="tab-content" id="results">
                     {% if varsity_team_results|length > 0 %}
                         <div class="tab-pane fade show active" id="varsity" role="tabpanel">
@@ -183,9 +185,9 @@
     {% if varsity_speaker_results|length > 0 or novice_speaker_results|length > 0 %}
         <div class="card mb-3">
             <div class="card-body">
-                <h5 class="card-title pb-2">
+                <h5 class="card-title" id="speaker-results">
                     Speaker Results
-                    <ul class="nav nav-pills float-right" id="results_pills" role="tablist">
+                    <ul class="nav nav-pills float-right" role="tablist" aria-label="Speaker results">
                         {% if varsity_speaker_results|length > 0 %}
                             <li class="nav-item">
                                 <a class="nav-link active"
@@ -204,8 +206,7 @@
                         {% endif %}
                     </ul>
                 </h5>
-                <hr />
-                <div class="tab-content" id="results">
+                <div class="tab-content">
                     {% if varsity_speaker_results|length > 0 %}
                         <div class="tab-pane fade show active"
                              id="varsity_speakers"
@@ -227,58 +228,60 @@
     {% if object.videos.all|length > 0 %}
         <div class="card">
             <div class="card-body">
-                <h5 class="card-title pb-2">Videos</h5>
-                <table class="table table-bordered">
-                    <thead>
-                        <th>ID</th>
-                        <th>Tournament</th>
-                        <th>Round</th>
-                        <th>PM</th>
-                        <th>MG</th>
-                        <th>LO</th>
-                        <th>MO</th>
-                        <th>Tags</th>
-                    </thead>
-                    <tbody>
-                        {% for video in object.videos.all %}
-                            <tr>
-                                <td>
-                                    <a href="{{ video.get_absolute_url }}">{{ video.id }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.tournament.get_absolute_url }}">{{ video.tournament.name }}</a> ({{ video.tournament.get_season_display }})
-                                </td>
-                                <td>
-                                    <a href="{{ video.get_absolute_url }}">{{ video.get_round_display }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.pm.get_absolute_url }}">{{ video.pm }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.mg.get_absolute_url }}">{{ video.mg }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.lo.get_absolute_url }}">{{ video.lo }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.mo.get_absolute_url }}">{{ video.mo }}</a>
-                                </td>
-                                <td>
-                                    {% for tag in video.tags.all %}
-                                        <a href="{% url 'core:tag_detail' tag.name %}">{{ tag.name }}</a>
-                                        {% if not forloop.last %},{% endif %}
-                                    {% endfor %}
-                                </td>
-                            </tr>
-                        {% empty %}
-                            <tr>
-                                <td colspan="8">
-                                    <center>There are no videos under this tournament visible to you</center>
-                                </td>
-                            </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
+                <h2 class="h5 card-title" id="videos">Videos</h2>
+                <div class="table-responsive" tabindex="0" role="region" aria-label="Videos">
+                    <table class="table table-bordered">
+                        <thead>
+                            <th>ID</th>
+                            <th>Tournament</th>
+                            <th>Round</th>
+                            <th>PM</th>
+                            <th>MG</th>
+                            <th>LO</th>
+                            <th>MO</th>
+                            <th>Tags</th>
+                        </thead>
+                        <tbody>
+                            {% for video in object.videos.all %}
+                                <tr>
+                                    <td>
+                                        <a href="{{ video.get_absolute_url }}">{{ video.id }}</a>
+                                    </td>
+                                    <td>
+                                        <a href="{{ video.tournament.get_absolute_url }}">{{ video.tournament.name }}</a> ({{ video.tournament.get_season_display }})
+                                    </td>
+                                    <td>
+                                        <a href="{{ video.get_absolute_url }}">{{ video.get_round_display }}</a>
+                                    </td>
+                                    <td>
+                                        <a href="{{ video.pm.get_absolute_url }}">{{ video.pm }}</a>
+                                    </td>
+                                    <td>
+                                        <a href="{{ video.mg.get_absolute_url }}">{{ video.mg }}</a>
+                                    </td>
+                                    <td>
+                                        <a href="{{ video.lo.get_absolute_url }}">{{ video.lo }}</a>
+                                    </td>
+                                    <td>
+                                        <a href="{{ video.mo.get_absolute_url }}">{{ video.mo }}</a>
+                                    </td>
+                                    <td>
+                                        {% for tag in video.tags.all %}
+                                            <a href="{% url 'core:tag_detail' tag.name %}">{{ tag.name }}</a>
+                                            {% if not forloop.last %},{% endif %}
+                                        {% endfor %}
+                                    </td>
+                                </tr>
+                            {% empty %}
+                                <tr>
+                                    <td colspan="8">
+                                        <center>There are no videos under this tournament visible to you</center>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                </div>
             </div>
         </div>
     {% endif %}

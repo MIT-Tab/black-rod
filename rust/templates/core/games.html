@@ -3,22 +3,13 @@
     Games · APDA Standings
 {% endblock title %}
 {% block content %}
-    <main class="container py-4 py-md-5">
+    <main class="results-page reading-page">
         <h1 class="mb-4">Games</h1>
-        <div class="row">
-            <div class="col-md-7 col-lg-5">
-                <article class="card shadow-sm">
-                    <div class="card-body p-4">
-                        <div class="d-flex align-items-center flex-wrap mb-3">
-                            <h2 class="h4 mb-0 mr-2">Immaculate Grid</h2>
-                            <span class="badge badge-light">Beta</span>
-                        </div>
-                        <p>Match debaters to both clues in each square of a new daily grid.</p>
-                        <a class="btn btn-primary" href="{% url 'core:immaculate_grid' %}">Play today</a>
-                        {% if not request.user.is_authenticated %}<p class="small text-muted mt-2 mb-0">Sign in to play.</p>{% endif %}
-                    </div>
-                </article>
-            </div>
-        </div>
+        <article>
+            <h2 class="h4">Immaculate Grid <small class="text-muted">Beta</small></h2>
+            <p>Match debaters to both clues in each square of a new daily grid.</p>
+            <a class="btn btn-primary" href="{% url 'core:immaculate_grid' %}">Play today</a>
+            {% if not request.user.is_authenticated %}<p class="text-muted mt-2">Sign in to play.</p>{% endif %}
+        </article>
     </main>
 {% endblock content %}

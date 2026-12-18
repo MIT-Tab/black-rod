@@ -43,15 +43,22 @@
       border-top: 1px solid var(--line);
     }
     td { border: 0; padding: 0; overflow-wrap: anywhere; }
-    tr.shaded td:first-child { flex-basis: 100%; font-weight: 600; }
-    tr:not(.shaded) td:first-child { display: none; }
+    tr.shaded {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      gap: 0.2rem 0.75rem;
+      td:first-child { font-weight: 600; }
+      td:nth-child(n+4) { grid-column: 1 / -1; }
+      .btn-link { padding: 0.2rem 0; }
+    }
+    tr:not(.shaded) {
+      padding-block: 0.375rem;
+      border: 0;
+      td:first-child { display: none; }
+    }
   }
 
   .directory {
-    --gutter: 0px;
-
-    .card { margin-inline: 0 !important; }
-    .pagination { flex-wrap: wrap; }
     .stacked-table thead tr::before {
       content: "Sort by";
       color: var(--muted-ink);

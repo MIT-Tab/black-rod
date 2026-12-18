@@ -2,6 +2,10 @@
 {% load static %}
 {% url 'core:live_standings' as live_standings_url %}
 {% get_menu "NAV_MENU_LEFT" as left_menu %}
+{% set sign_in_url = "/accounts/login/" %}
+{% if request is defined and request.path and "/accounts/" not in request.path and request.path != "/auth/login/" %}
+    {% set sign_in_url = sign_in_url ~ "?next=" ~ (request.path|urlencode) %}
+{% endif %}
 <nav class="apda-unified-nav" role="navigation" aria-label="Primary Navigation">
     <div class="apda-nav-left">
         <button class="apda-nav-toggler"
@@ -96,7 +100,7 @@
                 </a>
                 <a class="apda-hdr-btn apda-hdr-btn-logout" href="/accounts/logout/">Log Out</a>
             {% else %}
-                <a class="apda-hdr-btn" href="{% if request is defined and request.path %}/accounts/login/?next={{ request.path|urlencode }}{% else %}/accounts/login/{% endif %}">Sign In</a>
+                <a class="apda-hdr-btn" href="{{ sign_in_url }}">Sign In</a>
             {% endif %}
         </div>
     </div>
@@ -149,7 +153,7 @@
         {% if request is defined and request.user is defined and request.user.is_authenticated %}
             <a class="apda-dr-auth-btn" href="/accounts/logout/">Log Out ({{ request.user.display_name }})</a>
         {% else %}
-            <a class="apda-dr-auth-btn" href="{% if request is defined and request.path %}/accounts/login/?next={{ request.path|urlencode }}{% else %}/accounts/login/{% endif %}">Sign In with APDA Account</a>
+            <a class="apda-dr-auth-btn" href="{{ sign_in_url }}">Sign In with APDA Account</a>
         {% endif %}
     </div>
 </aside>

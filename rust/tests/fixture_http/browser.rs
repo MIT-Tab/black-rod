@@ -195,6 +195,14 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         .evaluate("localStorage.setItem('theme', 'dark');", json!([]))
         .await;
     desktop.audit(&base, &axe, PUBLIC).await;
+    desktop.visit(&format!("{base}/core/debaters/")).await;
+    let filters = desktop
+        .evaluate(
+            "return !!document.querySelector('.directory-filters[open] input[type=submit]')?.offsetWidth;",
+            json!([]),
+        )
+        .await;
+    assert_eq!(filters, true);
     desktop.visit(&format!("{base}/accounts/login/")).await;
     desktop
         .evaluate(
@@ -383,8 +391,14 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                         const table = document.querySelector('.table-container table');
                         const container = table.parentElement;
                         const cells = [...table.tBodies[0].rows[0].cells];
+                        const filters = document.querySelector('.directory-filters');
+                        const collapsed = !filters.open;
+                        filters.querySelector('summary').click();
                         done({
-                            fits: container.scrollWidth <= container.clientWidth + 1,
+                            fits: container.scrollWidth <= container.clientWidth + 1 &&
+                                document.documentElement.scrollWidth <= document.documentElement.clientWidth,
+                            filters: collapsed && filters.open && !!filters.querySelector('input[type=submit]').offsetWidth,
+                            sourceSans: getComputedStyle(table).fontFamily.includes('Source Sans 3'),
                             labels: cells.every(cell => cell.dataset.column && cell.offsetWidth),
                             sortable: !!table.querySelector('thead a').offsetWidth,
                             linked: !!table.querySelector('tbody a').offsetWidth,
@@ -396,7 +410,10 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         .await;
     assert_eq!(
         directory,
-        json!({"fits":true, "labels":true, "sortable":true, "linked":true})
+        json!({
+            "fits":true, "filters":true, "sourceSans":true,
+            "labels":true, "sortable":true, "linked":true
+        })
     );
     server.abort();
 }
@@ -504,11 +521,11 @@ const PUBLIC: &[(&str, &str)] = &[
     ("/core/teams/", ".table"),
     ("/core/tournaments/", ".table"),
     ("/core/motions/", "form"),
-    ("/core/resources/", ".card"),
+    ("/core/resources/", ".directory-results"),
     ("/core/videos/", "form"),
     ("/auth/login/", "input[name='username']"),
     ("/accounts/login/", "input[name='login']"),
-    ("/search/?q=smith", ".card"),
+    ("/search/?q=smith", ".search-page"),
     ("/core/widgets/recent-results/", ".widget"),
     ("/admin/login/", "#login-form"),
     ("/api/standings/", ".breadcrumb"),
@@ -534,8 +551,8 @@ const STAFF: &[(&str, &str)] = &[
     ("/core/admin-tools/", ".card"),
     ("/core/admin/scheduling/", ".card"),
     ("/core/schools/176/edit", ".card"),
-    ("/core/debaters/1", ".card"),
-    ("/core/tournaments/269", ".card"),
+    ("/core/debaters/1", ".record-info"),
+    ("/core/tournaments/269", ".record-info"),
     ("/core/tournaments/import/", ".card"),
     ("/core/motions/create", "input[type='submit']"),
     ("/admin/", "#content-main"),

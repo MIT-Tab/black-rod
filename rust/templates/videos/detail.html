@@ -64,50 +64,28 @@
 </table>
 {% endblock detail_view %}
 {% block added_information_view %}
-    <div class="card">
-        <div class="card-body">
-            {% if embed %}
-                <div class="row">
-                    <div class="col-lg-8">
-                        <iframe width="100%"
-                            height=480"
-                            src="{{ embed_link }}"
-                            allow="autoplay; fullscreen"
-                            allowfullscreen>
-                        </iframe>
-                    </div>
-                    <div class="col-lg-4">
-                        <h6>Case</h6>
-                        {% if object.case != '' %}
-                            {{ object.case|safe }}
-                        {% else %}
-                            <p class="text-muted mb-0">None</p>
-                        {% endif %}
-                    </div>
-                </div>
-                <hr />
-            {% else %}
-                <h5 class="card-title pb-2">Details</h5>
-                <h6>Case</h6>
-                {% if object.case != '' %}
-                    {{ object.case|safe }}
-                {% else %}
-                    <p class="text-muted mb-0">None</p>
-                {% endif %}
-                <hr />
-            {% endif %}
-            <h6>Description</h6>
-            {% if object.description != '' %}
-                {{ object.description|safe }}
-            {% else %}
-                <p class="text-muted mb-0">None</p>
-            {% endif %}
-            <hr />
-            <h6>Tags</h6>
-            {% for tag in object.tags.all %}
-                <a href="{% url 'core:tag_detail' tag.name %}">{{ tag.name }}</a>
-                {% if not forloop.last %},{% endif %}
-            {% endfor %}
-        </div>
-    </div>
+    <section class="video-details" aria-label="Video details">
+        {% if embed %}
+            <iframe class="record-video" title="{{ object }}" src="{{ embed_link }}"
+                    allow="autoplay; fullscreen" allowfullscreen></iframe>
+        {% endif %}
+        <h2 class="h5">Case</h2>
+        {% if object.case != '' %}
+            {{ object.case|safe }}
+        {% else %}
+            <p class="text-muted">None</p>
+        {% endif %}
+        <h2 class="h5">Description</h2>
+        {% if object.description != '' %}
+            {{ object.description|safe }}
+        {% else %}
+            <p class="text-muted">None</p>
+        {% endif %}
+        <h2 class="h5">Tags</h2>
+        {% for tag in object.tags.all %}
+            <a href="{% url 'core:tag_detail' tag.name %}">{{ tag.name }}</a>{% if not forloop.last %}, {% endif %}
+        {% empty %}
+            <p class="text-muted">None</p>
+        {% endfor %}
+    </section>
 {% endblock added_information_view %}
