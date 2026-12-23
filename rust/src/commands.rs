@@ -153,7 +153,7 @@ impl AppState {
         let seasons = if refresh {
             self.current_season..=self.current_season
         } else {
-            2004..=self.current_season
+            crate::FIRST_SEASON..=self.current_season
         };
         for season in seasons {
             let boards = if refresh {
@@ -311,7 +311,7 @@ impl AppState {
                        OR EXISTS(SELECT 1 FROM core_speakerresult r WHERE r.debater_id=d.id)
                      THEN 1 ELSE 0 END AS result
                  FROM core_debater d LEFT JOIN core_school s ON s.id=d.school_id
-                 WHERE d.id>=$1 AND NOT d.temporary AND NOT d.synthetic
+                 WHERE d.id>=$1 AND NOT d.temporary AND NOT d.synthetic AND NOT d.recovered
              ), grouped AS (
                  SELECT candidates.*,
                      MIN(result) OVER(PARTITION BY first_name,last_name,school_id) AS minimum,
@@ -487,7 +487,7 @@ impl AppState {
             "WITH participation AS ({PARTICIPATION}), seasons AS (
                  SELECT d.id, MIN(p.season) AS first_season, MAX(p.season) AS latest_season
                  FROM core_debater d LEFT JOIN participation p ON p.debater_id=d.id
-                 WHERE NOT d.temporary AND NOT d.synthetic
+                 WHERE NOT d.temporary AND NOT d.synthetic AND NOT d.recovered
                  GROUP BY d.id HAVING COUNT(CASE WHEN p.season=$1 THEN 1 END)>0 OR $1 IS NULL
              )
              UPDATE core_debater SET {set} FROM seasons WHERE core_debater.id=seasons.id"

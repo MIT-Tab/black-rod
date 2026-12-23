@@ -180,8 +180,13 @@ async fn tournament(
     {
         return Ok(Ok(Some((id, name))));
     }
-    let matches = sqlx::query("SELECT CAST(id AS BIGINT) AS id,name FROM core_tournament WHERE LOWER(name)=LOWER($1) LIMIT 2")
-        .bind(value).fetch_all(pool).await?;
+    let matches = sqlx::query(
+        "SELECT CAST(id AS BIGINT) AS id,name FROM core_tournament
+         WHERE LOWER(name)=LOWER($1) AND NOT recovered LIMIT 2",
+    )
+    .bind(value)
+    .fetch_all(pool)
+    .await?;
     Ok(match matches.as_slice() {
         [] => Err(format!("tournament '{value}' was not found")),
         [row] => Ok(Some((row.try_get("id")?, row.try_get("name")?))),

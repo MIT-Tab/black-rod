@@ -58,6 +58,9 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
         if !valid {
             return error("Invalid season");
         }
+        if !crate::rescored(selected) {
+            return error("Standings before 2004-05 stay as the league published them");
+        }
         let result = async {
             let mut tx = state.pool.begin().await?;
             standings::recompute_rankings(&mut tx, selected, ranking, state.current_season).await?;
@@ -85,7 +88,7 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
     let html = match web::render(
         "admin/rankings_recompute.html",
         context! {
-            seasons=>web::seasons(state.current_season), ranking_types=>TYPES, csrf=>token, ..bindings
+            seasons=>web::rescored_seasons(state.current_season), ranking_types=>TYPES, csrf=>token, ..bindings
         },
     ) {
         Ok(html) => html,

@@ -120,6 +120,11 @@ impl Results {
         standings: &mut [Value],
         dates: &mut BTreeSet<String>,
     ) -> Result<(), ApiError> {
+        // Only the final standings say what each result was worth on the older scale.
+        if season < crate::FIRST_RESCORED_SEASON {
+            stored_markers(standings, dates);
+            return Ok(());
+        }
         let (query, reaff_query, source_key) = match self {
             Self::Team => (TEAM_RESULTS, TEAM_REAFF, "source_team_id"),
             Self::Speaker => (SPEAKER_RESULTS, SPEAKER_REAFF, "source_debater_id"),
@@ -203,6 +208,30 @@ impl Results {
             entry["all_markers"] = Value::Array(all);
         }
         Ok(())
+    }
+}
+
+/// Replays the credits stored with the final standings. A published total can be higher
+/// than its credits when a tournament's results are lost, so a few rows end lower here.
+fn stored_markers(standings: &mut [Value], dates: &mut BTreeSet<String>) {
+    for entry in standings {
+        let stored = entry["markers"].as_array().cloned().unwrap_or_default();
+        let all: Vec<_> = stored
+            .into_iter()
+            .filter(|marker| marker["tournament"]["date"].is_string())
+            .map(|marker| {
+                json!({
+                    "points": marker["points"],
+                    "type": "Varsity",
+                    "earned_on": marker["tournament"]["date"],
+                    "tournament": marker["tournament"],
+                    "result_id": marker["tournament"]["id"],
+                    "from_reaff": false,
+                })
+            })
+            .collect();
+        dates.extend(all.iter().map(date_key).map(str::to_owned));
+        entry["all_markers"] = Value::Array(all);
     }
 }
 
@@ -419,7 +448,11 @@ async fn load(pool: &AnyPool, season: i32, origin: &str) -> Result<Arc<Replay>, 
         },
         async {
             let mut dates = BTreeSet::new();
-            let schools = coty(pool, season, origin, &mut dates).await?;
+            let schools = if season < crate::FIRST_RESCORED_SEASON {
+                Vec::new()
+            } else {
+                coty(pool, season, origin, &mut dates).await?
+            };
             Ok::<_, ApiError>((schools, dates))
         },
     )?;

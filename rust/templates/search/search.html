@@ -12,6 +12,7 @@
                         <tr>
                             <td>
                                 <a href="{{ result.object.get_absolute_url }}">{{ result.object.name }}</a> (<a href="{{ result.object.school.get_absolute_url }}">{{ result.object.school.name }}</a>)
+                                {% if result.object.recovered %}<span class="badge badge-secondary">Recovered</span>{% endif %}
                             </td>
                         </tr>
                     {% empty %}

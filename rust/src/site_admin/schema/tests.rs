@@ -19,7 +19,9 @@ fn admin_season_choices_follow_the_running_season() {
             assert_eq!(choices[0].1, "2027-28");
             assert_eq!(choices[23].0, "2004");
             assert_eq!(choices[23].1, "2004-05");
-            assert_eq!(choices.len(), 24);
+            assert_eq!(choices[28].1, "1999-00");
+            assert_eq!(choices.last().unwrap().1, "1980-81");
+            assert_eq!(choices.len(), 48);
             assert_eq!(widget.choices(2025).first().unwrap().0, "2025");
         }
     }

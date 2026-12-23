@@ -78,7 +78,7 @@
                                     <td>
                                         <a href="{% url 'core:index' %}?season={{ toty.season }}&default=toty">{{ toty.get_season_display }}</a>
                                     </td>
-                                    <td>{{ toty.points|number }}</td>
+                                    <td>{% if toty.points %}{{ toty.points|number }}{% endif %}</td>
                                 </tr>
                             {% empty %}
                                 <tr>

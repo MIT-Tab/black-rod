@@ -7,7 +7,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::{Value, json};
-use sqlx::{AnyConnection, AssertSqlSafe, Row};
+use sqlx::{AnyConnection, AssertSqlSafe, Row, any::AnyRow};
 
 use crate::{ApiError, AppState, login, schedule::season_display, session};
 
@@ -81,21 +81,26 @@ impl Kind {
             Self::ResourceTag { .. } => ("x.name", "core_resourcetag x", "x.id", &["x.name"]),
             Self::School {..} => (
                 "x.name, CAST(CASE WHEN x.temporary THEN 1 ELSE 0 END AS BIGINT) AS temporary,
-                 CAST(CASE WHEN x.synthetic THEN 1 ELSE 0 END AS BIGINT) AS synthetic",
+                 CAST(CASE WHEN x.synthetic THEN 1 ELSE 0 END AS BIGINT) AS synthetic,
+                 CAST(CASE WHEN x.recovered THEN 1 ELSE 0 END AS BIGINT) AS recovered",
                 "core_school x", "x.name, x.id", &["x.name", "x.short_name"],
             ),
             Self::Debater => (
                 "x.first_name, x.last_name, COALESCE(s.name, 'Unaffiliated') AS school,
                  CAST(CASE WHEN x.temporary THEN 1 ELSE 0 END AS BIGINT) AS temporary,
-                 CAST(CASE WHEN x.synthetic THEN 1 ELSE 0 END AS BIGINT) AS synthetic",
+                 CAST(CASE WHEN x.synthetic THEN 1 ELSE 0 END AS BIGINT) AS synthetic,
+                 CAST(CASE WHEN x.recovered THEN 1 ELSE 0 END AS BIGINT) AS recovered",
                 "core_debater x LEFT JOIN core_school s ON s.id = x.school_id",
-                "x.id DESC", &["x.first_name", "x.last_name", "s.name"],
+                "x.recovered, x.id DESC", &["x.first_name", "x.last_name", "s.name"],
             ),
             Self::Team => (
-                "x.name, CAST(CASE WHEN x.synthetic THEN 1 ELSE 0 END AS BIGINT) AS synthetic",
-                "core_team x", "x.name, x.id", &["x.name"],
+                "x.name, CAST(CASE WHEN x.synthetic THEN 1 ELSE 0 END AS BIGINT) AS synthetic,
+                 CAST(CASE WHEN x.recovered THEN 1 ELSE 0 END AS BIGINT) AS recovered",
+                "core_team x", "x.recovered, x.name, x.id", &["x.name"],
             ),
-            Self::Tournament {..} => ("x.name, x.season", "core_tournament x", "x.date", &["x.name"]),
+            Self::Tournament {..} => (
+                "x.name, x.season", "core_tournament x", "x.recovered, x.date", &["x.name"],
+            ),
             Self::Alias => (
                 "x.label AS name, CAST((SELECT COUNT(*) FROM core_debater d
                    WHERE d.alias_group_id = x.id AND NOT d.temporary AND NOT d.synthetic) AS BIGINT) AS count",
@@ -111,6 +116,16 @@ fn synthetic(value: &str) -> Option<bool> {
         "false" | "0" | "no" => Some(false),
         _ => None,
     }
+}
+
+fn mark(row: &AnyRow) -> Result<&'static str, sqlx::Error> {
+    Ok(if row.try_get::<i64, _>("synthetic")? != 0 {
+        " [Synthetic]"
+    } else if row.try_get::<i64, _>("recovered")? != 0 {
+        " [Recovered]"
+    } else {
+        ""
+    })
 }
 
 pub(crate) fn quote_pattern(value: &str) -> String {
@@ -313,12 +328,8 @@ async fn lookup(
                 } else {
                     ""
                 };
-                let synthetic = if row.try_get::<i64, _>("synthetic")? != 0 {
-                    " [Synthetic]"
-                } else {
-                    ""
-                };
-                format!("<{id}> {name}{new}{synthetic}")
+                let mark = mark(row)?;
+                format!("<{id}> {name}{new}{mark}")
             }
             Kind::Debater => {
                 let first: &str = row.try_get("first_name")?;
@@ -330,12 +341,8 @@ async fn lookup(
                 } else {
                     ""
                 };
-                let synthetic = if row.try_get::<i64, _>("synthetic")? != 0 {
-                    " [Synthetic]"
-                } else {
-                    ""
-                };
-                format!("<{id}> {}{new} ({school}){synthetic}", name.trim())
+                let mark = mark(row)?;
+                format!("<{id}> {}{new} ({school}){mark}", name.trim())
             }
             Kind::Team => {
                 name = row.try_get("name")?;
@@ -363,12 +370,8 @@ async fn lookup(
                 } else {
                     format!(" ({})", parts.join(", "))
                 };
-                let synthetic = if row.try_get::<i64, _>("synthetic")? != 0 {
-                    " [Synthetic]"
-                } else {
-                    ""
-                };
-                format!("<{id}> {name}{members}{synthetic}")
+                let mark = mark(row)?;
+                format!("<{id}> {name}{members}{mark}")
             }
             Kind::Tournament { .. } => {
                 name = row.try_get("name")?;

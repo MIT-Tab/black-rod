@@ -31,7 +31,9 @@ const COUNTS: &str = "
         ) counted) AS BIGINT) AS recurring
 ";
 
-const SEASON_LIST: &str = "SELECT DISTINCT season FROM core_tournament ORDER BY season";
+// The charts start with the first season whose tournaments are all recorded.
+const SEASON_LIST: &str =
+    "SELECT DISTINCT season FROM core_tournament WHERE season >= '1997' ORDER BY season";
 const DEBATER_SPANS: &str = "
     SELECT first_season, latest_season, CAST(COUNT(*) AS BIGINT) AS count
     FROM core_debater
@@ -303,7 +305,7 @@ struct Sizes {
 async fn season_sizes(pool: &AnyPool) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
     let rows = sqlx::query("
         SELECT season, CAST(num_teams AS BIGINT) AS teams, CAST(num_novice_debaters AS BIGINT) AS novice
-        FROM core_tournament
+        FROM core_tournament WHERE season >= '1997'
     ").fetch_all(pool).await?;
     let mut by_season = BTreeMap::<String, Sizes>::new();
     for row in rows {
@@ -359,7 +361,7 @@ async fn data(pool: &AnyPool, season: i32) -> Result<Arc<CachedStats>, ApiError>
         async { Ok::<_, ApiError>(sqlx::query(SEASON_TEAM_COUNTS).fetch_all(pool).await?) },
         async {
             Ok::<_, ApiError>(
-                sqlx::query("SELECT season, CAST(SUM(points) AS DOUBLE PRECISION) AS total FROM core_toty GROUP BY season ORDER BY season")
+                sqlx::query("SELECT season, CAST(SUM(points) AS DOUBLE PRECISION) AS total FROM core_toty WHERE points<>0 GROUP BY season ORDER BY season")
                     .fetch_all(pool)
                     .await?,
             )

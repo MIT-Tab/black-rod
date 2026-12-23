@@ -137,7 +137,8 @@ impl Fields {
             }
         }
         let season = fields.season.parse::<i32>().is_ok_and(|year| {
-            (2004..=state.current_season).contains(&year) && year.to_string() == fields.season
+            (crate::FIRST_SEASON..=state.current_season).contains(&year)
+                && year.to_string() == fields.season
         });
         let selected_type = TOURNAMENT_TYPES
             .iter()

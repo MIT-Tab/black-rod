@@ -1,6 +1,6 @@
 <div class="standings-controls mb-2">
     <div class="standings-season-controls">
-        {% if show_replay %}
+        {% if show_replay and not places_only %}
             <a class="watch-replay-btn"
                href="{% url 'core:standings_replay' %}?season={{ current_season }}&amp;default={{ standings_tab }}">
                 Watch the season replay

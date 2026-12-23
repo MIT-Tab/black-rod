@@ -1490,8 +1490,16 @@ async fn alias_suggestions_prioritize_known_seasons_and_combine_existing_groups(
     let known_b = profile(&pool, "CoverageKnown AliasFixture", second, Some("2025")).await;
     let missing_a = profile(&pool, "CoverageMissing AliasFixture", first, None).await;
     let missing_b = profile(&pool, "CoverageMissing AliasFixture", second, None).await;
+    let old_a = profile(&pool, "CoverageOld AliasFixture", first, Some("1999")).await;
+    let old_b = profile(&pool, "CoverageOld AliasFixture", second, Some("1999")).await;
+    sqlx::query("UPDATE core_debater SET recovered=TRUE WHERE id=$1")
+        .bind(old_a)
+        .execute(&pool)
+        .await
+        .unwrap();
     let known_pair = BTreeSet::from([known_a, known_b]);
     let missing_pair = BTreeSet::from([missing_a, missing_b]);
+    let old_pair = BTreeSet::from([old_a, old_b]);
 
     let app = support::router(pool.clone());
     let (browser, _) = Browser::signin(&app, false, "/admin/").await;
@@ -1502,6 +1510,7 @@ async fn alias_suggestions_prioritize_known_seasons_and_combine_existing_groups(
     let first_position = pairs.iter().position(|pair| pair == &known_pair).unwrap();
     let second_position = pairs.iter().position(|pair| pair == &missing_pair).unwrap();
     assert!(first_position < second_position);
+    assert_eq!(pairs.last(), Some(&old_pair));
 
     for [a, b] in [
         [known_a, known_b],

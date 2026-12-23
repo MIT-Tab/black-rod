@@ -191,7 +191,7 @@ impl Form {
             errors.insert("email", "Enter a valid email address.".to_owned());
         }
         for (key, value, min) in [
-            ("first_season", &fields.first_season, 2004),
+            ("first_season", &fields.first_season, crate::FIRST_SEASON),
             (
                 "latest_season",
                 &fields.latest_season,
@@ -311,9 +311,16 @@ async fn save(
     };
     let create = matches!(action, Action::Create(_));
     if create {
-        let duplicate=sqlx::query_scalar::<_,i64>("SELECT CAST(id AS BIGINT) FROM core_debater
-            WHERE school_id=$1 AND NOT temporary AND NOT synthetic AND LOWER(first_name)=LOWER($2) AND LOWER(last_name)=LOWER($3) LIMIT 1")
-            .bind(school).bind(&form.first_name).bind(&form.last_name).fetch_optional(&mut *tx).await?;
+        let duplicate = sqlx::query_scalar::<_, i64>(
+            "SELECT CAST(id AS BIGINT) FROM core_debater
+            WHERE school_id=$1 AND NOT temporary AND NOT synthetic AND NOT recovered
+            AND LOWER(first_name)=LOWER($2) AND LOWER(last_name)=LOWER($3) LIMIT 1",
+        )
+        .bind(school)
+        .bind(&form.first_name)
+        .bind(&form.last_name)
+        .fetch_optional(&mut *tx)
+        .await?;
         if duplicate.is_some() {
             errors.insert(
                 "form",

@@ -48,7 +48,8 @@ const PLAYER: &str = "
 ";
 const PERSON: &str = "
     SELECT CAST(d.id AS BIGINT) AS id, CAST(d.alias_group_id AS BIGINT) AS alias_group,
-        TRIM(d.first_name || ' ' || d.last_name) AS name, COALESCE(s.name, '') AS school
+        TRIM(d.first_name || ' ' || d.last_name) AS name, COALESCE(s.name, '') AS school,
+        CAST(CASE WHEN d.recovered THEN 1 ELSE 0 END AS BIGINT) AS recovered
     FROM core_debater d LEFT JOIN core_school s ON s.id = d.school_id
     WHERE NOT d.temporary AND NOT d.synthetic
 ";
@@ -812,7 +813,7 @@ async fn search_names(pool: &AnyPool, query: &str) -> Result<Vec<Value>, ApiErro
     }
     sql.push_str(&format!(
         " ORDER BY CASE WHEN LOWER(p.name) = LOWER(${}) THEN 0
-        WHEN LOWER(p.name) LIKE LOWER(${}) ESCAPE '!' THEN 1 ELSE 2 END, LOWER(p.name), p.id",
+        WHEN LOWER(p.name) LIKE LOWER(${}) ESCAPE '!' THEN 1 ELSE 2 END, p.recovered, LOWER(p.name), p.id",
         words.len() + 1,
         words.len() + 2
     ));

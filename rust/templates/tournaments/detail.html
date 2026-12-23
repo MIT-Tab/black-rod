@@ -53,7 +53,7 @@
             </tr>
             <tr>
                 <th scope="row">Date</th>
-                <td>{{ object.date }}</td>
+                <td>{% if object.season < "1996" %}{{ object.date[:4] }} (day not recorded){% else %}{{ object.date }}{% endif %}</td>
             </tr>
             <tr>
                 <th scope="row">Season</th>
@@ -61,11 +61,11 @@
             </tr>
             <tr>
                 <th scope="row">Teams</th>
-                <td>{{ object.num_teams }}</td>
+                <td>{{ object.num_teams or "Not recorded" }}</td>
             </tr>
             <tr>
                 <th scope="row">Novice Debaters</th>
-                <td>{{ object.num_novice_debaters }}</td>
+                <td>{{ object.num_novice_debaters or "Not recorded" }}</td>
             </tr>
         </tbody>
     </table>

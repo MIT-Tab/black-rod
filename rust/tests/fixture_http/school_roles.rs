@@ -552,6 +552,12 @@ async fn school_roster_routes_enforce_membership_and_preserve_school_and_season_
         assert_eq!(roster_record(&pool, recent).await, valid);
     }
 
+    let namesake = profile(&pool, "New Debater", campus, Some("1999")).await;
+    sqlx::query("UPDATE core_debater SET recovered=TRUE WHERE id=$1")
+        .bind(namesake)
+        .execute(&pool)
+        .await
+        .unwrap();
     let new = roster_form("New", "Debater", "1", "2026", "2026", &outside_id);
     let created = member.submit(&app, &create, &new).await;
     assert_eq!(created.0, StatusCode::FOUND);
@@ -563,7 +569,7 @@ async fn school_roster_routes_enforce_membership_and_preserve_school_and_season_
             .2
             .contains("A debater with this name already exists at this school.")
     );
-    let new_schools: Vec<i64> = sqlx::query_scalar("SELECT CAST(school_id AS BIGINT) FROM core_debater WHERE first_name='New' AND last_name='Debater'")
+    let new_schools: Vec<i64> = sqlx::query_scalar("SELECT CAST(school_id AS BIGINT) FROM core_debater WHERE first_name='New' AND last_name='Debater' AND NOT recovered")
         .fetch_all(&pool).await.unwrap();
     assert_eq!(new_schools, [campus]);
 

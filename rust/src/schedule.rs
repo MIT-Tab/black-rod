@@ -22,6 +22,7 @@ pub(crate) const TOURNAMENT_COLUMNS: &str =
            CAST(CASE WHEN t.toty THEN 1 ELSE 0 END AS BIGINT) AS toty,
            CAST(CASE WHEN t.soty THEN 1 ELSE 0 END AS BIGINT) AS soty,
            CAST(CASE WHEN t.qual THEN 1 ELSE 0 END AS BIGINT) AS qual,
+           CAST(CASE WHEN t.recovered THEN 1 ELSE 0 END AS BIGINT) AS recovered, t.source_url,
            CAST(s.id AS BIGINT) AS host_id, s.name AS host_name,
            CAST(CASE WHEN s.included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS host_included";
 
@@ -64,8 +65,9 @@ pub(crate) fn requested_season(query: &str, current_season: i32) -> i32 {
         .last()
         .and_then(|(_, value)| {
             let season = value.parse::<i32>().ok()?;
-            ((2004..=current_season).contains(&season) && value == season.to_string())
-                .then_some(season)
+            ((crate::FIRST_SCORED_SEASON..=current_season).contains(&season)
+                && value == season.to_string())
+            .then_some(season)
         })
         .unwrap_or(current_season)
 }
@@ -86,6 +88,10 @@ pub(crate) struct Tournament {
     num_novice_debaters: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     host: Option<School>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    recovered: bool,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    source_url: String,
     url: String,
     api_url: String,
 }
@@ -307,6 +313,8 @@ impl Tournament {
             host,
             num_teams: row.try_get("num_teams")?,
             num_novice_debaters: row.try_get("num_novice_debaters")?,
+            recovered: row.try_get::<i64, _>("recovered")? != 0,
+            source_url: row.try_get("source_url")?,
             url: format!("{origin}/core/tournaments/{id}"),
             api_url: format!("{origin}/api/tournaments/{id}/detail/"),
         })
@@ -1458,7 +1466,7 @@ pub(crate) async fn manage_submit(State(state): State<AppState>, request: Reques
         .trim()
         .parse::<i32>()
         .ok()
-        .filter(|s| (2004..=state.current_season).contains(s))
+        .filter(|s| (crate::FIRST_SCORED_SEASON..=state.current_season).contains(s))
         .unwrap_or_else(|| requested_season(uri.query().unwrap_or_default(), state.current_season));
     let season_str = season.to_string();
     let action = field("action").trim();

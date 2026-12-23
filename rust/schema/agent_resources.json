@@ -488,6 +488,24 @@
           "writable": false
         }
       },
+      "recovered": {
+        "auto_now": false,
+        "auto_now_add": false,
+        "column": "recovered",
+        "default": false,
+        "exposed": true,
+        "max_length": null,
+        "scale": null,
+        "schema": {
+          "blank": false,
+          "choices": null,
+          "nullable": false,
+          "related_model": null,
+          "required_on_create": false,
+          "type": "BooleanField",
+          "writable": true
+        }
+      },
       "region": {
         "auto_now": false,
         "auto_now_add": false,
@@ -2730,6 +2748,24 @@
           "writable": true
         }
       },
+      "recovered": {
+        "auto_now": false,
+        "auto_now_add": false,
+        "column": "recovered",
+        "default": false,
+        "exposed": true,
+        "max_length": null,
+        "scale": null,
+        "schema": {
+          "blank": false,
+          "choices": null,
+          "nullable": false,
+          "related_model": null,
+          "required_on_create": false,
+          "type": "BooleanField",
+          "writable": true
+        }
+      },
       "short_name": {
         "auto_now": false,
         "auto_now_add": false,
@@ -3817,6 +3853,24 @@
           "writable": true
         }
       },
+      "recovered": {
+        "auto_now": false,
+        "auto_now_add": false,
+        "column": "recovered",
+        "default": false,
+        "exposed": true,
+        "max_length": null,
+        "scale": null,
+        "schema": {
+          "blank": false,
+          "choices": null,
+          "nullable": false,
+          "related_model": null,
+          "required_on_create": false,
+          "type": "BooleanField",
+          "writable": true
+        }
+      },
       "short_name": {
         "auto_now": false,
         "auto_now_add": false,
@@ -4572,6 +4626,24 @@
           "writable": true
         }
       },
+      "recovered": {
+        "auto_now": false,
+        "auto_now_add": false,
+        "column": "recovered",
+        "default": false,
+        "exposed": true,
+        "max_length": null,
+        "scale": null,
+        "schema": {
+          "blank": false,
+          "choices": null,
+          "nullable": false,
+          "related_model": null,
+          "required_on_create": false,
+          "type": "BooleanField",
+          "writable": true
+        }
+      },
       "season": {
         "auto_now": false,
         "auto_now_add": false,
@@ -4623,6 +4695,24 @@
           "related_model": null,
           "required_on_create": false,
           "type": "BooleanField",
+          "writable": true
+        }
+      },
+      "source_url": {
+        "auto_now": false,
+        "auto_now_add": false,
+        "column": "source_url",
+        "default": "",
+        "exposed": true,
+        "max_length": 500,
+        "scale": null,
+        "schema": {
+          "blank": true,
+          "choices": null,
+          "nullable": false,
+          "related_model": null,
+          "required_on_create": false,
+          "type": "CharField",
           "writable": true
         }
       },

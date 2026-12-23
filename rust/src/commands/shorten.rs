@@ -155,7 +155,7 @@ pub(super) async fn names(state: &AppState, dry_run: bool) -> Result<()> {
     if !dry_run {
         println!("\nClearing OTY caches...");
         for cache_type in ["toty", "soty", "noty", "coty", "online_quals"] {
-            for year in (2004..=state.current_season).rev() {
+            for year in (crate::FIRST_SEASON..=state.current_season).rev() {
                 if let Some(cache) = &state.memcached {
                     let digest = hex::encode(Md5::digest(format!("{year}:")));
                     let key = format!(":1:template.cache.{cache_type}.{digest}");
