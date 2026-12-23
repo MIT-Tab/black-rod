@@ -20,6 +20,7 @@ const ACTIVE: &str = "
     LIMIT 25
 ";
 
+// MIT-Tab offers this list when teams register, so schools known only from old records stay out.
 const ALL: &str = "
     SELECT CAST(s.id AS BIGINT) AS id, s.name,
            CAST(CASE WHEN s.included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS included_in_oty
@@ -28,7 +29,7 @@ const ALL: &str = "
     LEFT JOIN core_team_debaters td ON td.debater_id = d.id
     LEFT JOIN core_teamresult tr ON tr.team_id = td.team_id
     LEFT JOIN core_tournament t ON t.id = tr.tournament_id
-    WHERE NOT s.temporary
+    WHERE NOT s.temporary AND NOT s.recovered
     GROUP BY s.id, s.name, s.included_in_oty
     ORDER BY MAX(t.date) DESC NULLS LAST, MAX(d.latest_season) DESC NULLS LAST, s.name
 ";
