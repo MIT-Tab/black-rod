@@ -153,7 +153,7 @@ impl AppState {
         let seasons = if refresh {
             self.current_season..=self.current_season
         } else {
-            2004..=self.current_season
+            crate::FIRST_SEASON..=self.current_season
         };
         for season in seasons {
             let boards = if refresh {

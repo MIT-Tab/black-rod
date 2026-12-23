@@ -31,7 +31,9 @@ const COUNTS: &str = "
         ) counted) AS BIGINT) AS recurring
 ";
 
-const SEASON_LIST: &str = "SELECT DISTINCT season FROM core_tournament ORDER BY season";
+// The charts start with the first season whose tournaments are all recorded.
+const SEASON_LIST: &str =
+    "SELECT DISTINCT season FROM core_tournament WHERE season >= '1997' ORDER BY season";
 const DEBATER_SPANS: &str = "
     SELECT first_season, latest_season, CAST(COUNT(*) AS BIGINT) AS count
     FROM core_debater
@@ -303,7 +305,7 @@ struct Sizes {
 async fn season_sizes(pool: &AnyPool) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
     let rows = sqlx::query("
         SELECT season, CAST(num_teams AS BIGINT) AS teams, CAST(num_novice_debaters AS BIGINT) AS novice
-        FROM core_tournament
+        FROM core_tournament WHERE season >= '1997'
     ").fetch_all(pool).await?;
     let mut by_season = BTreeMap::<String, Sizes>::new();
     for row in rows {

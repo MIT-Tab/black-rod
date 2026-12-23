@@ -191,7 +191,7 @@ impl Form {
             errors.insert("email", "Enter a valid email address.".to_owned());
         }
         for (key, value, min) in [
-            ("first_season", &fields.first_season, 2004),
+            ("first_season", &fields.first_season, crate::FIRST_SEASON),
             (
                 "latest_season",
                 &fields.latest_season,

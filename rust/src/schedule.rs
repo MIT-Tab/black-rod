@@ -64,8 +64,9 @@ pub(crate) fn requested_season(query: &str, current_season: i32) -> i32 {
         .last()
         .and_then(|(_, value)| {
             let season = value.parse::<i32>().ok()?;
-            ((2004..=current_season).contains(&season) && value == season.to_string())
-                .then_some(season)
+            ((crate::FIRST_SCORED_SEASON..=current_season).contains(&season)
+                && value == season.to_string())
+            .then_some(season)
         })
         .unwrap_or(current_season)
 }
@@ -1458,7 +1459,7 @@ pub(crate) async fn manage_submit(State(state): State<AppState>, request: Reques
         .trim()
         .parse::<i32>()
         .ok()
-        .filter(|s| (2004..=state.current_season).contains(s))
+        .filter(|s| (crate::FIRST_SCORED_SEASON..=state.current_season).contains(s))
         .unwrap_or_else(|| requested_season(uri.query().unwrap_or_default(), state.current_season));
     let season_str = season.to_string();
     let action = field("action").trim();

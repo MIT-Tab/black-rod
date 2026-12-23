@@ -1282,7 +1282,7 @@ pub(crate) async fn render_page(
             eligible.push((year, tournaments));
             if year
                 .parse::<i32>()
-                .is_ok_and(|year| (2004..=state.current_season).contains(&year))
+                .is_ok_and(|year| (crate::FIRST_SEASON..=state.current_season).contains(&year))
             {
                 season_choices.push((year, season.season_display.as_str()));
             }

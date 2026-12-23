@@ -1185,10 +1185,7 @@ pub(crate) async fn show(
             "/standings/replay/" => "core/replay.html",
             _ => "core/games.html",
         };
-        let seasons: Vec<_> = (2004..=state.current_season)
-            .rev()
-            .map(|year| (year.to_string(), season_display(year)))
-            .collect();
+        let seasons = scored_seasons(state.current_season);
         let left_menu = menu(&user, path);
         let bindings = context! {
             request => context! { path, user, GET => query },
@@ -1266,7 +1263,7 @@ pub(crate) fn base_context(
         inline_css => assets.inline_css.as_deref(),
         chunk_styles => &assets.chunk_styles,
         left_menu,
-        seasons => seasons(state.current_season),
+        seasons => scored_seasons(state.current_season),
     }
 }
 
@@ -1282,7 +1279,16 @@ pub(crate) fn permission_denied(state: &AppState, user: &User, uri: &axum::http:
 }
 
 pub(crate) fn seasons(current: i32) -> Vec<(String, String)> {
-    (2004..=current)
+    seasons_since(crate::FIRST_SEASON, current)
+}
+
+/// Seasons that have a schedule and a points table.
+fn scored_seasons(current: i32) -> Vec<(String, String)> {
+    seasons_since(crate::FIRST_SCORED_SEASON, current)
+}
+
+fn seasons_since(first: i32, current: i32) -> Vec<(String, String)> {
+    (first..=current)
         .rev()
         .map(|year| (year.to_string(), season_display(year)))
         .collect()

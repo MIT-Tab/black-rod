@@ -191,9 +191,9 @@ impl Profile {
             let value = &self.text[field];
             if !value.is_empty()
                 && value != &initial.text[field]
-                && !value
-                    .parse::<i32>()
-                    .is_ok_and(|year| (2004..=season).contains(&year) && year.to_string() == *value)
+                && !value.parse::<i32>().is_ok_and(|year| {
+                    (crate::FIRST_SEASON..=season).contains(&year) && year.to_string() == *value
+                })
             {
                 errors.insert(field, vec![super::INVALID]);
             }

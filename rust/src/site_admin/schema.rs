@@ -79,7 +79,7 @@ impl Widget {
     pub(super) fn choices(&self, current_season: i32) -> Cow<'_, [(String, String)]> {
         if self.season_choices {
             Cow::Owned(
-                (2004..=current_season)
+                (crate::FIRST_SEASON..=current_season)
                     .rev()
                     .map(|year| (year.to_string(), crate::schedule::season_display(year)))
                     .collect(),

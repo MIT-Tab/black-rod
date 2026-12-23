@@ -1,3 +1,8 @@
+/// The season of the first National Championship, held in spring 1981.
+pub(crate) const FIRST_SEASON: i32 = 1980;
+/// The first season with a points table. Earlier seasons keep only their championships.
+pub(crate) const FIRST_SCORED_SEASON: i32 = 1997;
+
 mod account;
 mod admin;
 mod agent;

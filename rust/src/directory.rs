@@ -140,9 +140,12 @@ const TOURNAMENT_FIELDS: &[Field] = &[
     },
 ];
 
+// Before 2004-05, the points for first place rose by two for every 16 teams.
 const TOURNAMENT_SOURCE: &str = "FROM (
     SELECT t.*, CASE
         WHEN NOT t.qual OR t.num_teams < 8 THEN 0
+        WHEN t.season < '2004' AND t.num_teams < 16 THEN 12
+        WHEN t.season < '2004' AND t.num_teams < 80 THEN 10 + 2 * (t.num_teams / 16)
         WHEN t.num_teams < 16 THEN 8
         WHEN t.num_teams < 80 THEN 10 + (t.num_teams / 8)
         ELSE 20 END AS points
@@ -568,10 +571,9 @@ fn filter(kind: Kind, query: &HashMap<&str, &str>, current: i32, user_id: Option
         let season = value("season");
         if query.is_empty() {
             result.add("x.season = {}", FilterValue::Text(current.to_string()));
-        } else if season
-            .parse::<i32>()
-            .is_ok_and(|year| (2004..=current).contains(&year) && year.to_string() == season)
-        {
+        } else if season.parse::<i32>().is_ok_and(|year| {
+            (crate::FIRST_SEASON..=current).contains(&year) && year.to_string() == season
+        }) {
             result.add("x.season = {}", FilterValue::Text(season.to_owned()));
         }
         if let Ok(qual_type) = value("qual_type").parse::<i64>()
@@ -605,10 +607,9 @@ fn video_filters(
             .unwrap_or_default()
     };
     let season = value("tournament__season");
-    if season
-        .parse::<i32>()
-        .is_ok_and(|year| (2004..=current).contains(&year) && year.to_string() == season)
-    {
+    if season.parse::<i32>().is_ok_and(|year| {
+        (crate::FIRST_SEASON..=current).contains(&year) && year.to_string() == season
+    }) {
         filters.add("t.season = {}", FilterValue::Text(season.to_owned()));
     }
     if let Ok(round) = value("round").parse::<i64>()
@@ -1048,20 +1049,28 @@ async fn rows(
             Kind::Tournaments => {
                 cells.push(vec![(row.try_get("name")?, url)]);
                 let date: String = row.try_get("date")?;
-                let date = chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d")
-                    .map(|date| date.format("%m/%d/%Y").to_string())
-                    .unwrap_or(date);
                 let season: String = row.try_get("season")?;
+                let format = if season.as_str() < "1996" {
+                    "%Y"
+                } else {
+                    "%m/%d/%Y"
+                };
+                let date = chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d")
+                    .map(|date| date.format(format).to_string())
+                    .unwrap_or(date);
                 let season = season
                     .parse()
                     .map(crate::schedule::season_display)
                     .unwrap_or(season);
-                for text in [
-                    date,
-                    season,
-                    row.try_get::<i64, _>("num_teams")?.to_string(),
-                    row.try_get::<i64, _>("points")?.to_string(),
-                ] {
+                let teams: i64 = row.try_get("num_teams")?;
+                let sized = |value: i64| {
+                    if teams == 0 {
+                        "—".to_owned()
+                    } else {
+                        value.to_string()
+                    }
+                };
+                for text in [date, season, sized(teams), sized(row.try_get("points")?)] {
                     cells.push(vec![(text, empty())]);
                 }
                 let winner: Option<i64> = row.try_get("winner")?;

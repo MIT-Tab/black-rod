@@ -708,7 +708,7 @@ pub(crate) async fn standings(
 }
 
 pub(crate) fn available_seasons(current_season: i32) -> Vec<Value> {
-    (2004..=current_season)
+    (crate::FIRST_SCORED_SEASON..=current_season)
         .rev()
         .map(|year| json!({"value": year.to_string(), "label": season_display(year)}))
         .collect()
