@@ -192,20 +192,22 @@ pub(super) async fn dashboard(
             result.excluded_default_opt_out_debaters += 1;
             continue;
         }
-        let canonical = people.profiles.get(id);
-        let name = stats
-            .names
-            .iter()
-            .min_by(|(left_name, left_count), (right_name, right_count)| {
-                right_count
-                    .cmp(left_count)
-                    .then_with(|| left_name.to_lowercase().cmp(&right_name.to_lowercase()))
-            })
-            .map(|(name, _)| name.trim())
+        let name = people
+            .profiles
+            .get(id)
+            .map(|profile| profile.display.as_str())
             .filter(|name| !name.is_empty())
             .or_else(|| {
-                canonical
-                    .map(|profile| profile.display.as_str())
+                // Without a name on the profile, use the one typed most often in the tabs.
+                stats
+                    .names
+                    .iter()
+                    .min_by(|(left_name, left_count), (right_name, right_count)| {
+                        right_count
+                            .cmp(left_count)
+                            .then_with(|| left_name.to_lowercase().cmp(&right_name.to_lowercase()))
+                    })
+                    .map(|(name, _)| name.trim())
                     .filter(|name| !name.is_empty())
             })
             .map(str::to_owned)

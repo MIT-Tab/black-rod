@@ -22,8 +22,8 @@ const ROUND_FIELDS: &str = "
     CAST(r.id AS BIGINT) AS id, CAST(r.gov_id AS BIGINT) AS gov, CAST(r.opp_id AS BIGINT) AS opp,
     r.stage, CAST(r.elim_size AS BIGINT) AS elim_size, r.round_label, CAST(r.round_number AS BIGINT) AS number,
     CAST(r.victor AS BIGINT) AS victor, t.name AS tournament, CAST(t.date AS TEXT) AS date,
-    CAST(a.debater_id AS BIGINT) AS a_id, a.source_name AS a_name, CAST(b.debater_id AS BIGINT) AS b_id, b.source_name AS b_name,
-    CAST(c.debater_id AS BIGINT) AS c_id, c.source_name AS c_name, CAST(d.debater_id AS BIGINT) AS d_id, d.source_name AS d_name
+    CAST(a.debater_id AS BIGINT) AS a_id, CAST(b.debater_id AS BIGINT) AS b_id,
+    CAST(c.debater_id AS BIGINT) AS c_id, CAST(d.debater_id AS BIGINT) AS d_id
 ";
 const ROUNDS: &str = "
     WITH linked AS ({linked})
@@ -43,8 +43,7 @@ const ROUNDS: &str = "
 const STATS: &str = "
     WITH linked AS ({linked})
     SELECT CAST(s.round_id AS BIGINT) AS round_id, s.debater_role,
-        CAST(s.speaks AS DOUBLE PRECISION) AS speaks, CAST(s.ranks AS DOUBLE PRECISION) AS ranks,
-        CAST(s.metadata AS TEXT) AS metadata
+        CAST(s.speaks AS DOUBLE PRECISION) AS speaks, CAST(s.ranks AS DOUBLE PRECISION) AS ranks
     FROM core_roundstats s JOIN linked l ON l.id = s.debater_id
     ORDER BY s.round_id, s.score_index, s.id
 ";
@@ -146,9 +145,7 @@ fn filename(name: &str, id: i64) -> String {
 struct Stats {
     scores: Vec<f64>,
     ranks: Vec<f64>,
-    role: String,
     inferred_side: Option<Side>,
-    source_names: Vec<String>,
 }
 
 fn score(values: &[f64]) -> String {
@@ -174,57 +171,18 @@ impl Stats {
                 .scores
                 .extend(row.try_get::<Option<f64>, _>("speaks")?);
             entry.ranks.extend(row.try_get::<Option<f64>, _>("ranks")?);
-            if entry.role.is_empty() || entry.inferred_side.is_none() {
+            if entry.inferred_side.is_none() {
                 let role = row
                     .try_get::<Option<&str>, _>("debater_role")?
                     .unwrap_or_default();
-                if entry.inferred_side.is_none() {
-                    entry.inferred_side = match role.trim().to_ascii_uppercase().as_str() {
-                        "PM" | "MG" => Some(Side::Gov),
-                        "LO" | "MO" => Some(Side::Opp),
-                        _ => None,
-                    };
-                }
-                if entry.role.is_empty() {
-                    entry.role = role.to_owned();
-                }
-            }
-            let metadata: Value = serde_json::from_str(row.try_get("metadata")?)?;
-            if let Some(name) = metadata
-                .get("speaker_name")
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|name| !name.is_empty())
-            {
-                entry.source_names.push(name.to_owned());
+                entry.inferred_side = match role.trim().to_ascii_uppercase().as_str() {
+                    "PM" | "MG" => Some(Side::Gov),
+                    "LO" | "MO" => Some(Side::Opp),
+                    _ => None,
+                };
             }
         }
         Ok(stats)
-    }
-
-    fn source_name(&self) -> &str {
-        let mut candidates = self
-            .source_names
-            .iter()
-            .map(|name| {
-                (
-                    name,
-                    self.source_names
-                        .iter()
-                        .filter(|other| other == &name)
-                        .count(),
-                )
-            })
-            .collect::<Vec<_>>();
-        candidates.sort_by(|(a_name, a_count), (b_name, b_count)| {
-            b_count
-                .cmp(a_count)
-                .then_with(|| a_name.to_lowercase().cmp(&b_name.to_lowercase()))
-        });
-        candidates
-            .first()
-            .map(|(name, _)| name.as_str())
-            .unwrap_or_default()
     }
 }
 
@@ -314,7 +272,7 @@ fn side_for_round(
     opp: &[Person],
     subject: &HashSet<i64>,
     stats: &Stats,
-    alias: Option<(Side, &str, &str)>,
+    alias: Option<Side>,
 ) -> Option<Side> {
     if gov.iter().any(|person| subject.contains(&person.id)) {
         return Some(Side::Gov);
@@ -322,9 +280,7 @@ fn side_for_round(
     if opp.iter().any(|person| subject.contains(&person.id)) {
         return Some(Side::Opp);
     }
-    stats
-        .inferred_side
-        .or_else(|| alias.map(|(side, _, _)| side))
+    stats.inferred_side.or(alias)
 }
 
 async fn export(pool: &AnyPool, subject: i64, display: &str) -> Result<String, ApiError> {
@@ -360,19 +316,15 @@ async fn export(pool: &AnyPool, subject: i64, display: &str) -> Result<String, A
         roster(&mut tx, &mut teams, opp_id).await?;
         let (gov, opp) = (&teams[&gov_id], &teams[&opp_id]);
         let mut alias = None;
-        for (col, side, role) in [
-            ("a", Side::Gov, "PM"),
-            ("b", Side::Gov, "MG"),
-            ("c", Side::Opp, "LO"),
-            ("d", Side::Opp, "MO"),
+        for (col, side) in [
+            ("a", Side::Gov),
+            ("b", Side::Gov),
+            ("c", Side::Opp),
+            ("d", Side::Opp),
         ] {
             let owner: Option<i64> = row.try_get(format!("{col}_id").as_str())?;
             if owner.is_some_and(|id| ids.contains(&id)) {
-                let name = row
-                    .try_get::<Option<&str>, _>(format!("{col}_name").as_str())?
-                    .unwrap_or_default()
-                    .trim();
-                alias = Some((side, role, name));
+                alias = Some(side);
                 break;
             }
         }
@@ -387,33 +339,6 @@ async fn export(pool: &AnyPool, subject: i64, display: &str) -> Result<String, A
         };
         let partner = team.iter().find(|member| !ids.contains(&member.id));
         let stage: &str = row.try_get("stage")?;
-        let role = if stage == "outround" {
-            ""
-        } else if stat.role.is_empty() {
-            alias.map(|(_, role, _)| role).unwrap_or_default()
-        } else {
-            stat.role.as_str()
-        };
-        let preferred = stat.source_name();
-        let name = if preferred.is_empty() {
-            alias.map(|(_, _, name)| name).unwrap_or_default()
-        } else {
-            preferred
-        };
-        let source_names = team
-            .iter()
-            .map(|p| p.name.trim())
-            .filter(|name| !name.is_empty())
-            .collect::<Vec<_>>();
-        let source_name = if !name.is_empty() {
-            name
-        } else {
-            let first = source_names.first().copied().unwrap_or(display);
-            match role.trim().to_ascii_uppercase().as_str() {
-                "MG" | "MO" => source_names.get(1).copied().unwrap_or(first),
-                _ => first,
-            }
-        };
         let number: i64 = row.try_get("number")?;
         let label: &str = row.try_get("round_label")?;
         let round = if label.trim().is_empty() {
@@ -443,7 +368,7 @@ async fn export(pool: &AnyPool, subject: i64, display: &str) -> Result<String, A
         csv_row(
             &mut output,
             [
-                source_name.to_owned(),
+                display.to_owned(),
                 row.try_get("tournament")?,
                 row.try_get("date")?,
                 round,
