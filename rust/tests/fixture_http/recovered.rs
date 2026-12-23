@@ -274,10 +274,10 @@ async fn recalculating_standings_leaves_old_seasons_and_their_people_alone() {
     let (_directory, pool) = support::empty_sqlite().await;
     support::create_staff(&pool).await;
     let campus = school(&pool, "Standings College").await;
-    let speaker = profile(&pool, "Only Speaker", campus, Some("1999")).await;
-    let novice = profile(&pool, "Only Novice", campus, Some("1999")).await;
-    let first = profile(&pool, "Team First", campus, Some("1999")).await;
-    let second = profile(&pool, "Team Second", campus, Some("1999")).await;
+    let speaker = profile(&pool, "Only Speaker", campus, Some("2004")).await;
+    let novice = profile(&pool, "Only Novice", campus, Some("2004")).await;
+    let first = profile(&pool, "Team First", campus, Some("2004")).await;
+    let second = profile(&pool, "Team Second", campus, Some("2004")).await;
     let team = pair(&pool, "Standings College FS", [first, second]).await;
     let unused = profile(&pool, "Unused Entry", campus, Some("2025")).await;
     let forgotten = pair(&pool, "Unused Team", [first, unused]).await;
@@ -286,13 +286,13 @@ async fn recalculating_standings_leaves_old_seasons_and_their_people_alone() {
         ("core_soty", "debater_id", speaker),
         ("core_noty", "debater_id", novice),
     ] {
-        standing(&pool, table, owner, id, "1999", 41.5).await;
+        standing(&pool, table, owner, id, "2004", 41.5).await;
     }
     let standings = async || {
         sqlx::query_as::<_, (f64, f64, f64)>(
-            "SELECT (SELECT points FROM core_toty WHERE season='1999'),
-                    (SELECT points FROM core_soty WHERE season='1999'),
-                    (SELECT points FROM core_noty WHERE season='1999')",
+            "SELECT (SELECT points FROM core_toty WHERE season='2004'),
+                    (SELECT points FROM core_soty WHERE season='2004'),
+                    (SELECT points FROM core_noty WHERE season='2004')",
         )
         .fetch_one(&pool)
         .await
@@ -306,12 +306,12 @@ async fn recalculating_standings_leaves_old_seasons_and_their_people_alone() {
             .submit(
                 &app,
                 "/core/rankings-recompute/",
-                &[("season", "1999"), ("ranking_type", award)],
+                &[("season", "2004"), ("ranking_type", award)],
             )
             .await;
         let body: Value = serde_json::from_str(&refused.2).unwrap();
         assert_eq!(body["success"], false);
-        assert!(body["error"].as_str().unwrap().contains("2004-05"));
+        assert!(body["error"].as_str().unwrap().contains("2005-06"));
     }
     for award in ["toty", "soty"] {
         rebuild(&app, &admin, "2025", award).await;
@@ -331,7 +331,7 @@ async fn merging_keeps_published_points_and_settles_the_label() {
     let (_directory, pool) = support::empty_sqlite().await;
     let staff = support::create_staff(&pool).await;
     let campus = school(&pool, "Merge Archive College").await;
-    let confirmed = profile(&pool, "Robin Example", campus, Some("2004")).await;
+    let confirmed = profile(&pool, "Robin Example", campus, Some("2005")).await;
     let older = profile(&pool, "Rob Example", campus, Some("2002")).await;
     let oldest = profile(&pool, "Unknown Example", campus, Some("1999")).await;
     for id in [older, oldest] {

@@ -5,7 +5,7 @@ pub(crate) const FIRST_SEASON: i32 = 1980;
 pub(crate) const FIRST_SCORED_SEASON: i32 = 1996;
 /// The first season on the current points scale. Earlier standings stay as the
 /// league published them and are never recalculated.
-pub(crate) const FIRST_RESCORED_SEASON: i32 = 2004;
+pub(crate) const FIRST_RESCORED_SEASON: i32 = 2005;
 
 pub(crate) fn rescored(season: &str) -> bool {
     season

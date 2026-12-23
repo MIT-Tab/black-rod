@@ -59,7 +59,7 @@ pub(crate) async fn page(State(state): State<AppState>, request: Request) -> Res
             return error("Invalid season");
         }
         if !crate::rescored(selected) {
-            return error("Standings before 2004-05 stay as the league published them");
+            return error("Standings before 2005-06 stay as the league published them");
         }
         let result = async {
             let mut tx = state.pool.begin().await?;
