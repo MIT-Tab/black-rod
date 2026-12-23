@@ -108,8 +108,10 @@ async fn load(
     let query = format!(
         "
         SELECT {TOURNAMENT_COLUMNS}
-        FROM core_tournament t JOIN core_school s ON s.id = t.host_id
-        WHERE t.host_id = $1 ORDER BY t.date DESC LIMIT $2
+        FROM core_tournament t LEFT JOIN core_school s ON s.id = t.host_id
+        WHERE t.host_id = $1
+           OR t.id IN (SELECT tournament_id FROM core_tournament_co_hosts WHERE school_id = $1)
+        ORDER BY t.date DESC LIMIT $2
     "
     );
     let (tournament_rows, history, members, mut breakdowns) = tokio::try_join!(

@@ -1404,6 +1404,13 @@
                         ],
                         "nullable": true
                     },
+                    "co_hosts": {
+                        "type": "array",
+                        "items": {
+                            "$ref": "#/components/schemas/LiteSchool"
+                        },
+                        "description": "Other schools that hosted the tournament. It counts as hosted by each of them. Omitted when there are none."
+                    },
                     "url": {
                         "type": "string"
                     },

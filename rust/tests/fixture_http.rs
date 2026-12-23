@@ -6,6 +6,8 @@ mod account_management;
 mod agent;
 #[path = "fixture_http/browser.rs"]
 mod browser;
+#[path = "fixture_http/co_hosts.rs"]
+mod co_hosts;
 #[path = "fixture_http/duel.rs"]
 mod duel;
 #[path = "fixture_http/editorial.rs"]

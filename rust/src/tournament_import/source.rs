@@ -486,10 +486,12 @@ async fn match_event(state: &AppState, data: &Value) -> Result<i64, Error> {
         ));
     }
     let query = if tx.backend_name() == "SQLite" {
-        "SELECT CAST(id AS BIGINT) FROM core_tournament WHERE host_id=$1 AND season=$2 AND qual_type=$3
+        "SELECT CAST(id AS BIGINT) FROM core_tournament WHERE season=$2 AND qual_type=$3
+            AND (host_id=$1 OR id IN (SELECT tournament_id FROM core_tournament_co_hosts WHERE school_id=$1))
             AND date BETWEEN $4 AND $5 ORDER BY date,id LIMIT 2"
     } else {
-        "SELECT CAST(id AS BIGINT) FROM core_tournament WHERE host_id=$1 AND season=$2 AND qual_type=$3
+        "SELECT CAST(id AS BIGINT) FROM core_tournament WHERE season=$2 AND qual_type=$3
+            AND (host_id=$1 OR id IN (SELECT tournament_id FROM core_tournament_co_hosts WHERE school_id=$1))
             AND date BETWEEN CAST(CAST($4 AS TEXT) AS DATE) AND CAST(CAST($5 AS TEXT) AS DATE) ORDER BY date,id LIMIT 2"
     };
     let matches = sqlx::query_scalar::<_, i64>(query)

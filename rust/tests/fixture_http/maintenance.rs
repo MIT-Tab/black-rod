@@ -13,7 +13,8 @@ async fn canonical_export_selects_current_results_and_preserves_related_identiti
         "INSERT INTO core_school (id,name,short_name,included_in_oty,temporary,synthetic)
             VALUES (1,'Host University','Host',TRUE,FALSE,FALSE),
                    (2,'Other College','Other',TRUE,FALSE,FALSE),
-                   (3,'Unrelated School','Unrelated',TRUE,FALSE,FALSE);
+                   (3,'Unrelated School','Unrelated',TRUE,FALSE,FALSE),
+                   (4,'Partner Institute','Partner',TRUE,FALSE,FALSE);
          INSERT INTO core_schoollookup (server_name,school_id)
             VALUES ('hostu',1),('unrelated',3);
          INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Alex Smith');
@@ -35,6 +36,7 @@ async fn canonical_export_selects_current_results_and_preserves_related_identiti
                     2,0,4,0,FALSE,FALSE,TRUE,TRUE,0,0,0,FALSE),
                    (2,'New Open','New Open','New',1,'2022-02-01','2021',5,
                     2,0,4,0,FALSE,FALSE,TRUE,TRUE,0,0,0,FALSE);
+         INSERT INTO core_tournament_co_hosts (tournament_id,school_id) VALUES (2,4);
          INSERT INTO core_speakerresult
                 (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
             VALUES (1,5,1,1,FALSE,TRUE,FALSE),(2,1,1,2,TRUE,TRUE,FALSE);
@@ -72,7 +74,7 @@ async fn canonical_export_selects_current_results_and_preserves_related_identiti
     assert_eq!(
         export["counts"],
         json!({
-            "tournaments":1,"schools":2,"school_lookups":1,"debater_alias_groups":1,
+            "tournaments":1,"schools":3,"school_lookups":1,"debater_alias_groups":1,
             "seed_debaters":2,"debaters":4,"teams":1,"quals":1,
         })
     );
@@ -82,6 +84,10 @@ async fn canonical_export_selects_current_results_and_preserves_related_identiti
     assert_eq!(tournament["name"], "New Open");
     assert_eq!(tournament["host_id"], 1);
     assert_eq!(tournament["host_profile_path"], "/core/schools/1");
+    assert_eq!(
+        tournament["co_hosts"],
+        json!([{"id":4,"name":"Partner Institute","profile_path":"/core/schools/4"}])
+    );
     assert_eq!(tournament["profile_path"], "/core/tournaments/2");
     let [speaker] = tournament["speaker_results"].as_array().unwrap().as_slice() else {
         panic!("expected one speaker result");
@@ -126,7 +132,7 @@ async fn canonical_export_selects_current_results_and_preserves_related_identiti
             .collect::<Vec<_>>()
     };
     assert_eq!(ids("debaters"), [1, 2, 3, 4]);
-    assert_eq!(ids("schools"), [1, 2]);
+    assert_eq!(ids("schools"), [1, 2, 4]);
     assert_eq!(ids("debater_alias_groups"), [1]);
     assert_eq!(export["school_lookups"][0]["server_name"], "hostu");
     assert_eq!(export["quals"][0]["debater_id"], 4);

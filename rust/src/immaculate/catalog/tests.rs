@@ -291,6 +291,52 @@ async fn host_clues_need_recent_publication_evidence_and_hidden_partners_remain_
     assert!(hidden.clues["host:1:1"].people.contains("a1"));
 }
 
+#[tokio::test]
+async fn co_hosted_tournaments_answer_every_hosts_clues_but_are_one_host_in_a_season() {
+    let pool = archived_clue_fixtures().await;
+    let mut conn = pool.acquire().await.unwrap();
+    let day = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
+    let before = load(&mut conn, day, &[]).await.unwrap();
+    for key in ["host:4:4", "speaker:4:5"] {
+        assert!(!before.clues.contains_key(key), "{key}");
+    }
+
+    // The last row repeats the main host, which must not count the tournament twice.
+    sqlx::query(
+        "INSERT INTO core_tournament_co_hosts (tournament_id,school_id) VALUES (1,4),(2,4),(2,2)",
+    )
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+    let catalog = load(&mut conn, day, &[]).await.unwrap();
+    let people = |key: &str| {
+        catalog.clues[key]
+            .people
+            .iter()
+            .map(String::as_str)
+            .collect::<HashSet<_>>()
+    };
+    assert_eq!(people("host:4:4"), HashSet::from(["a1", "d3", "d4"]));
+    assert_eq!(people("speaker:4:5"), HashSet::from(["a1", "d3"]));
+    assert!(
+        catalog.clues["host:4:4"]
+            .display
+            .label
+            .ends_with("at a tournament hosted by Former Host")
+    );
+    assert_eq!(catalog.clues["host:4:4"].frequency("a1"), 2.0);
+    for key in ["host:1:4", "host:2:4", "speaker:1:5", "speaker:2:5"] {
+        assert_eq!(catalog.clues[key].people, before.clues[key].people, "{key}");
+        assert_eq!(
+            catalog.clues[key].frequency("a1"),
+            before.clues[key].frequency("a1"),
+            "{key}"
+        );
+    }
+    // d4 placed at two tournaments that season, so the three schools behind them are not enough.
+    assert_eq!(people("placed_hosts:3"), HashSet::from(["a1"]));
+}
+
 #[test]
 fn latest_season_clues_share_a_topic_for_the_same_year_but_keep_their_own_answers() {
     let mut catalog = Catalog::default();

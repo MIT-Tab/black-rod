@@ -239,6 +239,16 @@ async fn payload(state: &AppState, season: &str) -> Result<Value> {
         schools.insert(school.id, school);
     }
 
+    let mut co_hosts = IdMap::<Vec<i64>>::new();
+    for (id, school) in sqlx::query_as::<_, (i64, i64)>(
+        "SELECT CAST(tournament_id AS BIGINT),CAST(school_id AS BIGINT) FROM core_tournament_co_hosts ORDER BY school_id",
+    )
+    .fetch_all(&mut *tx)
+    .await?
+    {
+        co_hosts.entry(id).or_default().push(school);
+    }
+
     let mut speaker_results = IdMap::<Vec<AnyRow>>::new();
     let speaker_columns = columns(
         &[
@@ -373,7 +383,8 @@ async fn payload(state: &AppState, season: &str) -> Result<Value> {
     {
         let id: i64 = row.try_get("id")?;
         let host = number(&row, "host_id")?;
-        school_ids.extend(host);
+        let co_hosts = co_hosts.remove(&id).unwrap_or_default();
+        school_ids.extend(host.iter().chain(&co_hosts));
         let mut speakers = Vec::new();
         for result in speaker_results.remove(&id).unwrap_or_default() {
             let debater: i64 = result.try_get("debater_id")?;
@@ -405,6 +416,7 @@ async fn payload(state: &AppState, season: &str) -> Result<Value> {
             "id":id,"name":text(&row,"name")?,"short_name":text(&row,"short_name")?,"manual_name":text(&row,"manual_name")?,
             "date":text(&row,"date")?,"season":text(&row,"season")?,"host_id":host,"host_name":school_name(host),
             "host_profile_path":host.map(|id|path("schools",id)),
+            "co_hosts":co_hosts.iter().map(|id|json!({"id":id,"name":school_name(Some(*id)),"profile_path":path("schools",*id)})).collect::<Vec<_>>(),
             "num_rounds":number(&row,"num_rounds")?,"num_teams":number(&row,"num_teams")?,"num_novice_teams":number(&row,"num_novice_teams")?,
             "num_debaters":number(&row,"num_debaters")?,"num_novice_debaters":number(&row,"num_novice_debaters")?,
             "qual":yes(&row,"qual")?,"noty":yes(&row,"noty")?,"soty":yes(&row,"soty")?,"toty":yes(&row,"toty")?,

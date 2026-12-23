@@ -657,6 +657,62 @@ async fn agent_synthetic_merges_restore_complete_related_records_and_preserve_un
 }
 
 #[tokio::test]
+async fn agent_corrects_co_hosts_and_a_school_merge_credits_each_tournament_once() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    create_write_credential(&pool).await;
+    let records = RoundRecords::seed(&pool).await;
+    let (source, target) = (records.synthetic_school, records.canonical_school);
+    let main = school(&pool, "Main Fixture Host").await;
+    let hosted_by_target = records.tournament;
+    let joint = tournament(&pool, "Joint Fixture Open", main).await;
+    let partnered = tournament(&pool, "Partnered Fixture Open", main).await;
+    let app = support::router(pool);
+    let co_hosts = async || {
+        let mut stored = Vec::new();
+        for id in [hosted_by_target, joint, partnered] {
+            stored.push(record(&app, "tournaments", id).await["co_hosts"].clone());
+        }
+        stored
+    };
+    let none = vec![json!([]); 3];
+    assert_eq!(co_hosts().await, none);
+    let mut operations = Vec::new();
+    for (id, schools) in [
+        (hosted_by_target, json!([source])),
+        (joint, json!([target, source])),
+        (partnered, json!([source])),
+    ] {
+        let current = record(&app, "tournaments", id).await;
+        operations.push(update(
+            "tournaments",
+            &current,
+            json!({"co_hosts": schools}),
+        ));
+    }
+    let changed = request(&app, "batches/", Some(&batch(operations)), StatusCode::OK).await;
+    let corrected = co_hosts().await;
+    assert_eq!(
+        corrected,
+        [json!([source]), json!([target, source]), json!([source])]
+    );
+
+    let merge = batch(vec![json!({
+        "op":"merge_synthetic","entity_type":"school","source_id":source,"target_id":target,
+        "source_revision":record(&app, "schools", source).await["revision"],
+        "target_revision":record(&app, "schools", target).await["revision"],
+    })]);
+    let merged = request(&app, "batches/", Some(&merge), StatusCode::OK).await;
+    assert_eq!(
+        co_hosts().await,
+        [json!([]), json!([target]), json!([target])]
+    );
+    undo(&app, &merged, StatusCode::OK).await;
+    assert_eq!(co_hosts().await, corrected);
+    undo(&app, &changed, StatusCode::OK).await;
+    assert_eq!(co_hosts().await, none);
+}
+
+#[tokio::test]
 async fn agent_canonical_merge_deduplicates_aliases_and_reindexes_scores_then_restores_them() {
     let (_directory, pool) = support::empty_sqlite().await;
     create_write_credential(&pool).await;

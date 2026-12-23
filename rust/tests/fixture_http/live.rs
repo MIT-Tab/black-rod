@@ -261,6 +261,31 @@ async fn nearby_tournaments_hide_live_results_only_when_reviewed_results_match()
     assert_eq!(source.requests.load(Ordering::Relaxed), 11);
 }
 
+#[tokio::test]
+async fn reviewed_results_replace_live_results_reported_by_a_co_host() {
+    let (_directory, pool) = support::sqlite_fixture().await;
+    let event = LiveEvent::new(&pool).await;
+    let source = Source::serve(event.payload(true)).await;
+    let main = school(&pool, "Coverage Main Host").await;
+    let reviewed = support::tournament(&pool, "Coverage Joint Open", main).await;
+    sqlx::query("UPDATE core_tournament SET date='2026-10-19',season='2026' WHERE id=$1")
+        .bind(reviewed)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let team = event.team(&pool).await;
+    sqlx::query("INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,ghost_points,counts_for_points)
+        VALUES ($1,$2,1,1,FALSE,TRUE)").bind(reviewed).bind(team).execute(&pool).await.unwrap();
+    assert_live_import_status(&source.app(&pool), false).await;
+    sqlx::query("INSERT INTO core_tournament_co_hosts (tournament_id,school_id) VALUES ($1,$2)")
+        .bind(reviewed)
+        .bind(event.school)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_live_import_status(&source.app(&pool), true).await;
+}
+
 async fn assert_live_import_status(app: &Router, suppressed: bool) {
     let page = live_page(app).await;
     for board in ["toty", "coty"] {

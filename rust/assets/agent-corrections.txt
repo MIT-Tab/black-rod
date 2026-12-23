@@ -60,9 +60,10 @@ Detail: `GET /api/agent/v1/records/rounds/456/`.
 Lists support exposed scalar fields as exact filters, `field__in=1,2,3`,
 `field=null`, `q=substring` for text search, `limit=1..500`, and `after=ID`.
 Continue with `next_after` until null. IDs are stable database primary keys;
-foreign keys use `_id`. Arrays `debaters` on teams and `sources` on round metadata
-contain all IDs including synthetic identities. Resolve these IDs using the
-corresponding resource. Unknown fields/filters are rejected.
+foreign keys use `_id`. Arrays `debaters` on teams, `co_hosts` on tournaments and
+`sources` on round metadata contain all IDs including synthetic identities. Resolve
+these IDs using the corresponding resource. Unknown fields/filters are rejected.
+A tournament counts as hosted by its `host_id` and by every school in `co_hosts`.
 
 For a tournament cleanup, fetch its rounds, stats by `round_id__in`, metadata
 by `round_id__in`, judges by `round_metadata_id__in`, imports by `tournament_id`,

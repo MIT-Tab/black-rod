@@ -24,7 +24,11 @@ pub(crate) const TOURNAMENT_COLUMNS: &str =
            CAST(CASE WHEN t.qual THEN 1 ELSE 0 END AS BIGINT) AS qual,
            CAST(CASE WHEN t.recovered THEN 1 ELSE 0 END AS BIGINT) AS recovered, t.source_url,
            CAST(s.id AS BIGINT) AS host_id, s.name AS host_name,
-           CAST(CASE WHEN s.included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS host_included";
+           CAST(CASE WHEN s.included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS host_included,
+           (SELECT STRING_AGG(CAST(co.id AS TEXT) || ':'
+                || CASE WHEN co.included_in_oty THEN '1' ELSE '0' END || ':' || co.name, '\u{1e}')
+            FROM core_tournament_co_hosts ch JOIN core_school co ON co.id = ch.school_id
+            WHERE ch.tournament_id = t.id AND (t.host_id IS NULL OR co.id <> t.host_id)) AS co_hosts";
 
 const QUERY: &str = "
     SELECT {columns}
@@ -88,6 +92,8 @@ pub(crate) struct Tournament {
     num_novice_debaters: i64,
     #[serde(skip_serializing_if = "Option::is_none")]
     host: Option<School>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    co_hosts: Vec<School>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     recovered: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
@@ -155,7 +161,7 @@ pub(crate) struct ScheduleEntryRecord {
 struct TournamentSummary {
     id: i64,
     name: String,
-    host_name: String,
+    hosts: Vec<String>,
     date: NaiveDate,
     qual_type: i64,
     num_teams: i64,
@@ -285,6 +291,20 @@ fn otys(name: &str, season: i32, qual_type: i64, autoqual_bar: i64, mut points: 
     }
 }
 
+fn co_hosts(encoded: &str, origin: &str) -> Vec<School> {
+    let mut schools: Vec<_> = encoded
+        .split('\u{1e}')
+        .filter_map(|school| {
+            let mut fields = school.splitn(3, ':');
+            let id = fields.next()?.parse().ok()?;
+            let included = fields.next()? == "1";
+            Some(School::new(id, fields.next()?.to_owned(), included, origin))
+        })
+        .collect();
+    schools.sort_by(|a, b| a.name.cmp(&b.name));
+    schools
+}
+
 impl Tournament {
     pub(crate) fn from_row(row: &AnyRow, origin: &str) -> Result<Self, sqlx::Error> {
         let id = row.try_get::<i64, _>("id")?;
@@ -299,6 +319,9 @@ impl Tournament {
             )),
             None => None,
         };
+        let co_hosts = row
+            .try_get::<Option<&str>, _>("co_hosts")?
+            .map_or_else(Vec::new, |encoded| co_hosts(encoded, origin));
         let display = name.split(" (").next().unwrap_or_default().to_owned();
         Ok(Self {
             id,
@@ -311,6 +334,7 @@ impl Tournament {
             date: row.try_get("date")?,
             display,
             host,
+            co_hosts,
             num_teams: row.try_get("num_teams")?,
             num_novice_debaters: row.try_get("num_novice_debaters")?,
             recovered: row.try_get::<i64, _>("recovered")? != 0,
@@ -318,6 +342,10 @@ impl Tournament {
             url: format!("{origin}/core/tournaments/{id}"),
             api_url: format!("{origin}/api/tournaments/{id}/detail/"),
         })
+    }
+
+    pub(crate) fn hosts(&self) -> Vec<&School> {
+        self.host.iter().chain(&self.co_hosts).collect()
     }
 }
 
@@ -528,7 +556,10 @@ async fn load_tournaments(
         "SELECT CAST(t.id AS BIGINT) AS id, t.name, CAST(t.date AS TEXT) AS date,
                 CAST(t.qual_type AS BIGINT) AS qual_type,
                 CAST(t.num_teams AS BIGINT) AS num_teams,
-                COALESCE(s.name, '') AS host_name
+                s.name AS host_name,
+                (SELECT STRING_AGG(co.name, '\u{1e}') FROM core_tournament_co_hosts ch
+                 JOIN core_school co ON co.id = ch.school_id
+                 WHERE ch.tournament_id = t.id) AS co_hosts
          FROM core_tournament t
          LEFT JOIN core_school s ON s.id = t.host_id
          WHERE t.season = $1
@@ -546,10 +577,19 @@ async fn load_tournaments(
         let date_str: String = row.try_get("date")?;
         let date = NaiveDate::parse_from_str(&date_str, "%Y-%m-%d")
             .map_err(|_| ApiError::InvalidStoredDate)?;
+        let hosts = [
+            row.try_get::<Option<&str>, _>("host_name")?,
+            row.try_get("co_hosts")?,
+        ];
         out.push(TournamentSummary {
             id: row.try_get("id")?,
             name,
-            host_name: row.try_get("host_name")?,
+            hosts: hosts
+                .into_iter()
+                .flatten()
+                .flat_map(|names| names.split('\u{1e}'))
+                .map(str::to_owned)
+                .collect(),
             date,
             qual_type: row.try_get("qual_type")?,
             num_teams: row.try_get("num_teams")?,
@@ -722,15 +762,15 @@ fn names_match(entry_name: &str, tournament: &TournamentSummary) -> bool {
     if a.is_empty() {
         return false;
     }
-    let b = normalize_schedule_name(&tournament.name);
-    let h = normalize_schedule_name(&tournament.host_name);
-    let matches_norm = |candidate: &str| {
-        !candidate.is_empty()
-            && (a == candidate
-                || (a.len() >= 4 && candidate.contains(&a))
-                || (candidate.len() >= 4 && a.contains(candidate)))
-    };
-    matches_norm(&b) || matches_norm(&h)
+    std::iter::once(&tournament.name)
+        .chain(&tournament.hosts)
+        .map(|name| normalize_schedule_name(name))
+        .any(|candidate| {
+            !candidate.is_empty()
+                && (a == candidate
+                    || (a.len() >= 4 && candidate.contains(&a))
+                    || (candidate.len() >= 4 && a.contains(&candidate)))
+        })
 }
 
 fn division_match_score(entry: &ScheduleEntryRecord, tournament: &TournamentSummary) -> i32 {

@@ -4736,7 +4736,16 @@
       }
     },
     "label": "core.Tournament",
-    "memberships": {},
+    "memberships": {
+      "co_hosts": {
+        "exposed": true,
+        "label": "core.Tournament_co_hosts",
+        "related_table": "core_school",
+        "source": "tournament_id",
+        "table": "core_tournament_co_hosts",
+        "target": "school_id"
+      }
+    },
     "table": "core_tournament",
     "writable": true
   }

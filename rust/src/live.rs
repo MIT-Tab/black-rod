@@ -778,7 +778,9 @@ async fn imported(
     let value = sqlx::query_scalar::<_, i64>(
         "
         SELECT CAST(CASE WHEN EXISTS (SELECT 1 FROM core_tournament t
-            WHERE t.season = $1 AND t.host_id = $2 AND CAST(t.date AS TEXT) BETWEEN $3 AND $4
+            WHERE t.season = $1 AND CAST(t.date AS TEXT) BETWEEN $3 AND $4
+              AND (t.host_id = $2
+                OR t.id IN (SELECT tournament_id FROM core_tournament_co_hosts WHERE school_id = $2))
               AND (CAST(t.date AS TEXT) = $5 OR t.qual_type = $6)
               AND (EXISTS (SELECT 1 FROM core_teamresult r WHERE r.tournament_id = t.id)
                 OR EXISTS (SELECT 1 FROM core_speakerresult r WHERE r.tournament_id = t.id)))

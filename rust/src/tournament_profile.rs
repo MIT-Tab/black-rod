@@ -568,6 +568,7 @@ async fn html(
     let ctx = crate::web::base_context(state, user, uri);
     let specific = minijinja::context! {
         object => tournament,
+        hosts => tournament.hosts(),
         perms,
         buttons => crate::web::from_json_slice(&buttons),
         recipients => crate::web::from_json_slice(&recipients),
