@@ -228,7 +228,7 @@ async fn the_school_list_for_other_software_leaves_out_recovered_schools() {
             .await
             .contains("Archive College")
     );
-    page(&app, &format!("/core/schools/{old}")).await;
+    page(&app, &format!("/core/schools/{old}?season=1999")).await;
 
     sqlx::query("UPDATE core_school SET recovered=FALSE WHERE id=$1")
         .bind(old)
