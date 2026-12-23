@@ -626,9 +626,12 @@ async fn bootstrap(state: &AppState, w: &mut Workspace) -> Result<(), ApiError> 
     if w.has_inputs() {
         return Ok(());
     }
+    let Some(folder) = std::env::home_dir().map(|home| home.join("scheduling")) else {
+        return Ok(());
+    };
     let (schools, dates) = tokio::join!(
-        tokio::fs::read_to_string("/home/joey/scheduling/schools.csv"),
-        tokio::fs::read_to_string("/home/joey/scheduling/dates.csv")
+        tokio::fs::read_to_string(folder.join("schools.csv")),
+        tokio::fs::read_to_string(folder.join("dates.csv"))
     );
     if let (Ok(schools), Ok(dates)) = (schools, dates) {
         sqlx::query(
