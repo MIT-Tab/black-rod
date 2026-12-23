@@ -151,9 +151,8 @@ async fn partnered_schools_counts_every_partnership_not_just_placements() {
     .unwrap();
     let mut conn = pool.acquire().await.unwrap();
     let day = NaiveDate::from_ymd_opt(2026, 10, 16).unwrap();
-    let catalog = load(&mut conn, day, &["partnered_schools".to_owned()])
-        .await
-        .unwrap();
+    let progress = ["partner_schools".to_owned(), "partnered_schools".to_owned()];
+    let catalog = load(&mut conn, day, &progress).await.unwrap();
     let hybrid = catalog.aliases[&1].as_str();
     let partnered = &catalog.clues["partnered_schools:3"];
     assert_eq!(partnered.people, HashSet::from([hybrid.to_owned()]));
@@ -162,9 +161,11 @@ async fn partnered_schools_counts_every_partnership_not_just_placements() {
         "Partnered with debaters from 3+ different schools"
     );
     assert_eq!(partnered.topic, "partnered_schools");
+    assert_eq!(partnered.topic, catalog.clues["partner_schools:2"].topic);
     assert!(!catalog.clues.contains_key("partnered_schools:2"));
     assert!(!catalog.clues.contains_key("partnered_schools:4"));
     assert!(!catalog.clues.contains_key("partner_schools:3"));
+    assert_eq!(catalog.progress["partner_schools"][hybrid], 2);
     assert_eq!(catalog.progress["partnered_schools"][hybrid], 3);
 }
 
@@ -288,6 +289,28 @@ async fn host_clues_need_recent_publication_evidence_and_hidden_partners_remain_
     assert!(!hidden.clues.contains_key("partner:a1"));
     assert!(hidden.clues["SOTY:10"].people.contains("a1"));
     assert!(hidden.clues["host:1:1"].people.contains("a1"));
+}
+
+#[test]
+fn latest_season_clues_share_a_topic_for_the_same_year_but_keep_their_own_answers() {
+    let mut catalog = Catalog::default();
+    for (person, latest) in [("d1", 2022), ("d2", 2023)] {
+        let career = Career {
+            first_season: Some(2022),
+            latest_season: Some(latest),
+            latest_affiliated: Some(2022),
+            ..Career::default()
+        };
+        career_clues(&mut catalog, &HashMap::new(), person, &career);
+    }
+
+    let latest = &catalog.clues["latest:2022"];
+    let affiliated = &catalog.clues["affiliated:2022"];
+    assert_eq!(latest.people, HashSet::from(["d1".into()]));
+    assert_eq!(affiliated.people, HashSet::from(["d1".into(), "d2".into()]));
+    assert_eq!(latest.topic, affiliated.topic);
+    assert_ne!(affiliated.topic, catalog.clues["latest:2023"].topic);
+    assert_ne!(affiliated.topic, catalog.clues["first:2022"].topic);
 }
 
 #[test]

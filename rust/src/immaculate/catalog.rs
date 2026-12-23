@@ -1154,10 +1154,12 @@ fn career_clues(
     ] {
         if let Some(season) = season {
             let full_key = format!("{kind}:{season}");
+            // Group both "most recent" clues by season without merging their answer sets.
+            let topic = (kind == "affiliated").then(|| format!("latest:{season}"));
             catalog.add_lazy(
                 &full_key,
                 || format!("{label} {season}–{:02}", (season + 1) % 100),
-                None,
+                topic.as_deref(),
                 person,
                 [],
                 None,
@@ -1217,7 +1219,7 @@ fn career_clues(
     }
     let partner_keys = 0..career.placed_partners.len() as i64;
     let partners: HashSet<_> = partner_keys.collect();
-    for (topic, count, records, min, max, label) in [
+    for (kind, count, records, min, max, label) in [
         (
             "speaks_seasons",
             career.speaker_seasons.len(),
@@ -1259,9 +1261,14 @@ fn career_clues(
             "Partnered with debaters from {}+ different schools",
         ),
     ] {
-        catalog.measure(topic, person, count as i64);
+        catalog.measure(kind, person, count as i64);
+        // Track placements separately for near misses, but allow only one partner-school count.
+        let topic = match kind {
+            "partner_schools" => "partnered_schools",
+            _ => kind,
+        };
         for cutoff in min..=max.min(count) {
-            let full_key = format!("{topic}:{cutoff}");
+            let full_key = format!("{kind}:{cutoff}");
             catalog.add_lazy(
                 &full_key,
                 || label.replace("{}", &cutoff.to_string()),
