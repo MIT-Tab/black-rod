@@ -192,20 +192,24 @@ pub(super) async fn dashboard(
             result.excluded_default_opt_out_debaters += 1;
             continue;
         }
-        let canonical = people.profiles.get(id);
-        let name = stats
-            .names
+        // Linked profiles can have different names. The most recent profile has the current one.
+        let name = linked
             .iter()
-            .min_by(|(left_name, left_count), (right_name, right_count)| {
-                right_count
-                    .cmp(left_count)
-                    .then_with(|| left_name.to_lowercase().cmp(&right_name.to_lowercase()))
-            })
-            .map(|(name, _)| name.trim())
-            .filter(|name| !name.is_empty())
+            .filter_map(|member| Some((member, people.profiles.get(member)?)))
+            .filter(|(_, profile)| !profile.display.is_empty())
+            .max_by_key(|(member, profile)| (profile.latest, **member))
+            .map(|(_, profile)| profile.display.as_str())
             .or_else(|| {
-                canonical
-                    .map(|profile| profile.display.as_str())
+                // Without a name on the profile, use the one typed most often in the tabs.
+                stats
+                    .names
+                    .iter()
+                    .min_by(|(left_name, left_count), (right_name, right_count)| {
+                        right_count
+                            .cmp(left_count)
+                            .then_with(|| left_name.to_lowercase().cmp(&right_name.to_lowercase()))
+                    })
+                    .map(|(name, _)| name.trim())
                     .filter(|name| !name.is_empty())
             })
             .map(str::to_owned)

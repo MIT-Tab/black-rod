@@ -1322,6 +1322,20 @@ async fn elo_paginates_rankings_for_users_with_exclusive_access() {
         .await
         .unwrap();
     }
+    // The tab typed other names for the first pair, and the second profile has no name of its own.
+    sqlx::raw_sql(
+        "INSERT INTO core_debateralias (id,debater_id,source_name,normalized_name,created_at,updated_at)
+         SELECT CASE last_name WHEN 'First 1' THEN 1 ELSE 2 END,id,'Typed ' || last_name,'',
+            CURRENT_TIMESTAMP,CURRENT_TIMESTAMP
+         FROM core_debater WHERE first_name='Government' AND last_name IN ('First 1','Second 1');
+         INSERT INTO core_importedroundmetadata (round_id,raw_result_code,raw_outcome_text,gov_1_alias_id,gov_2_alias_id)
+         SELECT id,'','',1,2 FROM core_round WHERE round_number=1;
+         UPDATE core_debater SET first_name='',last_name=''
+         WHERE first_name='Government' AND last_name='Second 1'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
     let app = support::router(pool.clone());
     let path = "/core/elo/";
@@ -1342,6 +1356,7 @@ async fn elo_paginates_rankings_for_users_with_exclusive_access() {
         StatusCode::OK
     );
 
+    let mut names = Vec::new();
     for (page, expected_ranks, expected_link) in [
         ("?page=1", 1_i64..=50, "?page=2"),
         ("?page=2", 51..=52, "?page=1"),
@@ -1349,6 +1364,12 @@ async fn elo_paginates_rankings_for_users_with_exclusive_access() {
         let (status, _, markup) = preview.get(&app, &format!("{path}{page}")).await;
         assert_eq!(status, StatusCode::OK);
         let markup = scraper::Html::parse_document(&markup);
+        let people = scraper::Selector::parse("#elo-rankings-table td:nth-child(2) a").unwrap();
+        names.extend(
+            markup
+                .select(&people)
+                .map(|link| link.text().collect::<String>()),
+        );
         let rows = scraper::Selector::parse("#elo-rankings-table tbody tr td:first-child").unwrap();
         let ranks: Vec<i64> = markup
             .select(&rows)
@@ -1365,6 +1386,10 @@ async fn elo_paginates_rankings_for_users_with_exclusive_access() {
             [expected_link]
         );
     }
+    assert_eq!(names.len(), 52);
+    assert!(names.contains(&"Government First 1".to_owned()));
+    assert!(names.contains(&"Typed Second 1".to_owned()));
+    assert!(!names.contains(&"Typed First 1".to_owned()));
 }
 
 #[tokio::test]

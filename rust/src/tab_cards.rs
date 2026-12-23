@@ -155,10 +155,118 @@ struct Card {
 
 type Names = Vec<(i64, String)>;
 
+fn normalized(name: &str) -> String {
+    name.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .to_lowercase()
+}
+
+/// The name to print for everyone in the tab: the one on their profile, whatever was typed.
+#[derive(Default)]
+struct Speakers {
+    by_alias: HashMap<i64, (i64, String)>,
+    by_typed_name: HashMap<String, Option<String>>,
+}
+
+impl Speakers {
+    async fn load(conn: &mut AnyConnection, tournament: i64) -> Result<Self, ApiError> {
+        // Profiles in one alias group belong to one person.
+        let debaters = sqlx::query_as::<_, (i64, String, String)>(
+            "SELECT CAST(COALESCE(-d.alias_group_id, d.id) AS BIGINT),
+                    TRIM(d.first_name || ' ' || d.last_name), d.latest_season
+             FROM core_debater d JOIN core_tournament t ON t.id=$1
+             WHERE d.latest_season>=t.season AND NOT (d.synthetic OR d.temporary)",
+        )
+        .bind(tournament)
+        .fetch_all(&mut *conn)
+        .await?;
+        let mut active = HashMap::<String, Vec<(i64, String)>>::new();
+        for (person, name, latest) in debaters {
+            active
+                .entry(normalized(&name))
+                .or_default()
+                .push((person, latest));
+        }
+
+        // Someone with several linked profiles goes by the name on the most recent one.
+        let aliases = sqlx::query_as::<_, (i64, i64, i64, String, String, String)>(
+            "SELECT DISTINCT CAST(a.id AS BIGINT), CAST(d.id AS BIGINT),
+                    CAST(COALESCE(-d.alias_group_id, d.id) AS BIGINT), a.source_name,
+                    TRIM(p.first_name || ' ' || p.last_name), COALESCE(p.latest_season,'')
+             FROM core_round r JOIN core_importedroundmetadata m ON m.round_id=r.id
+             JOIN core_debateralias a
+                 ON a.id IN (m.gov_1_alias_id,m.gov_2_alias_id,m.opp_1_alias_id,m.opp_2_alias_id)
+             JOIN core_debater d ON d.id=a.debater_id
+             JOIN core_debater p ON p.id=COALESCE((
+                 SELECT l.id FROM core_debater l WHERE l.alias_group_id=d.alias_group_id
+                 ORDER BY COALESCE(l.latest_season,'') DESC, l.id DESC LIMIT 1
+             ), d.id)
+             WHERE r.tournament_id=$1",
+        )
+        .bind(tournament)
+        .fetch_all(conn)
+        .await?;
+        let mut speakers = Self::default();
+        for (alias, id, person, typed, name, latest) in aliases {
+            let key = normalized(&typed);
+            // A tab entry can carry an outdated ID or another person's. The typed name is right if
+            // it belongs to another debater whose profile is at least as recent as the linked one.
+            let wrong_id = key != normalized(&name)
+                && active.get(&key).is_some_and(|others| {
+                    others
+                        .iter()
+                        .any(|(other, season)| *other != person && *season >= latest)
+                });
+            let shown = if name.is_empty() || wrong_id {
+                typed.trim().to_owned()
+            } else {
+                name
+            };
+            speakers
+                .by_typed_name
+                .entry(key)
+                .and_modify(|known| {
+                    if known.as_ref() != Some(&shown) {
+                        *known = None;
+                    }
+                })
+                .or_insert_with(|| Some(shown.clone()));
+            speakers.by_alias.insert(alias, (id, shown));
+        }
+        Ok(speakers)
+    }
+
+    /// Finished cards from Mit-Tab hold typed names. Replace those that stand for one person.
+    fn apply(&self, mut cards: Value) -> Value {
+        let replace = |value: &mut Value| {
+            let shown = value
+                .as_str()
+                .and_then(|typed| self.by_typed_name.get(&normalized(typed)))
+                .and_then(Option::as_deref);
+            if let Some(shown) = shown {
+                *value = json!(shown);
+            }
+        };
+        for card in cards.as_array_mut().into_iter().flatten() {
+            for speaker in card["speakers"].as_array_mut().into_iter().flatten() {
+                replace(&mut speaker["name"]);
+            }
+            for round in card["rounds"].as_array_mut().into_iter().flatten() {
+                for opponent in round["opponents"].as_array_mut().into_iter().flatten() {
+                    replace(opponent);
+                }
+            }
+        }
+        cards
+    }
+}
+
 async fn legacy(
     conn: &mut AnyConnection,
     tournament: i64,
     count: usize,
+    names: &Speakers,
 ) -> Result<Value, ApiError> {
     let sql = format!(
         "SELECT CAST(r.id AS BIGINT) AS id, CAST(r.round_number AS BIGINT) AS number,
@@ -195,14 +303,10 @@ async fn legacy(
             .into_iter()
             .flatten()
             .collect();
-            let mut speakers = Vec::new();
-            for alias in aliases {
-                if let Some(row) = sqlx::query_as::<_, (i64, String)>(
-                    "SELECT CAST(debater_id AS BIGINT), source_name FROM core_debateralias WHERE id=$1"
-                ).bind(alias).fetch_optional(&mut *conn).await? {
-                    speakers.push(row);
-                }
-            }
+            let mut speakers: Names = aliases
+                .iter()
+                .filter_map(|alias| names.by_alias.get(alias).cloned())
+                .collect();
             if speakers.is_empty() {
                 if let std::collections::hash_map::Entry::Vacant(entry) = membership.entry(id) {
                     let members = team_profile::members(conn, id, "").await?;
@@ -296,9 +400,10 @@ async fn render_card_page(
     let data = source(&mut tx, id)
         .await?
         .ok_or(ApiError::NotFound("Tab cards not available"))?;
+    let names = Speakers::load(&mut tx, id).await?;
     let archived = data.get("cards");
     let cards = match archived {
-        Some(cards) => cards.clone(),
+        Some(cards) => names.apply(cards.clone()),
         None => {
             let count = sqlx::query_scalar::<_, i64>(
                 "SELECT CAST(num_rounds AS BIGINT) FROM core_tournament WHERE id=$1",
@@ -306,7 +411,8 @@ async fn render_card_page(
             .bind(id)
             .fetch_one(&mut *tx)
             .await?;
-            legacy(&mut tx, id, usize::try_from(count).unwrap_or_default()).await?
+            let count = usize::try_from(count).unwrap_or_default();
+            legacy(&mut tx, id, count, &names).await?
         }
     };
     if cards.as_array().is_none_or(Vec::is_empty) {

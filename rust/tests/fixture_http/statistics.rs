@@ -535,7 +535,7 @@ async fn career_csv_exports_linked_debaters_imported_outrounds_and_unscored_resu
         rounds.push(id);
     }
     sqlx::query("INSERT INTO core_roundstats (round_id,debater_id,speaks,ranks,debater_role,metadata,score_index,source_status,stage)
-        VALUES ($1,$3,28,1,'PM','{}',1,'','prelim'),($2,$4,27,2,'PM','{}',1,'','prelim')")
+        VALUES ($1,$3,28,1,'PM','{\"speaker_name\":\"Ada Typed\"}',1,'','prelim'),($2,$4,27,2,'PM','{}',1,'','prelim')")
         .bind(rounds[0]).bind(rounds[1]).bind(primary).bind(linked).execute(&pool).await.unwrap();
     for (id, debater, name) in [
         (1_i64, linked, "Ada Imported"),
@@ -595,7 +595,106 @@ async fn career_csv_exports_linked_debaters_imported_outrounds_and_unscored_resu
         ["Invitational, \"Final Edition\""; 6]
     );
     assert_eq!(column("stage")[5], "Outround");
-    assert_eq!(column("debater_name")[5], "Ada Imported");
+    assert_eq!(column("debater_name"), ["Ada Example"; 6]);
+}
+
+#[tokio::test]
+async fn tournament_tab_cards_print_profile_names_over_typed_ones() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let host = school(&pool, "Card Names School").await;
+    let event = tournament(&pool, "Card Names Open", host).await;
+    sqlx::raw_sql(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (1,'One','',FALSE),(2,'Two','',FALSE);
+         INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Sam')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (name, season) in [
+        ("Sam Current", "2026"),
+        ("Kit Active", "2025"),
+        ("Jo Past", "2020"),
+    ] {
+        profile(&pool, name, host, Some(season)).await;
+    }
+    // Lee's entry carries the wrong ID: Kit has a profile that is just as recent. Jo's old profile
+    // is older than the linked one, so the linked profile has the current name.
+    for (alias, team, name, typed) in [
+        (1_i64, 1_i64, "Robin Profile", "Robin Typed"),
+        (2, 1, "Sam Earlier", "Sam Earlier"),
+        (3, 2, "Lee Opponent", "Kit Active"),
+        (4, 2, "Jo Second", "jo  past"),
+    ] {
+        let debater = profile(&pool, name, host, Some("2025")).await;
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+            .bind(team)
+            .bind(debater)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO core_debateralias (id,debater_id,source_name,normalized_name,created_at,updated_at)
+            VALUES ($1,$2,$3,LOWER($3),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
+            .bind(alias).bind(debater).bind(typed).execute(&pool).await.unwrap();
+    }
+    sqlx::query("UPDATE core_debater SET alias_group_id=1 WHERE first_name='Sam'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let round: i64 = sqlx::query_scalar("INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,
+        import_key,import_origin,metadata,round_label,stage)
+        VALUES (1,1,1,2,$1,'fixture:1','mittab_bundle','{}','','prelim') RETURNING CAST(id AS BIGINT)")
+        .bind(event).fetch_one(&pool).await.unwrap();
+    let metadata: i64 = sqlx::query_scalar("INSERT INTO core_importedroundmetadata
+        (round_id,raw_result_code,raw_outcome_text,gov_1_alias_id,gov_2_alias_id,opp_1_alias_id,opp_2_alias_id)
+        VALUES ($1,'','',1,2,3,4) RETURNING CAST(id AS BIGINT)").bind(round).fetch_one(&pool).await.unwrap();
+    let import: i64 = sqlx::query_scalar(
+        "INSERT INTO core_tournamentimport
+        (import_type,original_file_name,source_hash,imported_at,tournament_id)
+        VALUES ('mittab_bundle','cards.json','cards',CURRENT_TIMESTAMP,$1) RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(event)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_importedroundmetadata_sources (importedroundmetadata_id,tournamentimport_id) VALUES ($1,$2)")
+        .bind(metadata).bind(import).execute(&pool).await.unwrap();
+
+    let app = support::router(pool.clone());
+    let path = format!("/core/tournaments/{event}/tab-cards/");
+    let names = async || {
+        let (status, _, body) = support::send(&app, "GET", &path, &[], "").await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        let document = Html::parse_document(&body);
+        [
+            ".tab-cards__card h2",
+            "tbody tr:first-child td:nth-child(4)",
+        ]
+        .map(|selector| {
+            document
+                .select(&Selector::parse(selector).unwrap())
+                .map(|element| {
+                    let text = element.text().collect::<String>();
+                    text.split_whitespace().collect::<Vec<_>>().join(" ")
+                })
+                .collect::<Vec<_>>()
+        })
+    };
+    let [main, other] = ["Robin Profile & Sam Current", "Kit Active & Jo Second"];
+    assert_eq!(names().await, [[main, other], [other, main]]);
+
+    // Cards finished by Mit-Tab arrive with the typed names already in them.
+    let finished = json!({"cards":[{
+        "speakers":[{"name":"Robin Typed","status":"V"},{"name":"Not Imported","status":"N"}],
+        "rounds":[{"side":"G","result":"W","opponents":["Kit Active","jo  past"],
+            "judges":"Robin Typed","scores":[null,null,null]}],
+        "totals":[null,null,null]
+    }]});
+    sqlx::query("UPDATE core_tournamentimport SET tab_cards=$1")
+        .bind(finished.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(names().await, [["Robin Profile & Not Imported"], [other]]);
 }
 
 #[tokio::test]
