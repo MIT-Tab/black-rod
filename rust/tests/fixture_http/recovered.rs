@@ -192,6 +192,16 @@ async fn recovered_records_stay_public_and_say_where_they_came_from() {
     };
     assert!(position(recent) < position(event));
 
+    // One season's speaker table is lost, and only the winner is on record.
+    let winner_only = "list of past winners";
+    assert!(!season.contains(winner_only));
+    standing(&pool, "core_soty", "debater_id", first, "1999", 0.0).await;
+    let app = support::router(pool.clone());
+    let season = page(&app, "/?season=1999").await;
+    assert!(season.contains(winner_only) && season.contains("Olden Archivist"));
+    assert!(season.contains("/standings/replay/?season=1999&amp;default=toty"));
+    assert!(!season.contains("/standings/replay/?season=1999&amp;default=soty"));
+
     // The league published 1996-97 without points, so there is nothing to replay.
     sqlx::query("UPDATE core_tournament SET season='1996' WHERE id=$1")
         .bind(event)
