@@ -214,6 +214,33 @@ async fn recovered_records_stay_public_and_say_where_they_came_from() {
 }
 
 #[tokio::test]
+async fn the_school_list_for_other_software_leaves_out_recovered_schools() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let current = school(&pool, "Current College").await;
+    let old = school(&pool, "Archive College").await;
+    mark(&pool, "core_school", old).await;
+    let app = support::router(pool.clone());
+    let list = api(&app, "/api/schools/all/").await;
+    assert_eq!(list["count"], 1);
+    assert_eq!(list["schools"][0]["id"], current);
+    assert!(
+        page(&app, "/core/schools/")
+            .await
+            .contains("Archive College")
+    );
+    page(&app, &format!("/core/schools/{old}?season=1999")).await;
+
+    sqlx::query("UPDATE core_school SET recovered=FALSE WHERE id=$1")
+        .bind(old)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // A new router, because the list is cached for a few minutes.
+    let list = api(&support::router(pool), "/api/schools/all/").await;
+    assert_eq!(list["count"], 2);
+}
+
+#[tokio::test]
 async fn name_searches_list_current_people_first() {
     let (_directory, pool) = support::empty_sqlite().await;
     support::create_staff(&pool).await;
