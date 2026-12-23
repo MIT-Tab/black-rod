@@ -104,9 +104,12 @@ fn median(numbers: &mut [i64]) -> Value {
 
 async fn school_table(pool: &AnyPool, hosted: bool) -> Result<Vec<Value>, ApiError> {
     let query = if hosted {
-        "SELECT CAST(s.id AS BIGINT) AS id, s.name, CAST(COUNT(t.id) AS DOUBLE PRECISION) AS total
-         FROM core_school s JOIN core_tournament t ON t.host_id = s.id
-         WHERE NOT s.temporary GROUP BY s.id, s.name ORDER BY COUNT(t.id) DESC, s.id LIMIT 10"
+        "SELECT CAST(s.id AS BIGINT) AS id, s.name, CAST(COUNT(*) AS DOUBLE PRECISION) AS total
+         FROM core_school s JOIN (
+             SELECT id AS tournament_id, host_id AS school_id FROM core_tournament
+             UNION SELECT tournament_id, school_id FROM core_tournament_co_hosts
+         ) h ON h.school_id = s.id
+         WHERE NOT s.temporary GROUP BY s.id, s.name ORDER BY COUNT(*) DESC, s.id LIMIT 10"
     } else {
         "SELECT CAST(s.id AS BIGINT) AS id, s.name, CAST(SUM(c.points) AS DOUBLE PRECISION) AS total
          FROM core_school s JOIN core_coty c ON c.school_id = s.id

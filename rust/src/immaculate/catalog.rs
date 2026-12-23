@@ -66,6 +66,10 @@ const PROFILES_POSTGRES: &str = "
     )), '[]'::json) AS TEXT)
     FROM core_debater WHERE NOT synthetic AND NOT temporary
 ";
+const CO_HOSTS: &str = "
+    SELECT COALESCE(string_agg(CAST(tournament_id AS TEXT) || ',' || CAST(school_id AS TEXT), ';'), '')
+    FROM core_tournament_co_hosts
+";
 const TEAMS_SQLITE: &str = "
     SELECT COALESCE(group_concat(m.team_id || ',' || m.debater_id, ';'), '')
     FROM core_team_debaters m JOIN core_team t ON t.id = m.team_id JOIN core_debater d ON d.id = m.debater_id
@@ -386,6 +390,7 @@ impl Career {
 #[derive(Default)]
 struct History {
     schools: HashMap<i64, String>,
+    co_hosts: HashMap<i64, Vec<i64>>,
     careers: HashMap<String, Career>,
     affiliations: HashMap<i64, i64>,
     teams: HashMap<i64, Vec<i64>>,
@@ -432,6 +437,20 @@ impl Event {
             division,
         })
     }
+}
+
+/// A co-hosted tournament answers the clues of every school that hosted it.
+fn hosts<'a>(
+    event: &Event,
+    schools: &'a HashMap<i64, String>,
+    co_hosts: &HashMap<i64, Vec<i64>>,
+) -> Vec<(i64, &'a str)> {
+    event
+        .host
+        .iter()
+        .chain(co_hosts.get(&event.id).into_iter().flatten())
+        .filter_map(|id| Some((*id, schools.get(id)?.as_str())))
+        .collect()
 }
 
 fn tournament_weight(teams: i64, kind: i64) -> f64 {
@@ -552,6 +571,10 @@ async fn profiles(
         }
     }
     drop(rows);
+    bulk::int_pairs(conn, CO_HOSTS, CO_HOSTS, |tournament, school| {
+        history.co_hosts.entry(tournament).or_default().push(school);
+    })
+    .await?;
     type RawProfile = (
         i64,
         Option<i64>,
@@ -599,10 +622,11 @@ async fn profiles(
     Ok(())
 }
 
-fn placements(catalog: &mut Catalog, schools: &HashMap<i64, String>, person: &str, event: &Event) {
-    let host = event
-        .host
-        .and_then(|id| schools.get(&id).map(|name| (format!("host:{id}"), name)));
+fn placements(catalog: &mut Catalog, hosts: &[(i64, &str)], person: &str, event: &Event) {
+    let hosts: Vec<_> = hosts
+        .iter()
+        .map(|(id, school)| (format!("host:{id}"), school))
+        .collect();
     let topic = EVENT_TYPES
         .iter()
         .find(|(kind, _)| *kind == event.kind)
@@ -616,12 +640,10 @@ fn placements(catalog: &mut Catalog, schools: &HashMap<i64, String>, person: &st
                 },
             )
         });
-    for (key, _) in [
-        &host.as_ref().map(|(k, v)| (k, v.as_str())),
-        &topic.as_ref().map(|(k, v)| (k, v.as_str())),
-    ]
-    .into_iter()
-    .flatten()
+    for key in hosts
+        .iter()
+        .map(|(key, _)| key)
+        .chain(topic.iter().map(|(key, _)| key))
     {
         catalog.measure(key, person, -event.place);
     }
@@ -629,7 +651,7 @@ fn placements(catalog: &mut Catalog, schools: &HashMap<i64, String>, person: &st
         .into_iter()
         .filter(|(cutoff, _)| event.place <= *cutoff)
     {
-        if let Some((topic, school)) = &host {
+        for (topic, school) in &hosts {
             let key = format!("{topic}:{cutoff}");
             catalog.add_lazy(
                 &key,
@@ -683,6 +705,7 @@ async fn team_results(
         let event =
             Event::from_parts(tournament, &season, &event_day, host, kind, place, division)?;
         let placing = event.place > 0;
+        let hosts = hosts(&event, &history.schools, &history.co_hosts);
         for (index, left) in members.iter().enumerate() {
             for right in &members[index + 1..] {
                 let first = catalog.aliases[left].clone();
@@ -786,7 +809,7 @@ async fn team_results(
                     );
                 }
             }
-            placements(catalog, &history.schools, &person, &event);
+            placements(catalog, &hosts, &person, &event);
             if hybrid {
                 catalog.add_lazy(
                     "hybrid",
@@ -801,6 +824,7 @@ async fn team_results(
                 && let Some(season) = event.season
             {
                 career.varsity_seasons.insert(i64::from(season));
+                // Only the main host counts here, so that one weekend is never several hosts.
                 if event.place <= 4
                     && let Some(host) = event.host.filter(|id| history.schools.contains_key(id))
                 {
@@ -930,10 +954,7 @@ async fn speaker_results(
                 None,
             );
         }
-        if let Some((host, school)) = event
-            .host
-            .and_then(|host| history.schools.get(&host).map(|name| (host, name)))
-        {
+        for (host, school) in hosts(&event, &history.schools, &history.co_hosts) {
             if !catalog.progress.is_empty() {
                 catalog.measure(&format!("speaker:{host}"), &person, -rank);
             }

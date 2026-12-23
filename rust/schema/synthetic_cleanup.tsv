@@ -24,6 +24,7 @@ debater	teams	core_team_debaters	debater_id	team_id	team	inbound
 debater	tournament_autoquals	core_tournamentautoqual	debater_id	id	-	inbound
 debater	user	core_debater	id	user_id	-	outbound
 school	admins	core_schooladmin	school_id	id	-	inbound
+school	co_hosted_tournaments	core_tournament_co_hosts	school_id	tournament_id	-	inbound
 school	coty	core_coty	school_id	id	-	inbound
 school	debaters	core_debater	school_id	id	debater	inbound
 school	hosted_tournaments	core_tournament	host_id	id	-	inbound

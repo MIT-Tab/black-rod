@@ -42,13 +42,13 @@
                 <td>{{ object.name }}</td>
             </tr>
             <tr>
-                <th scope="row">Host School</th>
+                <th scope="row">Host School{% if hosts|length > 1 %}s{% endif %}</th>
                 <td>
-                    {% if object.host %}
-                        <a href="{{ object.host.get_absolute_url }}">{{ object.host.name }}</a>
-                    {% else %}
+                    {% for school in hosts %}
+                        <a href="{{ school.get_absolute_url }}">{{ school.name }}</a>{% if not forloop.last %},{% endif %}
+                    {% empty %}
                         Unlinked
-                    {% endif %}
+                    {% endfor %}
                 </td>
             </tr>
             <tr>

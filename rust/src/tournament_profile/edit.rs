@@ -1,4 +1,7 @@
-use std::{collections::BTreeMap, sync::LazyLock};
+use std::{
+    collections::{BTreeMap, HashMap, HashSet},
+    sync::LazyLock,
+};
 
 use axum::{
     extract::{Request, State},
@@ -11,10 +14,12 @@ use serde::Serialize;
 use sqlx::{AnyConnection, AssertSqlSafe, Row};
 
 use crate::{
-    ApiError, AppState, directory::TOURNAMENT_TYPES, is_django_integer, login, session, web,
+    ApiError, AppState, directory::TOURNAMENT_TYPES, is_django_integer, login,
+    memberships::sync_memberships, session, web,
 };
 
 const DIRECTORY: &str = "/core/tournaments/";
+const SCHOOL: &str = "SELECT name FROM core_school WHERE id=$1 AND NOT temporary";
 const NAME_SUFFIXES: [(&str, &str); 3] =
     [("0", ""), ("1", " (Elections)"), ("2", " (APDA Meeting)")];
 static PARENTHESES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s*\([^)]*\)").unwrap());
@@ -24,6 +29,7 @@ type Errors = BTreeMap<&'static str, String>;
 struct Fields {
     host: String,
     host_name: String,
+    co_hosts: Vec<(i64, String)>,
     season: String,
     date: String,
     num_teams: String,
@@ -39,6 +45,7 @@ impl Default for Fields {
         Self {
             host: String::new(),
             host_name: String::new(),
+            co_hosts: Vec::new(),
             season: String::new(),
             date: String::new(),
             num_teams: "-1".to_owned(),
@@ -60,6 +67,13 @@ impl Fields {
             FROM core_tournament t LEFT JOIN core_school s ON s.id=t.host_id WHERE t.id=$1")
             .bind(id).fetch_optional(&state.pool).await?;
         let Some(row) = row else { return Ok(None) };
+        let co_hosts = sqlx::query_as(
+            "SELECT CAST(s.id AS BIGINT),s.name FROM core_tournament_co_hosts c
+             JOIN core_school s ON s.id=c.school_id WHERE c.tournament_id=$1 ORDER BY s.name",
+        )
+        .bind(id)
+        .fetch_all(&state.pool)
+        .await?;
         Ok(Some(Self {
             host: row
                 .try_get::<Option<String>, _>("host")?
@@ -67,6 +81,7 @@ impl Fields {
             host_name: row
                 .try_get::<Option<String>, _>("host_name")?
                 .unwrap_or_default(),
+            co_hosts,
             season: row.try_get("season")?,
             date: row.try_get("date")?,
             num_teams: row.try_get("num_teams")?,
@@ -80,18 +95,17 @@ impl Fields {
 
     async fn submitted(
         state: &AppState,
-        params: &std::collections::HashMap<String, String>,
+        body: &[(String, String)],
     ) -> Result<(Self, Errors), ApiError> {
-        let get = |name| {
-            params
-                .get(name)
-                .map_or("", String::as_str)
-                .trim()
-                .to_owned()
-        };
+        let params: HashMap<_, _> = body
+            .iter()
+            .map(|(name, value)| (name.as_str(), value.trim()))
+            .collect();
+        let get = |name| params.get(name).copied().unwrap_or_default().to_owned();
         let mut fields = Self {
             host: get("host"),
             host_name: String::new(),
+            co_hosts: Vec::new(),
             season: get("season"),
             date: get("date"),
             num_teams: get("num_teams"),
@@ -117,12 +131,10 @@ impl Fields {
         }
         if !fields.host.is_empty() {
             let host = if let Ok(id) = fields.host.parse::<i64>() {
-                sqlx::query_scalar::<_, String>(
-                    "SELECT name FROM core_school WHERE id=$1 AND NOT temporary",
-                )
-                .bind(id)
-                .fetch_optional(&state.pool)
-                .await?
+                sqlx::query_scalar::<_, String>(SCHOOL)
+                    .bind(id)
+                    .fetch_optional(&state.pool)
+                    .await?
             } else {
                 None
             };
@@ -133,6 +145,26 @@ impl Fields {
                     "host",
                     "Select a valid choice. That choice is not one of the available choices."
                         .to_owned(),
+                );
+            }
+        }
+        let mut selected = HashSet::from([fields.host.as_str()]);
+        for (_, raw) in body.iter().filter(|(name, _)| name == "co_hosts") {
+            let raw = raw.trim();
+            if !selected.insert(raw) {
+                continue;
+            }
+            let id = raw.parse::<i64>().ok();
+            let school = sqlx::query_scalar(SCHOOL)
+                .bind(id)
+                .fetch_optional(&state.pool)
+                .await?;
+            if let Some(school) = id.zip(school) {
+                fields.co_hosts.push(school);
+            } else {
+                errors.insert(
+                    "co_hosts",
+                    format!("Select a valid choice. {raw} is not one of the available choices."),
                 );
             }
         }
@@ -396,6 +428,17 @@ async fn save(state: &AppState, fields: &Fields, id: Option<i64>) -> Result<Opti
         statement = statement.bind(id)
     }
     let result = statement.fetch_optional(&mut *tx).await?;
+    if let Some(id) = result {
+        let co_hosts = fields.co_hosts.iter().map(|(school, _)| *school).collect();
+        sync_memberships(
+            &mut tx,
+            ["core_tournament_co_hosts", "tournament_id", "school_id"],
+            id,
+            &co_hosts,
+            false,
+        )
+        .await?;
+    }
     tx.commit().await?;
     if result.is_some() {
         crate::recent_results::invalidate(state).await;
@@ -431,7 +474,7 @@ async fn view(state: &AppState, request: Request, id: Option<i64>) -> Result<Res
         .is_some_and(|url| url.starts_with("https://"));
     let mut errors = Errors::new();
     if parts.method == Method::POST {
-        let values = match login::parse_form(&parts.headers, body, 2_621_440).await {
+        let values = match login::form_fields(&parts.headers, body, 2_621_440).await {
             Ok(fields) => fields,
             Err(status) => return Ok(status.into_response()),
         };
@@ -440,7 +483,10 @@ async fn view(state: &AppState, request: Request, id: Option<i64>) -> Result<Res
         };
         if !login::csrf_valid(
             &parts.headers,
-            values.get("csrfmiddlewaretoken").map(String::as_str),
+            values
+                .iter()
+                .find(|(name, _)| name == "csrfmiddlewaretoken")
+                .map(|(_, value)| value.as_str()),
             &origin,
         ) {
             return Ok(login::csrf_failure());

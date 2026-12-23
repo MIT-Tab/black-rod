@@ -1,3 +1,4 @@
+mod co_hosts;
 mod tab_cards;
 
 use sqlx::{AnyPool, any::AnyPoolOptions};
@@ -25,6 +26,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
     (
         include_str!("../migrations/sqlite/0006_recovered_records.sql"),
         include_str!("../migrations/postgres/0006_recovered_records.sql"),
+    ),
+    (
+        include_str!("../migrations/sqlite/0007_co_hosts.sql"),
+        include_str!("../migrations/postgres/0007_co_hosts.sql"),
     ),
 ];
 
@@ -75,8 +80,10 @@ pub async fn migrate(pool: &AnyPool) -> Result<(), sqlx::Error> {
             .execute(&mut *transaction)
             .await?;
         let version = index as i64 + 2;
-        if version == 2 {
-            tab_cards::backfill(&mut transaction).await?;
+        match version {
+            2 => tab_cards::backfill(&mut transaction).await?,
+            7 => co_hosts::backfill(&mut transaction).await?,
+            _ => {}
         }
         sqlx::query("INSERT INTO black_rod_schema_migrations (version) VALUES ($1)")
             .bind(version)

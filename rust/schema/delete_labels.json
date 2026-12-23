@@ -274,6 +274,11 @@
     "tournament",
     "tournaments"
   ],
+  "core_tournament_co_hosts": [
+    "Tournament_co_hosts",
+    "tournament-school relationship",
+    "tournament-school relationships"
+  ],
   "core_tournamentautoqual": [
     "TournamentAutoQual",
     "tournament auto qual",

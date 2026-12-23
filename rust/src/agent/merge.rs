@@ -305,10 +305,25 @@ async fn resolve_loaded(
         return Ok(());
     }
     let snapshot = if entity == "school" {
+        let co_hosts = "core.Tournament_co_hosts";
+        journal
+            .related(conn, co_hosts, "school_id", source_id)
+            .await?;
+        // A tournament that the target already hosted keeps the target's entry.
+        sqlx::query(
+            "DELETE FROM core_tournament_co_hosts WHERE school_id=$1 AND tournament_id IN (
+                SELECT tournament_id FROM core_tournament_co_hosts WHERE school_id=$2
+                UNION SELECT id FROM core_tournament WHERE host_id=$2)",
+        )
+        .bind(source_id)
+        .bind(target_id)
+        .execute(&mut *conn)
+        .await?;
         for (label, field) in [
             ("core.Debater", "school_id"),
             ("core.SchoolLookup", "school_id"),
             ("core.Tournament", "host_id"),
+            (co_hosts, "school_id"),
         ] {
             rewrite(conn, journal, label, field, source_id, target_id).await?;
         }

@@ -63,6 +63,7 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
          ALTER TABLE core_importedroundjudge DROP COLUMN judge_id;
          ALTER TABLE core_tournamentimport DROP COLUMN tab_cards;
          DROP TABLE core_judge;
+         DROP TABLE core_tournament_co_hosts;
          DROP TABLE black_rod_schema_migrations;
          CREATE TABLE django_migrations (app TEXT, name TEXT);",
     )
@@ -128,7 +129,7 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
             .fetch_one(&pool)
             .await
             .unwrap(),
-        6
+        7
     );
     let qualification_totals = sqlx::query_as::<_, (String, i64, f64, f64)>(
         "SELECT q.season,CAST(q.qual_type AS BIGINT),CAST(p.points AS DOUBLE PRECISION),

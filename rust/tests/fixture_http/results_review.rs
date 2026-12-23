@@ -264,6 +264,56 @@ async fn import_discovery_is_superuser_only_and_opens_cached_results_when_source
 }
 
 #[tokio::test]
+async fn an_import_from_a_co_host_opens_the_existing_tournament() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let main = school(&pool, "Import Main Host").await;
+    let partner = school(&pool, "Import Partner Host").await;
+    let event = tournament(&pool, "Joint Import Open", main).await;
+    sqlx::query("UPDATE core_tournament SET date='2026-10-19',season='2026' WHERE id=$1")
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_tournament_co_hosts (tournament_id,school_id) VALUES ($1,$2)")
+        .bind(event)
+        .bind(partner)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let source = ImportSource::serve(json!({
+        "schema_version":1,"import_ready":true,
+        "tournament":{"name":"Joint Import Open","date":"2026-10-24","season":"2026",
+            "tournament_type":0,"host_school":{"apda_id":partner,"name":"Import Partner Host"}},
+        "new_schools":[],"new_debater_data":[],
+        "varsity_team_placements":[],"novice_team_placements":[],"non_placing_teams":[],
+        "varsity_speaker_awards":[],"novice_speaker_awards":[],"debater_counts":{"teams":32},
+        "bundle":{"rounds":[]}
+    }))
+    .await;
+    let state = support::state(pool.clone())
+        .with_live(black_rod::Live::new(None, vec![source.address.clone()]).unwrap());
+    state
+        .run_command("cache_mittab_results", &[])
+        .await
+        .unwrap();
+    let app = black_rod::app(state);
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let page = "/core/tournaments/import/";
+    let contents = admin.get(&app, page).await.2;
+    let source_key = field(&contents, "source");
+    let selected = admin.submit(&app, page, &[("source", &source_key)]).await;
+    assert_eq!(selected.0, StatusCode::FOUND);
+    let parameters = query(selected.1[header::LOCATION].to_str().unwrap());
+    assert_eq!(parameters["tournament"], event.to_string());
+    let tournaments: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM core_tournament")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tournaments, 1);
+}
+
+#[tokio::test]
 async fn result_entry_prefills_all_five_panels_and_preserves_historical_awards() {
     for (season, current) in [("2019", true), ("2018", false)] {
         let (_directory, pool) = support::empty_sqlite().await;

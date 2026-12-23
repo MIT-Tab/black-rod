@@ -89,7 +89,7 @@ fn unified_schedule_merges_entries_tournaments_and_ics() {
         TournamentSummary {
             id: 42,
             name: "Bates".into(),
-            host_name: "Bates".into(),
+            hosts: vec!["Bates".into()],
             date: NaiveDate::from_ymd_opt(2026, 9, 12).unwrap(),
             qual_type: 0,
             num_teams: 38,
@@ -97,7 +97,7 @@ fn unified_schedule_merges_entries_tournaments_and_ics() {
         TournamentSummary {
             id: 99,
             name: "Harvard Novice".into(),
-            host_name: "Harvard".into(),
+            hosts: vec!["Harvard".into()],
             date: NaiveDate::from_ymd_opt(2026, 10, 2).unwrap(),
             qual_type: 9,
             num_teams: 64,
@@ -142,6 +142,42 @@ fn unified_schedule_merges_entries_tournaments_and_ics() {
     assert!(ics.contains("SUMMARY:WUDC Ottawa (Non-Sanctioned)\r\n"));
     assert!(ics.contains("DTSTART;VALUE=DATE:20261227\r\nDTEND;VALUE=DATE:20270105\r\n"));
     assert!(ics.ends_with("END:VCALENDAR\r\n"));
+}
+
+#[tokio::test]
+async fn schedule_entries_match_any_host_of_a_co_hosted_tournament() {
+    sqlx::any::install_default_drivers();
+    let pool = sqlx::any::AnyPoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    crate::migrations::migrate(&pool).await.unwrap();
+    sqlx::raw_sql(
+        "INSERT INTO core_school (id,name,short_name,included_in_oty,temporary,synthetic)
+         VALUES (1,'University of Virginia','',TRUE,FALSE,FALSE),(2,'Johns Hopkins','',TRUE,FALSE,FALSE);
+         INSERT INTO core_tournament (id,name,short_name,manual_name,host_id,season,date,num_rounds,num_teams,
+            num_novice_teams,num_debaters,num_novice_debaters,qual,noty,soty,toty,qual_type,autoqual_bar,
+            name_suffix,online_qual_points)
+         VALUES (1,'Spring Finale','','Spring Finale',1,'2026','2027-04-24',5,32,0,64,0,FALSE,FALSE,TRUE,TRUE,
+            0,0,0,FALSE);
+         INSERT INTO core_tournament_co_hosts (tournament_id,school_id) VALUES (1,2);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let tournaments = load_tournaments(&pool, "2026").await.unwrap();
+    assert_eq!(
+        tournaments[0].hosts,
+        ["University of Virginia", "Johns Hopkins"]
+    );
+    for (entry, expected) in [
+        ("University of Virginia", true),
+        ("Johns Hopkins University", true),
+        ("Bates College", false),
+    ] {
+        assert_eq!(names_match(entry, &tournaments[0]), expected, "{entry}");
+    }
 }
 
 #[tokio::test]

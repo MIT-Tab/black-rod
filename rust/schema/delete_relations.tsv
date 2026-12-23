@@ -49,6 +49,7 @@ core_schedulerworkspace	core_schedulingrun	workspace_id	CASCADE	-	"created_at" D
 core_school	core_schoollookup	school_id	CASCADE	-	-
 core_school	core_debater	school_id	SET_NULL	-	-
 core_school	core_tournament	host_id	SET_NULL	-	"date" ASC
+core_school	core_tournament_co_hosts	school_id	CASCADE	-	-
 core_school	core_schooladmin	school_id	CASCADE	-	-
 core_school	core_coty	school_id	CASCADE	-	"place" ASC
 core_team	core_team_debaters	team_id	CASCADE	-	-
@@ -89,6 +90,7 @@ core_tournament	core_toty	tournament_four_id	CASCADE	-	"place" ASC
 core_tournament	core_toty	tournament_five_id	CASCADE	-	"place" ASC
 core_tournament	core_toty	tournament_six_id	CASCADE	-	"place" ASC
 core_tournament	core_tournamentautoqual	tournament_id	CASCADE	-	-
+core_tournament	core_tournament_co_hosts	tournament_id	CASCADE	-	-
 core_tournament	core_video	tournament_id	CASCADE	-	-
 core_tournament	core_motion	tournament_id	SET_NULL	-	"date_set" DESC,"id" DESC
 core_tournamentimport	core_importedroundmetadata_sources	tournamentimport_id	CASCADE	-	-
