@@ -140,12 +140,12 @@ const TOURNAMENT_FIELDS: &[Field] = &[
     },
 ];
 
-// Before 2004-05, the points for first place rose by two for every 16 teams.
+// Before 2005-06, the points for first place rose by two for every 16 teams.
 const TOURNAMENT_SOURCE: &str = "FROM (
     SELECT t.*, CASE
         WHEN NOT t.qual OR t.num_teams < 8 THEN 0
-        WHEN t.season < '2004' AND t.num_teams < 16 THEN 12
-        WHEN t.season < '2004' AND t.num_teams < 80 THEN 10 + 2 * (t.num_teams / 16)
+        WHEN t.season < '2005' AND t.num_teams < 16 THEN 12
+        WHEN t.season < '2005' AND t.num_teams < 80 THEN 10 + 2 * (t.num_teams / 16)
         WHEN t.num_teams < 16 THEN 8
         WHEN t.num_teams < 80 THEN 10 + (t.num_teams / 8)
         ELSE 20 END AS points
