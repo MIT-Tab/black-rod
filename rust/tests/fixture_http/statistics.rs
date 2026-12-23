@@ -603,50 +603,43 @@ async fn tournament_tab_cards_print_profile_names_over_typed_ones() {
     let (_directory, pool) = support::empty_sqlite().await;
     let host = school(&pool, "Card Names School").await;
     let event = tournament(&pool, "Card Names Open", host).await;
-    for (team, members) in [
-        (1_i64, ["Robin Profile", "Sam Partner"]),
-        (2, ["Lee Opponent", "Jo Second"]),
-        (3, ["Kit Present", "Sam Earlier"]),
+    sqlx::raw_sql(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (1,'One','',FALSE),(2,'Two','',FALSE);
+         INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Sam')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (name, season) in [
+        ("Sam Current", "2026"),
+        ("Kit Active", "2025"),
+        ("Jo Past", "2020"),
     ] {
-        sqlx::query(
-            "INSERT INTO core_team (id,name,short_name,synthetic) VALUES ($1,'Card Team','',FALSE)",
-        )
-        .bind(team)
-        .execute(&pool)
-        .await
-        .unwrap();
-        for name in members {
-            let debater = profile(&pool, name, host, Some("2025")).await;
-            sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
-                .bind(team)
-                .bind(debater)
-                .execute(&pool)
-                .await
-                .unwrap();
-        }
+        profile(&pool, name, host, Some(season)).await;
     }
-    sqlx::query("INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Sam Partner')")
-        .execute(&pool)
-        .await
-        .unwrap();
+    // Lee's entry carries the wrong ID: Kit has a profile that is just as recent. Jo's old profile
+    // is older than the linked one, so the linked profile has the current name.
+    for (alias, team, name, typed) in [
+        (1_i64, 1_i64, "Robin Profile", "Robin Typed"),
+        (2, 1, "Sam Earlier", "Sam Earlier"),
+        (3, 2, "Lee Opponent", "Kit Active"),
+        (4, 2, "Jo Second", "jo  past"),
+    ] {
+        let debater = profile(&pool, name, host, Some("2025")).await;
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+            .bind(team)
+            .bind(debater)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query("INSERT INTO core_debateralias (id,debater_id,source_name,normalized_name,created_at,updated_at)
+            VALUES ($1,$2,$3,LOWER($3),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP)")
+            .bind(alias).bind(debater).bind(typed).execute(&pool).await.unwrap();
+    }
     sqlx::query("UPDATE core_debater SET alias_group_id=1 WHERE first_name='Sam'")
         .execute(&pool)
         .await
         .unwrap();
-    // Sam's other profile is the same person. Kit is not Lee, so that entry carries the wrong ID.
-    for (alias, name, typed) in [
-        (1_i64, "Robin Profile", "Robin Typed"),
-        (2, "Sam Partner", "Sam Earlier"),
-        (3, "Lee Opponent", "Kit Present"),
-        (4, "Jo Second", "jo  second"),
-    ] {
-        sqlx::query("INSERT INTO core_debateralias (id,debater_id,source_name,normalized_name,created_at,updated_at)
-            SELECT $1,id,$2,LOWER($2),CURRENT_TIMESTAMP,CURRENT_TIMESTAMP FROM core_debater
-            WHERE first_name || ' ' || last_name=$3")
-            .bind(alias).bind(typed).bind(name).execute(&pool).await.unwrap();
-    }
-    sqlx::query("INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
-        VALUES ($1,3,0,1,TRUE,FALSE)").bind(event).execute(&pool).await.unwrap();
     let round: i64 = sqlx::query_scalar("INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,
         import_key,import_origin,metadata,round_label,stage)
         VALUES (1,1,1,2,$1,'fixture:1','mittab_bundle','{}','','prelim') RETURNING CAST(id AS BIGINT)")
@@ -686,13 +679,13 @@ async fn tournament_tab_cards_print_profile_names_over_typed_ones() {
                 .collect::<Vec<_>>()
         })
     };
-    let [main, other] = ["Robin Profile & Sam Partner", "Kit Present & Jo Second"];
+    let [main, other] = ["Robin Profile & Sam Current", "Kit Active & Jo Second"];
     assert_eq!(names().await, [[main, other], [other, main]]);
 
     // Cards finished by Mit-Tab arrive with the typed names already in them.
     let finished = json!({"cards":[{
         "speakers":[{"name":"Robin Typed","status":"V"},{"name":"Not Imported","status":"N"}],
-        "rounds":[{"side":"G","result":"W","opponents":["Kit Present","jo  second"],
+        "rounds":[{"side":"G","result":"W","opponents":["Kit Active","jo  past"],
             "judges":"Robin Typed","scores":[null,null,null]}],
         "totals":[null,null,null]
     }]});

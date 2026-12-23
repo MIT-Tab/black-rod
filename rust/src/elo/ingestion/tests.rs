@@ -392,6 +392,13 @@ async fn dashboard_rows_rank_scored_speakers_and_follow_qualification_and_manual
         opt_in["ranking_rows"].as_array().unwrap().as_slice(),
         std::slice::from_ref(&rows[0])
     );
+
+    sqlx::query("UPDATE core_debater SET latest_season='2026' WHERE id=1")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let renewed = dashboard(&mut conn).await;
+    assert_eq!(renewed["ranking_rows"][0]["name"], "Alex Rookie");
 }
 
 #[tokio::test]

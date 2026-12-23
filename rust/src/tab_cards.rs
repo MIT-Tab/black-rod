@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 use axum::{
     Extension,
@@ -172,46 +172,52 @@ struct Speakers {
 impl Speakers {
     async fn load(conn: &mut AnyConnection, tournament: i64) -> Result<Self, ApiError> {
         // Profiles in one alias group belong to one person.
-        let competitors = sqlx::query_as::<_, (i64, String)>(
-            "SELECT DISTINCT CAST(COALESCE(-d.alias_group_id, d.id) AS BIGINT),
-                    TRIM(d.first_name || ' ' || d.last_name)
-             FROM core_team_debaters m JOIN core_debater d ON d.id=m.debater_id
-             WHERE NOT (d.synthetic OR d.temporary) AND m.team_id IN (
-                 SELECT gov_id FROM core_round WHERE tournament_id=$1
-                 UNION SELECT opp_id FROM core_round WHERE tournament_id=$1
-                 UNION SELECT team_id FROM core_teamresult WHERE tournament_id=$1
-             )",
+        let debaters = sqlx::query_as::<_, (i64, String, String)>(
+            "SELECT CAST(COALESCE(-d.alias_group_id, d.id) AS BIGINT),
+                    TRIM(d.first_name || ' ' || d.last_name), d.latest_season
+             FROM core_debater d JOIN core_tournament t ON t.id=$1
+             WHERE d.latest_season>=t.season AND NOT (d.synthetic OR d.temporary)",
         )
         .bind(tournament)
         .fetch_all(&mut *conn)
         .await?;
-        let mut present = HashMap::<String, HashSet<i64>>::new();
-        for (person, name) in competitors {
-            present.entry(normalized(&name)).or_default().insert(person);
+        let mut active = HashMap::<String, Vec<(i64, String)>>::new();
+        for (person, name, latest) in debaters {
+            active
+                .entry(normalized(&name))
+                .or_default()
+                .push((person, latest));
         }
 
-        let aliases = sqlx::query_as::<_, (i64, i64, i64, String, String)>(
+        // Someone with several linked profiles goes by the name on the most recent one.
+        let aliases = sqlx::query_as::<_, (i64, i64, i64, String, String, String)>(
             "SELECT DISTINCT CAST(a.id AS BIGINT), CAST(d.id AS BIGINT),
                     CAST(COALESCE(-d.alias_group_id, d.id) AS BIGINT), a.source_name,
-                    TRIM(d.first_name || ' ' || d.last_name)
+                    TRIM(p.first_name || ' ' || p.last_name), COALESCE(p.latest_season,'')
              FROM core_round r JOIN core_importedroundmetadata m ON m.round_id=r.id
              JOIN core_debateralias a
                  ON a.id IN (m.gov_1_alias_id,m.gov_2_alias_id,m.opp_1_alias_id,m.opp_2_alias_id)
              JOIN core_debater d ON d.id=a.debater_id
+             JOIN core_debater p ON p.id=COALESCE((
+                 SELECT l.id FROM core_debater l WHERE l.alias_group_id=d.alias_group_id
+                 ORDER BY COALESCE(l.latest_season,'') DESC, l.id DESC LIMIT 1
+             ), d.id)
              WHERE r.tournament_id=$1",
         )
         .bind(tournament)
         .fetch_all(conn)
         .await?;
         let mut speakers = Self::default();
-        for (alias, id, person, typed, name) in aliases {
+        for (alias, id, person, typed, name, latest) in aliases {
             let key = normalized(&typed);
-            // A tab entry can carry another person's ID. A typed name that belongs to someone else
-            // at the same tournament is the right one.
+            // A tab entry can carry an outdated ID or another person's. The typed name is right if
+            // it belongs to another debater whose profile is at least as recent as the linked one.
             let wrong_id = key != normalized(&name)
-                && present
-                    .get(&key)
-                    .is_some_and(|people| people.iter().any(|other| *other != person));
+                && active.get(&key).is_some_and(|others| {
+                    others
+                        .iter()
+                        .any(|(other, season)| *other != person && *season >= latest)
+                });
             let shown = if name.is_empty() || wrong_id {
                 typed.trim().to_owned()
             } else {

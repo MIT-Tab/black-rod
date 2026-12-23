@@ -192,11 +192,13 @@ pub(super) async fn dashboard(
             result.excluded_default_opt_out_debaters += 1;
             continue;
         }
-        let name = people
-            .profiles
-            .get(id)
-            .map(|profile| profile.display.as_str())
-            .filter(|name| !name.is_empty())
+        // Linked profiles can have different names. The most recent profile has the current one.
+        let name = linked
+            .iter()
+            .filter_map(|member| Some((member, people.profiles.get(member)?)))
+            .filter(|(_, profile)| !profile.display.is_empty())
+            .max_by_key(|(member, profile)| (profile.latest, **member))
+            .map(|(_, profile)| profile.display.as_str())
             .or_else(|| {
                 // Without a name on the profile, use the one typed most often in the tabs.
                 stats
