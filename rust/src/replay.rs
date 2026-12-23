@@ -76,6 +76,8 @@ const COTY_EVENTS: &str = "
     ORDER BY t.date, t.id, events.manual, events.result_id, d.id
 ";
 const MARKER_LIMITS: [(&str, usize); 3] = [("toty", 5), ("soty", 6), ("coty", 0)];
+/// The first season with a club board here, which is worked out from results.
+const FIRST_CLUB_SEASON: i32 = 2004;
 
 pub(crate) struct Replay {
     boards: Boards,
@@ -448,7 +450,7 @@ async fn load(pool: &AnyPool, season: i32, origin: &str) -> Result<Arc<Replay>, 
         },
         async {
             let mut dates = BTreeSet::new();
-            let schools = if season < crate::FIRST_RESCORED_SEASON {
+            let schools = if season < FIRST_CLUB_SEASON {
                 Vec::new()
             } else {
                 coty(pool, season, origin, &mut dates).await?
