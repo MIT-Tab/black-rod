@@ -36,6 +36,7 @@ pub(crate) struct Person {
 struct Match {
     person: Person,
     synthetic: bool,
+    recovered: bool,
     awarded: bool,
 }
 
@@ -44,11 +45,13 @@ async fn exact(conn: &mut AnyConnection, name: &str, tournament: i64) -> Result<
     let rows=sqlx::query("SELECT CAST(d.id AS BIGINT) AS id,
         TRIM(d.first_name || ' ' || d.last_name) AS name,
         CAST(CASE WHEN d.synthetic THEN 1 ELSE 0 END AS BIGINT) AS synthetic,
+        CAST(CASE WHEN d.recovered THEN 1 ELSE 0 END AS BIGINT) AS recovered,
         CAST(CASE WHEN EXISTS (SELECT 1 FROM core_team_debaters m JOIN core_teamresult r ON r.team_id=m.team_id
             WHERE m.debater_id=d.id AND r.tournament_id=$3) THEN 1 ELSE 0 END AS BIGINT) AS awarded
         FROM core_debater d WHERE LOWER(d.first_name)=LOWER($1) AND LOWER(d.last_name)=LOWER($2) ORDER BY d.id")
         .bind(first).bind(last).bind(tournament).fetch_all(conn).await?;
-    rows.into_iter()
+    let mut matches = rows
+        .into_iter()
         .map(|row| {
             Ok(Match {
                 person: Person {
@@ -56,10 +59,14 @@ async fn exact(conn: &mut AnyConnection, name: &str, tournament: i64) -> Result<
                     name: row.try_get("name")?,
                 },
                 synthetic: row.try_get::<i64, _>("synthetic")? == 1,
+                recovered: row.try_get::<i64, _>("recovered")? == 1,
                 awarded: row.try_get::<i64, _>("awarded")? == 1,
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, Error>>()?;
+    // A recovered person counts only once someone has placed them at this tournament.
+    matches.retain(|found| found.awarded || !found.recovered);
+    Ok(matches)
 }
 
 async fn school(conn: &mut AnyConnection, payload: &Value) -> Result<Option<i64>, Error> {

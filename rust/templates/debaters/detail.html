@@ -159,7 +159,7 @@
                                             <td>
                                                 <a href="{% url 'core:index' %}?season={{ toty.season }}&default=toty">{{ toty.get_season_display }}</a>
                                             </td>
-                                            <td>{{ toty.points|number }}</td>
+                                            <td>{% if toty.points %}{{ toty.points|number }}{% endif %}</td>
                                         </tr>
                                     {% empty %}
                                         <tr>
@@ -189,7 +189,7 @@
                                             <td>
                                                 <a href="{% url 'core:index' %}?season={{ soty.season }}&default=soty">{{ soty.get_season_display }}</a>
                                             </td>
-                                            <td>{{ soty.points|number }}</td>
+                                            <td>{% if soty.points %}{{ soty.points|number }}{% endif %}</td>
                                         </tr>
                                     {% empty %}
                                         <tr>
@@ -219,7 +219,7 @@
                                             <td>
                                                 <a href="{% url 'core:index' %}?season={{ noty.season }}&default=noty">{{ noty.get_season_display }}</a>
                                             </td>
-                                            <td>{{ noty.points|number }}</td>
+                                            <td>{% if noty.points %}{{ noty.points|number }}{% endif %}</td>
                                         </tr>
                                     {% empty %}
                                         <tr>
@@ -322,6 +322,9 @@
                 </ul>
             </h5>
             <hr />
+            {% if results and results.0.tournament.recovered and not object.recovered %}
+                <p class="text-muted small">Recovered from APDA's old website and matched to this profile by name.</p>
+            {% endif %}
             {% for tournament in results %}
                 {% if tournament.tab_card and user.is_authenticated %}
                     <dialog class="modal" id="tournament_{{ tournament.id }}" aria-labelledby="tournament_{{ tournament.id }}-title" closedby="any">

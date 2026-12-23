@@ -445,9 +445,10 @@ impl Kind {
 
     fn initial_order(self) -> &'static str {
         match self {
-            Self::Standing(_) | Self::Debaters => "x.id DESC",
+            Self::Standing(_) | Self::Videos => "x.id DESC",
             Self::Schools => "x.name",
-            Self::Tournaments | Self::Videos => "x.id DESC",
+            // Recovered records are the newest rows but the oldest history.
+            Self::Debaters | Self::Tournaments => "x.recovered, x.id DESC",
             Self::Motions => "x.date_set DESC, x.id DESC",
             Self::Resources { .. } => "x.created_at DESC",
             // The Django team directory leaves the default queryset unordered.

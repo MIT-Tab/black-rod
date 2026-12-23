@@ -50,6 +50,7 @@
                                                     {% endif %}
                                                     &middot;
                                                     {{ pair.debater_one.first_season|default:"?" }} – {{ pair.debater_one.latest_season|default:"?" }}
+                                                    {% if pair.debater_one.recovered %}&middot; Recovered{% endif %}
                                                 </div>
                                             </td>
                                             <td class="align-middle py-2">
@@ -64,6 +65,7 @@
                                                     {% endif %}
                                                     &middot;
                                                     {{ pair.debater_two.first_season|default:"?" }} – {{ pair.debater_two.latest_season|default:"?" }}
+                                                    {% if pair.debater_two.recovered %}&middot; Recovered{% endif %}
                                                 </div>
                                             </td>
                                             <td class="align-middle py-2 small">

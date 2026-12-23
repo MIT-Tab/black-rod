@@ -18,6 +18,16 @@
         </div>
     {% endif %}
     <script type="application/json" id="school-abbreviations">{{ school_abbreviations|html_json }}</script>
+    {% set places_only = toty and toty.0.points == 0 %}
+    {% if recovered_season %}
+        <p class="text-muted small text-center mx-3 mt-3 mb-0">
+            {% if places_only %}
+                Recovered from APDA's old website, which lists only places for this season.
+            {% else %}
+                Recovered from APDA's old website. Where the league's final table is missing, the points are added up from the results.
+            {% endif %}
+        </p>
+    {% endif %}
     <div class="standings-page">
         <ul class="nav nav-fill standings-tabs" id="oty_pills" role="tablist" aria-label="Standings">
             <li class="nav-item">
@@ -96,7 +106,7 @@
                                         <a href="{{ team.team.get_absolute_url }}">{{ team.team.name }}</a>
                                     </td>
                                     <td>{{ team.team.debaters_display|safe }}</td>
-                                    <td>{{ team.points|number }}</td>
+                                    <td>{% if team.points %}{{ team.points|number }}{% endif %}</td>
                                     <td>
                                         {% if not team.marker_one == 0 %}
                                             {{ team.marker_one|number }} <a href="{{ team.tournament_one.get_absolute_url }}">{{ team.tournament_one.display }}</a>
@@ -180,7 +190,7 @@
                                 <td>
                                     <a href={% url 'core:school_detail' pk=speaker.debater.school.id %}>{{ speaker.debater.school.name }}</a>
                                 </td>
-                                <td>{{ speaker.points|number }}</td>
+                                <td>{% if speaker.points %}{{ speaker.points|number }}{% endif %}</td>
                                 <td>
                                     {% if not speaker.marker_one == 0 %}
                                         {{ speaker.marker_one|number }} <a href="{{ speaker.tournament_one.get_absolute_url }}">{{ speaker.tournament_one.display }}</a>

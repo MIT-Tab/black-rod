@@ -161,7 +161,7 @@ async fn people(
     let active = if synthetic {
         "d.synthetic"
     } else {
-        "NOT d.synthetic AND NOT d.temporary"
+        "NOT d.synthetic AND NOT d.temporary AND NOT d.recovered"
     };
     let count = if !limit || restricted {
         ""

@@ -852,7 +852,11 @@ async fn get_list(
     let actions = model
         .actions
         .iter()
-        .filter(|(action, _)| action != "delete_selected" || admin.viewer.allows(model, "delete"))
+        .filter(|(action, _)| match action.as_str() {
+            "delete_selected" => admin.viewer.allows(model, "delete"),
+            "mark_recovered" | "clear_recovered" => admin.viewer.allows(model, "change"),
+            _ => true,
+        })
         .map(|(action, label)| {
             (
                 action.clone(),
@@ -1660,6 +1664,64 @@ async fn merge_topics(
     Ok(response)
 }
 
+async fn label_recovered(
+    admin: &AdminRequest<'_>,
+    model: &'static Model,
+    filter: &Filter<'_>,
+    scope: &str,
+    recovered: bool,
+) -> Result<Response, ApiError> {
+    let actor = admin.viewer.user.id.ok_or(ApiError::Serialization)?;
+    let table = &model.table;
+    let statement = format!(
+        "UPDATE {table} SET recovered={recovered} WHERE recovered<>{recovered}
+         AND id IN (SELECT t0.id FROM {scope}) RETURNING CAST(id AS BIGINT)"
+    );
+    let mut tx = admin.state.pool.begin().await?;
+    let mut query = sqlx::query_scalar::<_, i64>(AssertSqlSafe(statement));
+    for value in &filter.values {
+        query = query.bind(value);
+    }
+    let ids = query.fetch_all(&mut *tx).await?;
+    for &id in &ids {
+        let name = super::form::loaded_label(&mut tx, model, id).await?;
+        let change = serde_json::json!([{"changed":{"fields":["Recovered"]}}]);
+        super::form::log(&mut tx, model, actor, id, &name, 2, change).await?;
+    }
+    tx.commit().await?;
+    crate::search::invalidate(admin.state).await;
+    if model.table == "core_tournament" {
+        crate::standings::invalidate_native(admin.state).await;
+        crate::recent_results::invalidate(admin.state).await;
+    }
+    let target = admin
+        .uri
+        .path_and_query()
+        .map_or(admin.uri.path(), |path| path.as_str());
+    let mut response = redirect(target);
+    if let Some(secret) = admin.state.secret.as_deref() {
+        let name = if ids.len() == 1 {
+            &model.singular
+        } else {
+            &model.plural
+        };
+        let message = if recovered {
+            format!("Labeled {} {name} as recovered.", ids.len())
+        } else {
+            format!("Removed the recovered label from {} {name}.", ids.len())
+        };
+        flash::push(
+            &mut response,
+            admin.headers,
+            secret,
+            25,
+            &message,
+            admin.secure(),
+        );
+    }
+    Ok(response)
+}
+
 // Django keeps short ranges intact and elides only beyond both end windows.
 fn pagination_numbers(page: usize, total: usize) -> impl Iterator<Item = usize> {
     let left = if total <= 10 || page <= 7 {
@@ -1738,6 +1800,18 @@ pub(super) async fn page(
                 .is_some_and(|action| action == "merge_topics")
         {
             return merge_topics(admin, model, &filter, &data, across).await;
+        }
+        if let Some(recovered) = values.get("action").and_then(|name| match name.as_str() {
+            "mark_recovered" => Some(true),
+            "clear_recovered" => Some(false),
+            _ => None,
+        }) && model.fields.contains_key("recovered")
+        {
+            if !admin.viewer.allows(model, "change") {
+                return Ok(StatusCode::FORBIDDEN.into_response());
+            }
+            let scope = action_scope(&filter, &data, across);
+            return label_recovered(admin, model, &filter, &scope, recovered).await;
         }
         if model.slug() == "agentcredential"
             && values

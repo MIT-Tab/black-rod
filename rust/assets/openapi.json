@@ -1290,6 +1290,10 @@
                     },
                     "api_url": {
                         "type": "string"
+                    },
+                    "recovered": {
+                        "type": "boolean",
+                        "description": "Present and true when the record was rebuilt from an archive of old results and is not yet confirmed."
                     }
                 },
                 "required": [
@@ -1318,6 +1322,10 @@
                     },
                     "api_url": {
                         "type": "string"
+                    },
+                    "recovered": {
+                        "type": "boolean",
+                        "description": "Present and true when the record was rebuilt from an archive of old results and is not yet confirmed."
                     }
                 },
                 "required": [
@@ -1348,6 +1356,10 @@
                     },
                     "api_url": {
                         "type": "string"
+                    },
+                    "recovered": {
+                        "type": "boolean",
+                        "description": "Present and true when the record was rebuilt from an archive of old results and is not yet confirmed."
                     }
                 },
                 "required": [
@@ -1397,6 +1409,14 @@
                     },
                     "api_url": {
                         "type": "string"
+                    },
+                    "recovered": {
+                        "type": "boolean",
+                        "description": "Present and true when the record was rebuilt from an archive of old results and is not yet confirmed."
+                    },
+                    "source_url": {
+                        "type": "string",
+                        "description": "The archived page the results came from. Omitted when there is none."
                     }
                 },
                 "required": [

@@ -35,7 +35,8 @@ const ALL: &str = "
 
 pub(crate) const SCHOOL: &str = "
     SELECT CAST(id AS BIGINT) AS id, name,
-           CAST(CASE WHEN included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS included_in_oty
+           CAST(CASE WHEN included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS included_in_oty,
+           CAST(CASE WHEN recovered THEN 1 ELSE 0 END AS BIGINT) AS recovered
     FROM core_school
     WHERE id = $1 AND NOT temporary
 ";
@@ -43,7 +44,8 @@ pub(crate) const SCHOOL: &str = "
 pub(crate) const DEBATER_COLUMNS: &str = "CAST(d.id AS BIGINT) AS id, d.first_name, d.last_name,
            CAST(d.status AS BIGINT) AS status, CAST(d.region AS TEXT) AS region,
            CAST(CASE WHEN d.dino_to_contact_opt_in OR d.dino_judge_contact_opt_in
-                THEN 1 ELSE 0 END AS BIGINT) AS show_region";
+                THEN 1 ELSE 0 END AS BIGINT) AS show_region,
+           CAST(CASE WHEN d.recovered THEN 1 ELSE 0 END AS BIGINT) AS debater_recovered";
 
 const DEBATERS: &str = "
     SELECT {debater_columns}
@@ -53,7 +55,7 @@ const DEBATERS: &str = "
     LEFT JOIN core_tournament t ON t.id = tr.tournament_id
     WHERE d.school_id = $1 AND d.latest_season >= $2 AND NOT d.temporary AND NOT d.synthetic
     GROUP BY d.id, d.first_name, d.last_name, d.status, d.region,
-             d.dino_to_contact_opt_in, d.dino_judge_contact_opt_in, d.latest_season
+             d.dino_to_contact_opt_in, d.dino_judge_contact_opt_in, d.recovered, d.latest_season
     ORDER BY MAX(t.date) DESC NULLS LAST, d.latest_season DESC, d.last_name, d.first_name
 ";
 
@@ -113,6 +115,8 @@ pub(crate) struct Debater<'a> {
     regions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     region_display: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    recovered: bool,
     url: String,
     api_url: String,
 }
@@ -157,6 +161,7 @@ impl<'a> Debater<'a> {
             school,
             regions,
             region_display,
+            recovered: row.try_get::<i64, _>("debater_recovered")? != 0,
             url: format!("{origin}/core/debaters/{id}"),
             api_url: format!("{origin}/api/debaters/{id}/detail/"),
         })

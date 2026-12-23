@@ -1050,6 +1050,7 @@ async fn save(
         crate::search::invalidate(admin.state).await;
     }
     if model.table == "core_tournament" {
+        crate::standings::invalidate_native(admin.state).await;
         crate::recent_results::invalidate(admin.state).await;
     }
     if let Some(token) = generated_token {

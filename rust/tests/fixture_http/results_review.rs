@@ -532,6 +532,16 @@ async fn result_review_resolves_historical_school_aliases_and_discards_only_sele
     let campus = school(&pool, "Canonical Campus").await;
     let older = profile(&pool, "Historical Speaker", campus, Some("2018")).await;
     let opponent = profile(&pool, "Current Opponent", campus, Some("2025")).await;
+    let namesakes = [
+        profile(&pool, "Unmatched Registration", campus, Some("1999")).await,
+        profile(&pool, "Typed Newcomer", campus, Some("1999")).await,
+    ];
+    sqlx::query("UPDATE core_debater SET recovered=TRUE WHERE id IN ($1,$2)")
+        .bind(namesakes[0])
+        .bind(namesakes[1])
+        .execute(&pool)
+        .await
+        .unwrap();
     let unrelated_school = school(&pool, "Unrelated Temporary School").await;
     let unrelated_person = profile(&pool, "Unrelated Temporary", unrelated_school, None).await;
     sqlx::query("UPDATE core_school SET temporary=TRUE WHERE id=$1")
@@ -667,6 +677,9 @@ async fn result_review_resolves_historical_school_aliases_and_discards_only_sele
         ("debaters-3-last_name".into(), "Registration".into()),
         ("debaters-3-school".into(), campus.to_string()),
         ("debaters-3-existing_debater".into(), opponent.to_string()),
+        ("debaters-4-first_name".into(), "Typed".into()),
+        ("debaters-4-last_name".into(), "Newcomer".into()),
+        ("debaters-4-school".into(), campus.to_string()),
         ("varsity_teams-0-debater_one".into(), older.to_string()),
         ("varsity_teams-0-debater_two".into(), partner.to_string()),
         ("varsity_speakers-0-speaker".into(), older.to_string()),
@@ -686,6 +699,7 @@ async fn result_review_resolves_historical_school_aliases_and_discards_only_sele
             fields.insert(format!("{tab}-{form}"), count.into());
         }
     }
+    fields.insert("debaters-TOTAL_FORMS".into(), "5".into());
     let inputs = fields
         .iter()
         .map(|(key, value)| (key.as_str(), value.as_str()))
@@ -708,6 +722,12 @@ async fn result_review_resolves_historical_school_aliases_and_discards_only_sele
             (*new_school, "Confirmed Source School".into(), 0, 0),
         ]
     );
+    let typed: i64 = sqlx::query_scalar(
+        "SELECT CAST(id AS BIGINT) FROM core_debater WHERE last_name='Newcomer' AND NOT recovered",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
     let people: Vec<(i64, i64)> = sqlx::query_as(
         "SELECT CAST(id AS BIGINT),CAST(temporary AS BIGINT) FROM core_debater ORDER BY id",
     )
@@ -719,8 +739,11 @@ async fn result_review_resolves_historical_school_aliases_and_discards_only_sele
         [
             (older, 0),
             (opponent, 0),
+            (namesakes[0], 0),
+            (namesakes[1], 0),
             (unrelated_person, 1),
-            (*partner, 0)
+            (*partner, 0),
+            (typed, 0),
         ]
     );
     let tied_winner: i64 = sqlx::query_scalar(

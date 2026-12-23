@@ -361,7 +361,7 @@ async fn data(pool: &AnyPool, season: i32) -> Result<Arc<CachedStats>, ApiError>
         async { Ok::<_, ApiError>(sqlx::query(SEASON_TEAM_COUNTS).fetch_all(pool).await?) },
         async {
             Ok::<_, ApiError>(
-                sqlx::query("SELECT season, CAST(SUM(points) AS DOUBLE PRECISION) AS total FROM core_toty GROUP BY season ORDER BY season")
+                sqlx::query("SELECT season, CAST(SUM(points) AS DOUBLE PRECISION) AS total FROM core_toty WHERE points<>0 GROUP BY season ORDER BY season")
                     .fetch_all(pool)
                     .await?,
             )

@@ -1016,6 +1016,13 @@ async fn mittab_bundle_upload_checks_permissions_results_and_legacy_identity_res
         .unwrap();
     let exact = support::profile(&pool, "Blair Exact", host, Some("2025")).await;
     let explicit = support::profile(&pool, "Casey Verified", host, Some("2025")).await;
+    let namesake = support::profile(&pool, "Drew Imported", host, Some("1999")).await;
+    sqlx::query("UPDATE core_debater SET recovered=TRUE WHERE id IN ($1,$2)")
+        .bind(namesake)
+        .bind(competing)
+        .execute(&pool)
+        .await
+        .unwrap();
     let team: i64 = sqlx::query_scalar(
         "INSERT INTO core_team (name,short_name,synthetic) VALUES ('Existing Result','',FALSE) RETURNING CAST(id AS BIGINT)",
     ).fetch_one(&pool).await.unwrap();
@@ -1966,12 +1973,20 @@ async fn motion_import_commits_only_valid_rows_from_an_untampered_preview() {
     support::create_staff(&pool).await;
     let router = support::router(pool.clone());
     let (browser, _) = Browser::signin(&router, false, "/").await;
+    let host = support::school(&pool, "Motion Import College").await;
+    let recovered = support::tournament(&pool, "Motion Import Open", host).await;
+    let named = support::tournament(&pool, "Motion Import Open", host).await;
+    sqlx::query("UPDATE core_tournament SET recovered=TRUE WHERE id=$1")
+        .bind(recovered)
+        .execute(&pool)
+        .await
+        .unwrap();
     let path = "/core/motions/import";
     assert_eq!(
         support::send(&router, "GET", path, &[], "").await.0,
         StatusCode::FOUND
     );
-    let csv = "Motion,Date,Tournament,Topics\n               Native fixture motion,2/14/26,269,Ethics; Finance; Ethics\n               Invalid native fixture motion,not-a-date,999999,\n";
+    let csv = "Motion,Date,Tournament,Topics\n               Native fixture motion,2/14/26,269,Ethics; Finance; Ethics\n               Invalid native fixture motion,not-a-date,999999,\n               Named native fixture motion,2/15/26,Motion Import Open,\n";
     let upload = format!(
         "--fixture\r\nContent-Disposition: form-data; name=\"csrfmiddlewaretoken\"\r\n\r\n{}\r\n\
          --fixture\r\nContent-Disposition: form-data; name=\"spreadsheet\"; filename=\"motions.csv\"\r\n\
@@ -2033,6 +2048,13 @@ async fn motion_import_commits_only_valid_rows_from_an_untampered_preview() {
          JOIN core_motion m ON m.id=tm.content_object_id WHERE m.text='Native fixture motion' ORDER BY t.name",
     ).fetch_all(&pool).await.unwrap();
     assert_eq!(tags, ["Ethics", "Finance"]);
+    let event: i64 = sqlx::query_scalar(
+        "SELECT CAST(tournament_id AS BIGINT) FROM core_motion WHERE text='Named native fixture motion'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(event, named);
     assert_eq!(
         browser
             .submit(&router, path, &[("confirm", "1"), ("rows", &token)])

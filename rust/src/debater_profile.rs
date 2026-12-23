@@ -215,6 +215,8 @@ struct OwnedDebater {
     regions: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     region_display: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    recovered: bool,
     url: String,
     api_url: String,
 }
@@ -250,6 +252,7 @@ impl OwnedDebater {
             school,
             regions,
             region_display,
+            recovered: row.try_get::<i64, _>("debater_recovered")? != 0,
             url: format!("{origin}/core/debaters/{id}"),
             api_url: format!("{origin}/api/debaters/{id}/detail/"),
         })

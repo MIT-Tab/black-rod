@@ -1,7 +1,19 @@
 /// The season of the first National Championship, held in spring 1981.
 pub(crate) const FIRST_SEASON: i32 = 1980;
-/// The first season with a points table. Earlier seasons keep only their championships.
-pub(crate) const FIRST_SCORED_SEASON: i32 = 1997;
+/// The first season with standings. Earlier seasons keep only their championships.
+/// The league published 1996-97 as places without points, so those rows hold 0.
+pub(crate) const FIRST_SCORED_SEASON: i32 = 1996;
+/// The first season on the current points scale. Earlier standings stay as the
+/// league published them and are never recalculated.
+pub(crate) const FIRST_RESCORED_SEASON: i32 = 2004;
+
+pub(crate) fn rescored(season: &str) -> bool {
+    season
+        .split('-')
+        .next()
+        .and_then(|year| year.parse::<i32>().ok())
+        .is_none_or(|year| year >= FIRST_RESCORED_SEASON)
+}
 
 mod account;
 mod admin;

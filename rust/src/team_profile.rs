@@ -22,7 +22,10 @@ use crate::{
 
 pub(crate) const SCHOOL_COLUMNS: &str = "CAST(s.id AS BIGINT) AS school_id, s.name AS school_name,
     CAST(CASE WHEN s.included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS included";
-const TEAM: &str = "SELECT name FROM core_team WHERE id = $1";
+const TEAM: &str = "
+    SELECT name, CAST(CASE WHEN recovered THEN 1 ELSE 0 END AS BIGINT) AS recovered
+    FROM core_team WHERE id = $1
+";
 const MEMBERS: &str = "
     SELECT {columns}, {school}, CAST(td.team_id AS BIGINT) AS member_team_id
     FROM core_debater d JOIN core_team_debaters td ON d.id = td.debater_id
@@ -425,7 +428,7 @@ async fn load(
     columns: Option<ScoreColumns>,
 ) -> Result<Value, ApiError> {
     let mut tx = read_transaction(&state.pool).await?;
-    let name = sqlx::query_scalar::<_, String>(TEAM)
+    let (name, recovered) = sqlx::query_as::<_, (String, i64)>(TEAM)
         .bind(id)
         .fetch_optional(&mut *tx)
         .await?
@@ -509,11 +512,15 @@ async fn load(
     performances.sort_by(|(a, _), (b, _)| a.cmp(b));
     let history = history(&mut tx, &team, &hidden, origin, max).await?;
     tx.commit().await?;
-    Ok(json!({
+    let mut result = json!({
         "team": team, "toty_history": history,
         "tournaments": performances.into_iter().take(max.unwrap_or(i64::MAX) as usize).map(|(_, value)| value).collect::<Vec<_>>(),
         "links": {"self": proxy_url(origin, path)},
-    }))
+    });
+    if recovered != 0 {
+        result["team"]["recovered"] = json!(true);
+    }
+    Ok(result)
 }
 
 pub(crate) async fn detail(

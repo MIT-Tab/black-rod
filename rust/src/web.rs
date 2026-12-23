@@ -1174,6 +1174,14 @@ pub(crate) async fn show(
         } else {
             Vec::new()
         };
+        let recovered = "SELECT COUNT(*) FROM core_tournament WHERE season = $1 AND recovered";
+        let recovered_season = is_home
+            && sqlx::query_scalar::<_, i64>(recovered)
+                .bind(season.to_string())
+                .fetch_one(&state.pool)
+                .await
+                .inspect_err(|error| eprintln!("Recovered season lookup failed: {error}"))
+                .is_ok_and(|count| count > 0);
         let rows = |key| {
             home.as_ref()
                 .and_then(|boards| boards.iter().find(|(name, _)| *name == key))
@@ -1199,6 +1207,7 @@ pub(crate) async fn show(
             season_display => season_display(season),
             replay_api_url => format!("/api/standings/replay/?season={season}"),
             live_sources,
+            recovered_season,
             live_season => state.current_season.to_string(),
             school_abbreviations,
             render_noty => season <= 2020,
@@ -1285,6 +1294,11 @@ pub(crate) fn seasons(current: i32) -> Vec<(String, String)> {
 /// Seasons that have a schedule and a points table.
 fn scored_seasons(current: i32) -> Vec<(String, String)> {
     seasons_since(crate::FIRST_SCORED_SEASON, current)
+}
+
+/// Seasons whose standings can be recalculated from their results.
+pub(crate) fn rescored_seasons(current: i32) -> Vec<(String, String)> {
+    seasons_since(crate::FIRST_RESCORED_SEASON, current)
 }
 
 fn seasons_since(first: i32, current: i32) -> Vec<(String, String)> {

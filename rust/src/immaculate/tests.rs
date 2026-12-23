@@ -504,8 +504,8 @@ async fn giving_up_uses_a_frozen_lowest_score_without_adding_a_guess_or_penalty(
         .unwrap();
     for sql in [
         "CREATE TABLE core_school (id BIGINT, name TEXT)",
-        "CREATE TABLE core_debater (id BIGINT, alias_group_id BIGINT, school_id BIGINT, first_name TEXT, last_name TEXT, temporary BOOLEAN, synthetic BOOLEAN)",
-        "INSERT INTO core_debater VALUES (1, NULL, NULL, 'Rare', 'Answer', FALSE, FALSE), (2, NULL, NULL, 'Common', 'Answer', FALSE, FALSE), (3, NULL, NULL, 'Unavailable', 'Answer', TRUE, FALSE)",
+        "CREATE TABLE core_debater (id BIGINT, alias_group_id BIGINT, school_id BIGINT, first_name TEXT, last_name TEXT, temporary BOOLEAN, synthetic BOOLEAN, recovered BOOLEAN)",
+        "INSERT INTO core_debater VALUES (1, NULL, NULL, 'Rare', 'Answer', FALSE, FALSE, FALSE), (2, NULL, NULL, 'Common', 'Answer', FALSE, FALSE, FALSE), (3, NULL, NULL, 'Unavailable', 'Answer', TRUE, FALSE, FALSE)",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }

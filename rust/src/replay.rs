@@ -75,9 +75,6 @@ const COTY_EVENTS: &str = "
     WHERE s.included_in_oty
     ORDER BY t.date, t.id, events.manual, events.result_id, d.id
 ";
-/// Seasons before this one were scored on a different scale, and only their final
-/// standings say what each result was worth.
-const FIRST_RESCORED_SEASON: i32 = 2004;
 const MARKER_LIMITS: [(&str, usize); 3] = [("toty", 5), ("soty", 6), ("coty", 0)];
 
 pub(crate) struct Replay {
@@ -123,7 +120,8 @@ impl Results {
         standings: &mut [Value],
         dates: &mut BTreeSet<String>,
     ) -> Result<(), ApiError> {
-        if season < FIRST_RESCORED_SEASON {
+        // Only the final standings say what each result was worth on the older scale.
+        if season < crate::FIRST_RESCORED_SEASON {
             stored_markers(standings, dates);
             return Ok(());
         }
@@ -450,7 +448,7 @@ async fn load(pool: &AnyPool, season: i32, origin: &str) -> Result<Arc<Replay>, 
         },
         async {
             let mut dates = BTreeSet::new();
-            let schools = if season < FIRST_RESCORED_SEASON {
+            let schools = if season < crate::FIRST_RESCORED_SEASON {
                 Vec::new()
             } else {
                 coty(pool, season, origin, &mut dates).await?

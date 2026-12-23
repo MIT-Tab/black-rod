@@ -38,7 +38,7 @@ const CANDIDATES_SQLITE: &str = "
             LOWER(d.first_name) AS first,LOWER(d.last_name) AS last,
             d.first_season,d.latest_season,CAST(d.school_id AS BIGINT) AS school_id,s.name AS school_name
         FROM core_debater d LEFT JOIN core_school s ON s.id=d.school_id
-        WHERE NOT d.temporary AND NOT d.synthetic AND d.alias_group_id IS NULL
+        WHERE NOT d.temporary AND NOT d.synthetic AND NOT d.recovered AND d.alias_group_id IS NULL
           AND d.first_name<>'' AND d.last_name<>''
           AND NOT EXISTS(SELECT 1 FROM core_mergedebaterrequest r
             WHERE r.status='pending' AND (r.primary_debater_id=d.id OR r.secondary_debater_id=d.id))
@@ -53,7 +53,7 @@ const CANDIDATES_POSTGRES: &str = "
             LOWER(d.first_name) AS first,LOWER(d.last_name) AS last,
             d.first_season,d.latest_season,CAST(d.school_id AS BIGINT) AS school_id,s.name AS school_name
         FROM core_debater d LEFT JOIN core_school s ON s.id=d.school_id
-        WHERE NOT d.temporary AND NOT d.synthetic AND d.alias_group_id IS NULL
+        WHERE NOT d.temporary AND NOT d.synthetic AND NOT d.recovered AND d.alias_group_id IS NULL
           AND d.first_name<>'' AND d.last_name<>''
           AND NOT EXISTS(SELECT 1 FROM core_mergedebaterrequest r
             WHERE r.status='pending' AND (r.primary_debater_id=d.id OR r.secondary_debater_id=d.id))

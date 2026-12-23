@@ -382,6 +382,9 @@ async fn profile(
     if major["school_id"].is_null() && !minor["school_id"].is_null() {
         data.insert("school_id".into(), minor["school_id"].clone());
     }
+    if major["recovered"] == true && minor["recovered"] == false && minor["synthetic"] == false {
+        data.insert("recovered".into(), json!(false));
+    }
     let major_elo = major["elo_manual_opt"].as_str().unwrap_or_default().trim();
     let minor_elo = minor["elo_manual_opt"]
         .as_str()

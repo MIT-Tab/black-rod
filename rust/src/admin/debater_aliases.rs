@@ -16,7 +16,8 @@ const LIST: &str = "
         LOWER(d.first_name) AS first, LOWER(d.last_name) AS last,
         d.first_season, d.latest_season, CAST(d.alias_group_id AS BIGINT) AS alias_id,
         CAST(d.school_id AS BIGINT) AS school_id, s.name AS school_name,
-        CASE WHEN s.temporary THEN 1 ELSE 0 END AS school_temporary
+        CASE WHEN s.temporary THEN 1 ELSE 0 END AS school_temporary,
+        CASE WHEN d.recovered THEN 1 ELSE 0 END AS recovered
     FROM core_debater d LEFT JOIN core_school s ON s.id=d.school_id
     WHERE NOT d.temporary AND NOT d.synthetic
 ";
@@ -34,6 +35,7 @@ struct Debater {
     first_season: Option<String>,
     latest_season: Option<String>,
     school: Option<School>,
+    recovered: bool,
     #[serde(skip)]
     school_id: Option<i64>,
     #[serde(skip)]
@@ -52,6 +54,7 @@ impl Debater {
             school_id: row.try_get("school_id")?,
             alias_id: row.try_get("alias_id")?,
             school: school.map(|name| School { name, temporary }),
+            recovered: row.try_get::<i32, _>("recovered")? == 1,
         })
     }
 
@@ -120,6 +123,7 @@ fn suggestions<'a>(people: &'a [(String, String, Debater)]) -> Vec<Suggestion<'a
     }
     suggestions.sort_by_key(|pair| {
         (
+            pair.debater_one.recovered || pair.debater_two.recovered,
             pair.season_gap.unwrap_or(u32::MAX),
             Reverse(pair.debater_one.id),
         )

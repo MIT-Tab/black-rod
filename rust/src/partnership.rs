@@ -201,7 +201,7 @@ async fn autocomplete_results(
     let mut sql = String::from(
         "SELECT CAST(id AS BIGINT) AS id, name, school FROM (
             SELECT d.id, TRIM(d.first_name || ' ' || d.last_name) AS name,
-                   COALESCE(s.name, 'Unaffiliated') AS school
+                   COALESCE(s.name, 'Unaffiliated') AS school, d.recovered
             FROM core_debater d LEFT JOIN core_school s ON s.id = d.school_id
             WHERE NOT d.synthetic AND NOT d.temporary
         ) AS people WHERE ",
@@ -216,7 +216,7 @@ async fn autocomplete_results(
     sql.push_str(&format!(
         " ORDER BY CASE WHEN UPPER(name) = UPPER(${exact}) THEN 0
                         WHEN UPPER(name) LIKE UPPER(${prefix}) ESCAPE '!' THEN 1
-                        ELSE 2 END, LOWER(name), id
+                        ELSE 2 END, recovered, LOWER(name), id
           LIMIT 11 OFFSET ${skip}"
     ));
     let mut query = sqlx::query(AssertSqlSafe(sql));

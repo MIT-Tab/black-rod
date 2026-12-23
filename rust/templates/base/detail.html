@@ -6,10 +6,19 @@
                 <div class="card-body">
                     <h5 class="card-title">
                         {{ object }}
+                        {% if object.recovered %}<span class="badge badge-secondary">Recovered</span>{% endif %}
                         {% include "base/_buttons.html" %}
                         {% block extra_buttons %}
                         {% endblock extra_buttons %}
                     </h5>
+                    {% if object.recovered or object.source_url %}
+                        <p class="text-muted small mb-0">
+                            Recovered from APDA's old website.
+                            {% if object.source_url is startingwith("http") %}
+                                <a href="{{ object.source_url }}" target="_blank" rel="noopener noreferrer">See the original page ↗</a>
+                            {% endif %}
+                        </p>
+                    {% endif %}
                     <hr />
                     {% block detail_view %}
                         In Progress

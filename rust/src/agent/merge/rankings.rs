@@ -556,7 +556,7 @@ pub(super) async fn recompute(
     .fetch_one(&mut *conn)
     .await?
         == 1;
-    for season in seasons {
+    for season in seasons.iter().filter(|season| crate::rescored(season)) {
         for &id in teams {
             team(conn, journal, id, season).await?;
         }

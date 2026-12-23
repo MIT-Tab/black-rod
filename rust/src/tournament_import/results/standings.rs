@@ -311,15 +311,20 @@ pub(crate) async fn recompute_rankings(
     ranking: &str,
     current: i32,
 ) -> Result<(), ApiError> {
+    if !crate::rescored(selected) {
+        return Ok(());
+    }
     lock_season(conn, selected).await?;
     if ranking == "coty" {
         return qualifications::recompute(conn, selected, selected == current.to_string()).await;
     }
+    // Someone known only from standings that are never recalculated still belongs here.
     let (kind, orphan_query, all_query, entity) = if ranking == "toty" {
         (
             Award::Team,
             "SELECT CAST(id AS BIGINT) FROM core_team t WHERE NOT EXISTS (
-                SELECT 1 FROM core_teamresult r WHERE r.team_id=t.id)",
+                SELECT 1 FROM core_teamresult r WHERE r.team_id=t.id)
+            AND NOT EXISTS (SELECT 1 FROM core_toty o WHERE o.team_id=t.id AND o.season<'2004')",
             "SELECT CAST(id AS BIGINT) FROM core_team ORDER BY id",
             "core_team",
         )
@@ -337,8 +342,11 @@ pub(crate) async fn recompute_rankings(
                 SELECT 1 FROM core_team_debaters m WHERE m.debater_id=d.id AND (
                     EXISTS (SELECT 1 FROM core_teamresult r WHERE r.team_id=m.team_id)
                     OR EXISTS (SELECT 1 FROM core_round r WHERE r.gov_id=m.team_id OR r.opp_id=m.team_id)
+                    OR EXISTS (SELECT 1 FROM core_toty o WHERE o.team_id=m.team_id AND o.season<'2004')
                 )
-            )",
+            )
+            AND NOT EXISTS (SELECT 1 FROM core_soty o WHERE o.debater_id=d.id AND o.season<'2004')
+            AND NOT EXISTS (SELECT 1 FROM core_noty o WHERE o.debater_id=d.id AND o.season<'2004')",
             "SELECT CAST(id AS BIGINT) FROM core_debater WHERE NOT (temporary OR synthetic) ORDER BY id",
             "core_debater")
     };

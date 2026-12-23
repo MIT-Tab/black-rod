@@ -79,11 +79,18 @@ async fn seed_debater_match(
     school: Option<i64>,
     season: i32,
 ) -> Result<Option<i64>, ApiError> {
-    let rows=sqlx::query("SELECT CAST(id AS BIGINT) AS id,latest_season,
+    let rows = sqlx::query(
+        "SELECT CAST(id AS BIGINT) AS id,latest_season,
         CAST(CASE WHEN synthetic THEN 1 ELSE 0 END AS BIGINT) AS synthetic
         FROM core_debater WHERE LOWER(first_name)=LOWER($1) AND LOWER(last_name)=LOWER($2)
-        AND (school_id=$3 OR (school_id IS NULL AND CAST($3 AS BIGINT) IS NULL)) ORDER BY temporary,id")
-        .bind(first).bind(last).bind(school).fetch_all(conn).await?;
+        AND (school_id=$3 OR (school_id IS NULL AND CAST($3 AS BIGINT) IS NULL))
+        AND NOT recovered ORDER BY temporary,id",
+    )
+    .bind(first)
+    .bind(last)
+    .bind(school)
+    .fetch_all(conn)
+    .await?;
     for row in &rows {
         let recent = row
             .try_get::<Option<&str>, _>("latest_season")?
@@ -461,7 +468,7 @@ async fn existing_debater_for_save(
     Ok(sqlx::query_as(
         "SELECT CAST(id AS BIGINT), first_name, last_name FROM core_debater
          WHERE LOWER(first_name)=LOWER($1) AND LOWER(last_name)=LOWER($2)
-           AND school_id=$3 ORDER BY id DESC LIMIT 1",
+           AND school_id=$3 AND NOT recovered ORDER BY id DESC LIMIT 1",
     )
     .bind(first)
     .bind(last)

@@ -132,7 +132,7 @@ async fn load(
         .collect::<Result<Vec<_>, _>>()?;
     let breakdown = breakdowns.remove(&id).unwrap_or_default();
     let label = season_display(season);
-    Ok(json!({
+    let mut result = json!({
         "school": school,
         "season": season.to_string(),
         "season_display": label,
@@ -144,7 +144,11 @@ async fn load(
             "members": members, "coty_breakdown": breakdown,
         },
         "links": {"self": proxy_url(origin, path)},
-    }))
+    });
+    if row.try_get::<i64, _>("recovered")? != 0 {
+        result["school"]["recovered"] = json!(true);
+    }
+    Ok(result)
 }
 
 pub(crate) async fn detail(

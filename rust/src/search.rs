@@ -29,7 +29,7 @@ const PAGE_SIZE: usize = 20;
 const SOURCE_SQLITE: &str = "
     SELECT COALESCE(json_group_array(json_array(
         CAST(d.id AS BIGINT), TRIM(d.first_name || ' ' || d.last_name),
-        CAST(s.id AS BIGINT), s.name
+        CAST(s.id AS BIGINT), s.name, CASE WHEN d.recovered THEN 1 ELSE 0 END
     )), '[]')
     FROM core_debater d LEFT JOIN core_school s ON s.id = d.school_id
     WHERE NOT d.temporary AND NOT d.synthetic
@@ -37,7 +37,7 @@ const SOURCE_SQLITE: &str = "
 const SOURCE_POSTGRES: &str = "
     SELECT CAST(COALESCE(json_agg(json_build_array(
         CAST(d.id AS BIGINT), TRIM(d.first_name || ' ' || d.last_name),
-        CAST(s.id AS BIGINT), s.name
+        CAST(s.id AS BIGINT), s.name, CASE WHEN d.recovered THEN 1 ELSE 0 END
     )), '[]'::json) AS TEXT)
     FROM core_debater d LEFT JOIN core_school s ON s.id = d.school_id
     WHERE NOT d.temporary AND NOT d.synthetic
@@ -172,6 +172,7 @@ struct Record {
     name: String,
     url: String,
     school: Option<School>,
+    recovered: bool,
     #[serde(skip)]
     terms: Vec<String>,
 }
@@ -185,8 +186,9 @@ pub(crate) struct SearchIndex {
 
 impl SearchIndex {
     async fn load(pool: &AnyPool) -> Result<Self, ApiError> {
+        type RawDebater = (i64, String, Option<i64>, Option<String>, i64);
         let mut conn = pool.acquire().await?;
-        let mut rows: Vec<(i64, String, Option<i64>, Option<String>)> =
+        let mut rows: Vec<RawDebater> =
             bulk::json_rows(&mut conn, SOURCE_SQLITE, SOURCE_POSTGRES).await?;
         drop(conn);
         rows.sort_unstable_by_key(|row| row.0);
@@ -200,7 +202,7 @@ impl SearchIndex {
         let mut school_urls: HashMap<i64, String> = HashMap::with_capacity(256);
         let mut scratch = String::with_capacity(32);
         let mut total = 0_usize;
-        for (id, name, school_id, school_name) in rows {
+        for (id, name, school_id, school_name, recovered) in rows {
             let school = match (school_id, school_name) {
                 (Some(school_id), Some(school_name)) => {
                     let url = school_urls
@@ -239,6 +241,7 @@ impl SearchIndex {
                 id,
                 name,
                 school,
+                recovered: recovered != 0,
                 terms: document,
                 url: format!("/core/debaters/{id}"),
             });
@@ -309,7 +312,13 @@ impl SearchIndex {
                 (score, doc)
             })
             .collect();
-        scored.sort_by(|(left, a), (right, b)| right.total_cmp(left).then_with(|| a.id.cmp(&b.id)));
+        // Every match has all the terms, so a recovered person can wait for the current ones.
+        scored.sort_by(|(left, a), (right, b)| {
+            a.recovered
+                .cmp(&b.recovered)
+                .then_with(|| right.total_cmp(left))
+                .then_with(|| a.id.cmp(&b.id))
+        });
         scored.into_iter().map(|(_, doc)| doc).collect()
     }
 }

@@ -403,19 +403,13 @@ impl Board {
                 " LEFT JOIN core_tournament m_{marker} ON m_{marker}.id = b.tournament_{marker}_id"
             ));
         }
-        let order = match view {
-            // The list slices these results after sorting. A new tie-breaker
-            // could change which entry appears at an existing client's limit.
-            View::Api | View::Replay => "b.points DESC, b.place",
-            View::Home => "b.points DESC",
-        };
         let query = format!("
             SELECT CAST(b.id AS BIGINT) AS standing_id,
                    CAST(b.place AS BIGINT) AS place, CAST(b.points AS DOUBLE PRECISION) AS points,
                    CAST(CASE WHEN b.tied THEN 1 ELSE 0 END AS BIGINT) AS tied, {entity_columns}{columns}
             FROM {table} b {entity_join} {joins}
             WHERE b.season = $1
-            ORDER BY {order}
+            ORDER BY b.points DESC, b.place
         ");
         let season_string = season.to_string();
         let rows = sqlx::query(AssertSqlSafe(query))
