@@ -21,6 +21,27 @@ async fn grant(pool: &AnyPool, user: i64, permissions: [&str; 2]) {
 }
 
 #[tokio::test]
+async fn standings_serve_the_versioned_holiday_script_from_the_same_origin() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let app = support::router(pool);
+    let (status, _, page) = support::send(&app, "GET", "/", &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let path = page
+        .split('"')
+        .find(|s| s.starts_with("/static/apda-nav/apda-christmas-2026.js?v="))
+        .expect("versioned script on the standings page");
+    let (status, headers, script) = support::send(&app, "GET", path, &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers[header::CONTENT_TYPE]
+            .to_str()
+            .unwrap()
+            .contains("javascript")
+    );
+    assert!(script.contains("ABECECDCAA"));
+}
+
+#[tokio::test]
 async fn standings_pages_use_the_selected_season_tab_and_online_qualification_rules() {
     let (_directory, pool) = support::empty_sqlite().await;
     let campus = school(&pool, "Online Standings University").await;

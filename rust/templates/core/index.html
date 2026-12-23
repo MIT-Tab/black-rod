@@ -2,6 +2,14 @@
 {% load tags cache %}
 {% block extra_head %}
     {{ block.super }}
+    {% load static %}
+    <script>
+        if (Date.now() < Date.parse('2027-01-02T00:00:00-05:00')) {
+            const seasonalHeader = document.createElement('script');
+            seasonalHeader.src = "{% static 'apda-nav/apda-christmas-2026.js' %}?v=bd8122de1ee4";
+            document.head.append(seasonalHeader);
+        }
+    </script>
     <meta name="llm:api:standings" content="{% url 'api:season_standings' %}?season={{ current_season }}">
 {% endblock extra_head %}
 {% block content %}
