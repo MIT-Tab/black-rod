@@ -1,0 +1,68 @@
+<div class="immaculate-rankings-scroll personal-rankings" role="region" aria-labelledby="{{ section_id }}" tabindex="0">
+    <table class="table immaculate-rankings-table mb-0">
+        <caption id="{{ section_id }}">Your top 10 {% if mode %}· {% endif %}{{ heading }}</caption>
+        <thead class="thead-light">
+            <tr>
+                <th scope="col">Rank</th>
+                <th scope="col">Board</th>
+                <th scope="col" class="text-center">Squares</th>
+                {% if mode %}
+                    <th scope="col" class="text-right personal-detail">Solved</th>
+                    <th scope="col" class="text-right personal-detail">{% if mode == "race" %}Score{% elif mode == "penalty" %}Penalty{% else %}Time limit{% endif %}</th>
+                {% else %}
+                    <th scope="col" class="text-right personal-detail">Guesses</th>
+                    <th scope="col" class="text-right personal-detail">Penalty</th>
+                {% endif %}
+                <th scope="col" class="text-right">{% if mode == "race" %}Time{% else %}Score{% endif %}</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for entry in leaders %}
+                <tr>
+                    <td>{{ entry.rank }}</td>
+                    <th scope="row">
+                        <a href="{% url 'core:immaculate_grid_player_board' entry.board_key %}?{% if entry.infinite_id %}infinite={{ entry.infinite_id }}{% elif entry.query %}{{ entry.query }}{% else %}day={{ entry.day|date:'Y-m-d' }}{% endif %}">
+                            <span class="sr-only">View your board{% if entry.completed_day %} {{ loop.index }}{% endif %} for </span>
+                            {% if entry.completed_day %}
+                                <time datetime="{{ entry.completed_day|date:'Y-m-d' }}">{{ entry.completed_day|date:"M j, Y" }}</time>
+                                <small class="d-block text-muted">{{ entry.clock }}</small>
+                            {% else %}
+                                <time datetime="{{ entry.day|date:'Y-m-d' }}">{{ entry.day|date:"M j, Y" }}</time>
+                            {% endif %}
+                        </a>
+                    </th>
+                    <td>
+                        <div class="personal-grid-preview" aria-hidden="true">
+                            {% for points in entry.squares %}
+                                {% if points is none %}<span>—</span>{% else %}<span style="--points: {{ points }}">{{ points }}</span>{% endif %}
+                            {% endfor %}
+                        </div>
+                        <span class="sr-only">Square scores in row order {% for points in entry.squares %}{% if points is none %}unsolved{% else %}{{ points }}{% endif %}{% if not loop.last %}, {% endif %}{% endfor %}</span>
+                    </td>
+                    {% if mode %}
+                        <td class="text-right personal-detail">{{ entry.solved }}/9</td>
+                        <td class="text-right personal-detail">{% if mode == "race" %}{{ entry.score }}{% else %}{{ entry.settings }}{% endif %}</td>
+                    {% else %}
+                        <td class="text-right personal-detail">{{ entry.attempts }}</td>
+                        <td class="text-right personal-detail">{{ entry.penalty }}</td>
+                    {% endif %}
+                    <td class="text-right font-weight-bold">{% if mode == "race" %}{{ entry.elapsed }}{% else %}{{ entry.score }}{% endif %}</td>
+                </tr>
+            {% empty %}
+                <tr>
+                    <td colspan="6">
+                        {% if mode == "race" %}
+                            Win a <a href="/immaculate-grid/infinite/1v1/">race</a> to see your time here.
+                        {% elif mode %}
+                            Make a guess in a finished <a href="/immaculate-grid/infinite/1v1/">{{ heading }}</a> round to see it here.
+                        {% elif section_id == "leaders-infinite-personal" %}
+                            Finish an <a href="{% url 'core:immaculate_grid_infinite' %}">Infinite grid</a> to see it here.
+                        {% else %}
+                            Finish a <a href="{% url 'core:immaculate_grid' %}">daily grid</a> to see it here.
+                        {% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</div>

@@ -444,6 +444,113 @@ pub(super) async fn review(
         .filter(|(board, _)| board.id == board_id && board.date == day))
 }
 
+fn saved_query(code: &str, round: i64) -> String {
+    url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("room", code)
+        .append_pair("round", &round.to_string())
+        .finish()
+}
+
+fn finish_time(row: &AnyRow) -> Result<chrono::DateTime<Utc>, ApiError> {
+    chrono::DateTime::from_timestamp_millis(row.try_get("ends_ms")?)
+        .ok_or(ApiError::InvalidStoredDate)
+}
+
+// A room may have moved on to a rematch. Check this particular round before
+// loading the board, including when the client asks for a single square.
+pub(super) async fn saved(
+    pool: &AnyPool,
+    user: i64,
+    code: &str,
+    round: i64,
+) -> Result<Option<super::history::Saved>, ApiError> {
+    let Some(row) = sqlx::query(
+        "SELECT p.score,g.ends_ms,COALESCE(p.locked_ms,g.ends_ms)-g.starts_ms AS elapsed,
+        s.mode,s.time_limit_seconds,s.penalty_points,s.penalty_interval_seconds
+        FROM core_immaculategridduelplay p JOIN core_immaculategridduelgame g USING(invite_code,round_number)
+        JOIN core_immaculategridduelseries s ON s.invite_code=g.invite_code
+        WHERE p.user_id=$1 AND p.invite_code=$2 AND p.round_number=$3 AND g.ends_ms<=$4
+            AND p.moves>0 AND (s.mode<>'race' OR p.solved=9)",
+    ).bind(user).bind(code).bind(round).bind(now_ms()).fetch_optional(pool).await? else {
+        return Ok(None);
+    };
+    let Some((board, guesses)) = store::play(pool, code, round, user).await? else {
+        return Ok(None);
+    };
+    let rules = Rules::from_row(&row)?;
+    let elapsed = row.try_get("elapsed")?;
+    let mode: &str = row.try_get("mode")?;
+    Ok(Some(super::history::Saved {
+        board,
+        guesses,
+        finished_at: finish_time(&row)?,
+        query: saved_query(code, round),
+        section: format!("duel-{mode}-personal"),
+        duel: Some(
+            json!({"label":rules.label(),"number":round,"score":row.try_get::<i64,_>("score")?,
+            "elapsed":duration(elapsed),"time_penalty":rules.penalty(elapsed)}),
+        ),
+    }))
+}
+
+async fn top_rounds(
+    pool: &AnyPool,
+    viewer: i64,
+    mode: &str,
+    now: i64,
+    personal: bool,
+) -> Result<Vec<Value>, ApiError> {
+    let rows = sqlx::query(
+        "SELECT p.user_id,p.score,p.solved,COALESCE(p.locked_ms,g.ends_ms)-g.starts_ms AS elapsed,
+        s.mode,s.time_limit_seconds,s.penalty_points,s.penalty_interval_seconds,
+        u.username,u.first_name,u.last_name,u.grid_incognito_key,g.ends_ms,g.round_number,g.invite_code,
+        CASE WHEN p.user_id=$3 THEN CAST(p.guesses AS TEXT) END AS guesses
+        FROM core_immaculategridduelplay p JOIN core_immaculategridduelgame g USING(invite_code,round_number)
+        JOIN core_immaculategridduelseries s ON s.invite_code=g.invite_code
+        JOIN core_user u ON u.id=p.user_id
+        WHERE s.mode=$1 AND g.ends_ms<=$2 AND p.moves>0 AND (s.mode<>'race' OR p.solved=9)
+            AND (p.user_id=$3 OR $3 IS NULL)
+        ORDER BY CASE WHEN s.mode='race' THEN COALESCE(p.locked_ms,g.ends_ms)-g.starts_ms ELSE -p.score END,
+        g.ends_ms,p.user_id,g.invite_code,g.round_number LIMIT 10",
+    )
+    .bind(mode)
+    .bind(now)
+    .bind(personal.then_some(viewer))
+    .fetch_all(pool)
+    .await?;
+    let mut entries = Vec::new();
+    let mut previous = None;
+    let mut rank = 0;
+    for row in rows {
+        let id = row.try_get("user_id")?;
+        let elapsed: i64 = row.try_get("elapsed")?;
+        let score: i64 = row.try_get("score")?;
+        let key = if mode == "race" { elapsed } else { score };
+        if previous != Some(key) {
+            rank = entries.len() + 1;
+            previous = Some(key);
+        }
+        let rules = Rules::from_row(&row)?;
+        let mut entry = json!({"rank":rank,"score":score,"elapsed":duration(elapsed),
+            "solved":row.try_get::<i64,_>("solved")?, "settings":rules.settings()});
+        if personal {
+            let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
+            super::history::completion(&mut entry, finish_time(&row)?);
+            entry["board_key"] = json!("me");
+            entry["query"] = json!(saved_query(
+                row.try_get("invite_code")?,
+                row.try_get("round_number")?
+            ));
+            entry["squares"] = super::history::squares(&guesses);
+        } else {
+            entry["name"] = json!(super::player_name(&row, id)?);
+            entry["is_viewer"] = json!(id == viewer);
+        }
+        entries.push(entry);
+    }
+    Ok(entries)
+}
+
 pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Vec<Value>, ApiError> {
     let mut tables = Vec::new();
     let now = now_ms();
@@ -452,41 +559,10 @@ pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Vec<Value>, 
         ("points", "Most points"),
         ("penalty", "Time penalty"),
     ] {
-        let rows = sqlx::query(
-            "SELECT p.user_id,p.score,p.solved,COALESCE(p.locked_ms,g.ends_ms)-g.starts_ms AS elapsed,
-            s.mode,s.time_limit_seconds,s.penalty_points,s.penalty_interval_seconds,
-            u.username,u.first_name,u.last_name,u.grid_incognito_key
-            FROM core_immaculategridduelplay p JOIN core_immaculategridduelgame g USING(invite_code,round_number)
-            JOIN core_immaculategridduelseries s ON s.invite_code=g.invite_code
-            JOIN core_user u ON u.id=p.user_id
-            WHERE s.mode=$1 AND g.ends_ms<=$2 AND p.moves>0 AND (s.mode<>'race' OR p.solved=9)
-            ORDER BY CASE WHEN s.mode='race' THEN g.ends_ms-g.starts_ms ELSE -p.score END,
-            g.ends_ms, p.user_id LIMIT 10",
-        )
-        .bind(mode)
-        .bind(now)
-        .fetch_all(pool)
-        .await?;
-        let mut entries = Vec::new();
-        let mut previous = None;
-        let mut rank = 0;
-        for row in rows {
-            let id = row.try_get("user_id")?;
-            let elapsed: i64 = row.try_get("elapsed")?;
-            let score: i64 = row.try_get("score")?;
-            let key = if mode == "race" { elapsed } else { score };
-            if previous != Some(key) {
-                rank = entries.len() + 1;
-                previous = Some(key);
-            }
-            let rules = Rules::from_row(&row)?;
-            entries.push(
-                json!({"rank":rank, "name":super::player_name(&row,id)?, "is_viewer":id==viewer,
-                "score":score,"elapsed":duration(elapsed),"solved":row.try_get::<i64,_>("solved")?,
-                "settings":rules.settings()}),
-            );
-        }
-        tables.push(json!({"label":label,"mode":mode,"entries":entries}));
+        let entries = top_rounds(pool, viewer, mode, now, false).await?;
+        let personal = top_rounds(pool, viewer, mode, now, true).await?;
+        tables.push(json!({"label":label,"mode":mode,"entries":entries,
+            "personal":personal, "section":format!("duel-{mode}-personal")}));
     }
     Ok(tables)
 }

@@ -14,7 +14,7 @@
           {% endif %}>
         <nav class="duel-actions mb-3" aria-label="1v1">
             <a href="/immaculate-grid/infinite/1v1/">← 1v1 rooms</a>
-            <a href="{% url 'core:immaculate_grid_leaderboard' %}#leaders-duel">Leaderboards</a>
+            <a href="{% url 'core:immaculate_grid_leaderboard' %}#duel-{% if race %}race{% elif has_penalty %}penalty{% else %}points{% endif %}{% if finished %}-personal{% endif %}">{% if finished %}Your top 10{% else %}Leaderboards{% endif %}</a>
         </nav>
         <header>
             <p class="immaculate-date mb-1">Immaculate Grid · 1v1{% if live.round %} · Round {{ live.round }}{% endif %}</p>

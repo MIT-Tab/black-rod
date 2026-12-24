@@ -488,6 +488,10 @@
     gap: 0.5rem;
     margin-block: 1.25rem 0.75rem;
 
+    .ranking-periods {
+      margin: 0;
+    }
+
     a {
       padding-block: 0.5rem;
     }
@@ -511,6 +515,11 @@
   }
 
   .personal-rankings {
+    small {
+      font-weight: 400;
+      white-space: nowrap;
+    }
+
     tbody tr:has(th) {
       position: relative;
 
@@ -565,7 +574,7 @@
 
     span {
       border-radius: 2px;
-      background: color-mix(in srgb, var(--grid-blue) calc(var(--points) * 0.32%), var(--ui-subtle));
+      background: color-mix(in srgb, var(--grid-blue) calc(var(--points, 0) * 0.32%), var(--ui-subtle));
     }
   }
 
@@ -603,9 +612,20 @@
     .ranking-heading {
       margin-block: 0.5rem;
 
-      h2 {
-        font-size: 1rem;
+      .ranking-periods {
+        flex: 1;
+        max-width: 15rem;
       }
+
+      a {
+        padding-inline: 0.2rem;
+        font-size: 0.875rem;
+      }
+    }
+
+    .personal-rankings[aria-labelledby="duel-race-personal"] td:last-child {
+      font-size: 0.875rem;
+      white-space: nowrap;
     }
 
     .personal-detail {

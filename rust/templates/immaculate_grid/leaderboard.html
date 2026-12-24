@@ -64,45 +64,9 @@
                     </tbody>
                 </table>
             </div>
-            <div class="immaculate-rankings-scroll personal-rankings" role="region" aria-labelledby="leaders-personal" tabindex="0">
-                <table class="table immaculate-rankings-table mb-0">
-                    <caption id="leaders-personal">Your top 10 completed daily grids</caption>
-                    <thead class="thead-light">
-                        <tr>
-                            <th scope="col">Rank</th>
-                            <th scope="col">Board</th>
-                            <th scope="col" class="text-center">Squares</th>
-                            <th scope="col" class="text-right personal-detail">Guesses</th>
-                            <th scope="col" class="text-right personal-detail">Penalty</th>
-                            <th scope="col" class="text-right">Score</th>
-                        </tr>
-                    </thead>
-                    <tbody>
-                        {% for entry in personal_leaders %}
-                            <tr>
-                                <td>{{ entry.rank }}</td>
-                                <th scope="row">
-                                    <a href="{% url 'core:immaculate_grid_player_board' entry.board_key %}?day={{ entry.day|date:'Y-m-d' }}">
-                                        <span class="sr-only">View your board for </span>
-                                        <time datetime="{{ entry.day|date:'Y-m-d' }}">{{ entry.day|date:"M j, Y" }}</time>
-                                    </a>
-                                </th>
-                                <td>
-                                    <div class="personal-grid-preview" aria-hidden="true">
-                                        {% for points in entry.squares %}<span style="--points: {{ points }}">{{ points }}</span>{% endfor %}
-                                    </div>
-                                    <span class="sr-only">{{ entry.squares|join(", ") }} points by square</span>
-                                </td>
-                                <td class="text-right personal-detail">{{ entry.attempts }}</td>
-                                <td class="text-right personal-detail">{{ entry.penalty }}</td>
-                                <td class="text-right font-weight-bold">{{ entry.score }}</td>
-                            </tr>
-                        {% empty %}
-                            <tr><td colspan="6">Finish a <a href="{% url 'core:immaculate_grid' %}">daily grid</a> to see it here.</td></tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
+            {% with leaders=personal_leaders, section_id="leaders-personal", heading="completed daily grids" %}
+                {% include "immaculate_grid/personal_table.html" %}
+            {% endwith %}
             <p class="ranking-note">Scores include guess penalties. The week starts on Monday.</p>
             {% if not can_view_boards %}<p class="ranking-note">Finish today's grid to see how other players answered it.</p>{% endif %}
         </div>
@@ -116,7 +80,17 @@
             <p class="ranking-note">Every daily grid with at least one guess counts, even if unfinished. Averages are per grid played. Incognito players are excluded.</p>
         </div>
         <div data-ranking-group>
+            <div class="ranking-heading">
+                <nav class="ranking-periods" aria-label="Infinite rankings">
+                    <a href="#leaders-infinite">All players</a>
+                    <a href="#leaders-infinite-personal">Your top 10</a>
+                </nav>
+                <a href="{% url 'core:immaculate_grid_infinite' %}">Play Infinite</a>
+            </div>
             {% include "immaculate_grid/infinite_table.html" %}
+            {% with leaders=infinite_personal, section_id="leaders-infinite-personal", heading="Infinite grids" %}
+                {% include "immaculate_grid/personal_table.html" %}
+            {% endwith %}
         </div>
         <div data-ranking-group>
             {% include "immaculate_grid/duel_tables.html" %}

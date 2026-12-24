@@ -559,6 +559,10 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/immaculate_grid/career_table.html"),
     ),
     (
+        "immaculate_grid/personal_table.html",
+        include_str!("../templates/immaculate_grid/personal_table.html"),
+    ),
+    (
         "immaculate_grid/infinite_table.html",
         include_str!("../templates/immaculate_grid/infinite_table.html"),
     ),

@@ -1,9 +1,12 @@
-<section id="leaders-duel" class="mt-4" aria-labelledby="duel-title">
-    <div class="duel-actions">
-        <h2 class="h4 mb-0" id="duel-title">1v1 leaderboards</h2>
+<section id="leaders-duel" aria-label="1v1 leaderboards">
+    <div class="ranking-heading">
+        <nav class="ranking-periods" aria-label="1v1 players" data-duel-scope>
+            <a href="#duel-race">All players</a>
+            <a href="#duel-race-personal">Your top 10</a>
+        </nav>
         <a href="/immaculate-grid/infinite/1v1/">Play 1v1</a>
     </div>
-    <nav class="ranking-periods" aria-label="1v1 rankings">
+    <nav class="ranking-periods" aria-label="1v1 rankings" data-duel-modes>
         {% for table in duel_leaders %}
             <a href="#duel-{{ table.mode }}">{{ table.label }}</a>
         {% endfor %}
@@ -41,6 +44,9 @@
                 </tbody>
             </table>
         </div>
+        {% with leaders=table.personal, section_id=table.section, heading=table.label, mode=table.mode %}
+            {% include "immaculate_grid/personal_table.html" %}
+        {% endwith %}
     {% endfor %}
     <p class="ranking-note">Top 10 per mode. Races rank by winning time. Points include penalties. Players must make at least one guess in a finished round to qualify.</p>
 </section>

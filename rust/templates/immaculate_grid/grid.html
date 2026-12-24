@@ -49,6 +49,9 @@
                 <a class="btn btn-outline-primary mr-3 my-2" href="/immaculate-grid/infinite/1v1/">Play 1v1</a>
                 <a class="mr-3" href="{% url 'core:immaculate_grid' %}">Back to daily grid</a>
                 <a href="{% url 'core:immaculate_grid_leaderboard' %}#leaders-infinite">Infinite leaderboard</a>
+                {% if not rows %}
+                    <a class="w-100 mt-2" href="{% url 'core:immaculate_grid_leaderboard' %}#leaders-infinite-personal">Your top 10{% if personal_best %} · Best {{ personal_best.score }}{% endif %}</a>
+                {% endif %}
             {% else %}
                 <a class="btn btn-outline-primary" href="{% url 'core:immaculate_grid_infinite' %}">Infinite mode</a>
                 <form method="post"
@@ -96,21 +99,19 @@
                     <span>Points</span>
                     <strong>{{ score }}</strong>
                 </div>
-                {% if not infinite %}
-                    <div>
-                        {% if personal_best %}
-                            <a class="d-block" href="{% url 'core:immaculate_grid_leaderboard' %}#leaders-personal">
-                                <span>Your best</span>
-                                <strong>{{ personal_best.score }}</strong>
-                                <span class="sr-only">View your top 10 daily grids</span>
-                            </a>
-                        {% else %}
+                <div>
+                    {% if personal_best %}
+                        <a class="d-block" href="{% url 'core:immaculate_grid_leaderboard' %}#{% if infinite %}leaders-infinite-personal{% else %}leaders-personal{% endif %}">
                             <span>Your best</span>
-                            <strong aria-hidden="true">—</strong>
-                            <span class="sr-only">No completed daily grids</span>
-                        {% endif %}
-                    </div>
-                {% endif %}
+                            <strong>{{ personal_best.score }}</strong>
+                            <span class="sr-only">View your top 10 {% if infinite %}Infinite{% else %}daily{% endif %} grids</span>
+                        </a>
+                    {% else %}
+                        <span>Your best</span>
+                        <strong aria-hidden="true">—</strong>
+                        <span class="sr-only">No completed {% if infinite %}Infinite{% else %}daily{% endif %} grids</span>
+                    {% endif %}
+                </div>
             </div>
             <p class="small text-muted mb-2">
                 Each incorrect guess costs 5 points.
@@ -123,7 +124,7 @@
                         {% if previous_best %}
                             <strong>New personal best!</strong>
                             You beat {{ previous_best.score }} by {{ score - previous_best.score }} point{% if score - previous_best.score != 1 %}s{% endif %}.
-                        {% elif personal_best and score == personal_best.score and personal_best.day != day %}
+                        {% elif tied_best or (not infinite and personal_best and score == personal_best.score and personal_best.day != day) %}
                             <strong>You tied your personal best!</strong>
                         {% elif given_up %}
                             Grid complete.
