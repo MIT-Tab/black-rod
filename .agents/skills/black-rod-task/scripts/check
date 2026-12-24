@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Run the Rust checks and print only what needs attention.
+
+check               format, clippy and every test, like CI
+check <arguments>   only `cargo test <arguments>`, for example: check --test fixture_http grid
+"""
+import os
+import platform
+import re
+import subprocess
+import sys
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[4]
+LOGS = ROOT / 'tmp/black-rod-task/check'
+FAILURES = (
+    r'^---- (\S+ stdout) ----\n(.*?)(?=^---- |^failures:$|\Z)',
+    r'^(error\b.*?)\n(.*?)(?=^error\b|^warning\b|\Z)',
+    r'^(Diff in \S+?):()',
+)
+
+
+def explain(log):
+    """Return the parts of a Cargo log that say what failed."""
+    for pattern in FAILURES:
+        found = re.findall(pattern, log, re.M | re.S)
+        found = [match for match in dict.fromkeys(found) if 'could not compile' not in match[0]]
+        if found:
+            break
+    else:
+        return log[-2000:]
+    lines = []
+    for title, detail in found[:10]:
+        detail = [line for line in detail.splitlines() if line.strip()]
+        lines += [title, *(line for line in detail[:12] if not line.startswith('note: run with'))]
+    if len(found) > 10:
+        lines.append(f'... and {len(found) - 10} more')
+    return '\n'.join(line[:300] for line in lines)
+
+
+def run(name, command, *arguments):
+    """Run one Cargo command, print its result and return whether it passed."""
+    path = LOGS / f'{name}.log'
+    started = time.monotonic()
+    with path.open('w') as output:
+        code = subprocess.run(
+            ['cargo', '+1.94.0', command, '--manifest-path', str(ROOT / 'rust/Cargo.toml'),
+             *arguments], stdout=output, stderr=subprocess.STDOUT, check=False).returncode
+    log = path.read_text(errors='replace')
+    counts = re.findall(r'^test result: \w+\. (\d+) passed; (\d+) failed', log, re.M)
+    message = [f'{name}: {"FAILED" if code else "ok"}']
+    if counts:
+        message += [f'{sum(int(passed) for passed, _ in counts)} passed',
+                    f'{sum(int(failed) for _, failed in counts)} failed']
+    message = ', '.join(message) + f' ({time.monotonic() - started:.0f} s)'
+    if code:
+        message += f'\n{explain(log)}\nFull log: {path}'
+    print(message, flush=True)
+    return code == 0
+
+
+def main(arguments):
+    os.environ['PATH'] += os.pathsep + str(Path.home() / '.cargo/bin')
+    LOGS.mkdir(parents=True, exist_ok=True)
+    tests = ['--locked', '--no-fail-fast', *arguments]
+    if arguments:
+        return run('tests', 'test', *tests)
+    if platform.system() == 'Darwin':
+        # The deployment tests need GNU tools. CI runs them.
+        names = sorted(path.stem for path in (ROOT / 'rust/tests').glob('*.rs'))
+        tests += ['--lib', '--bins']
+        tests += [f'--test={name}' for name in names if name != 'deployment']
+    # Cargo builds one thing at a time per checkout. Starting the tests first lets clippy
+    # use the time in which they run.
+    with ThreadPoolExecutor() as pool:
+        steps = [pool.submit(run, 'tests', 'test', *tests)]
+        steps.append(pool.submit(run, 'format', 'fmt', '--check'))
+        steps[1].result()
+        steps.append(pool.submit(run, 'clippy', 'clippy', '--locked', '--all-targets',
+                                 '--', '-D', 'warnings'))
+    return all(step.result() for step in steps)
+
+
+if __name__ == '__main__':
+    sys.exit(0 if main(sys.argv[1:]) else 1)

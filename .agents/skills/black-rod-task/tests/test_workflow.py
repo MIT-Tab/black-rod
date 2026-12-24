@@ -3,7 +3,9 @@ import importlib.machinery
 import importlib.util
 import os
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import time
 from types import SimpleNamespace
@@ -158,6 +160,72 @@ class WatchTests(unittest.TestCase):
             while not result.exists() and time.monotonic() < deadline:
                 time.sleep(0.05)
             self.assertIn('Lint: FAILURE', result.read_text())
+
+
+class CheckTests(unittest.TestCase):
+    PASSED = "echo 'test result: ok. 3 passed; 0 failed; 0 ignored; finished in 1.00s'"
+    FAILED = """cat <<'LOG'
+running 2 tests
+test grid_opens ... FAILED
+failures:
+
+---- grid_opens stdout ----
+thread 'grid_opens' (7) panicked at tests/http.rs:3:5:
+assertion `left == right` failed
+  left: 2
+ right: 3
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
+
+
+failures:
+    grid_opens
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; finished in 1.00s
+LOG
+exit 101"""
+
+    def check(self, *arguments, test=PASSED, clippy='true'):
+        """Run the helper with a stand-in Cargo. Return its exit code, output and calls."""
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            helper = base / '.agents/skills/black-rod-task/scripts/check'
+            helper.parent.mkdir(parents=True)
+            shutil.copy(SCRIPTS / 'check', helper)
+            (base / 'rust/tests').mkdir(parents=True)
+            for name in ('deployment', 'http'):
+                (base / f'rust/tests/{name}.rs').touch()
+            cargo = base / 'cargo'
+            cargo.write_text(f'#!/bin/sh\necho "$@" >> "{base}/calls"\ncase $2 in\n'
+                             f'test) {test};;\nclippy) {clippy};;\nesac\n')
+            cargo.chmod(0o755)
+            result = subprocess.run(
+                [helper, *arguments], capture_output=True, text=True, check=False,
+                env={**os.environ, 'PATH': f'{base}:{os.environ["PATH"]}'})
+            calls = [line.split() for line in (base / 'calls').read_text().splitlines()]
+            return result.returncode, result.stdout, {call[1]: call for call in calls}
+
+    def test_runs_what_ci_runs(self):
+        code, output, calls = self.check()
+        self.assertEqual(code, 0)
+        self.assertIn('tests: ok, 3 passed', output)
+        self.assertEqual(set(calls), {'test', 'fmt', 'clippy'})
+        self.assertEqual('--test=http' in calls['test'], sys.platform == 'darwin')
+        self.assertNotIn('--test=deployment', calls['test'])
+
+    def test_arguments_run_only_matching_tests(self):
+        code, _, calls = self.check('--test', 'http', 'grid')
+        self.assertEqual((code, set(calls)), (0, {'test'}))
+        self.assertEqual(calls['test'][-3:], ['--test', 'http', 'grid'])
+
+    def test_failures_are_explained_without_the_rest_of_the_log(self):
+        code, output, _ = self.check(
+            test=self.FAILED, clippy="echo 'error: useless vec'; echo ' --> a.rs:6'; exit 101")
+        self.assertEqual(code, 1)
+        for expected in ('1 passed, 1 failed', 'tests/http.rs:3:5', 'right: 3',
+                         'clippy: FAILED', 'error: useless vec', '--> a.rs:6'):
+            self.assertIn(expected, output)
+        for noise in ('running 2 tests', 'RUST_BACKTRACE'):
+            self.assertNotIn(noise, output)
 
 
 class WorktreeTests(unittest.TestCase):
