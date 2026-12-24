@@ -8,7 +8,7 @@ use super::generate::ScoreExplanation;
 
 pub(super) const WIDTH: usize = 3;
 pub(super) const CELLS: usize = WIDTH * WIDTH;
-const WRONG_GUESS_PENALTY: i64 = 5;
+pub(super) const WRONG_GUESS_PENALTY: i64 = 5;
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 pub(super) struct Guess {
@@ -45,7 +45,7 @@ impl Board {
         self.rows.len() == WIDTH && self.columns.len() == WIDTH && self.answers.len() == CELLS
     }
 
-    fn best(&self, cell: usize) -> Option<i64> {
+    pub(super) fn best(&self, cell: usize) -> Option<i64> {
         self.answers.get(cell)?.values().copied().max()
     }
 
@@ -209,6 +209,10 @@ pub(super) fn grid(board: &Board, guesses: &[Guess], infinite: bool) -> Value {
         .filter(|guess| guess.score == Some(0))
         .count();
     let solved = correct.len() - given_up;
+    let first_try = correct
+        .values()
+        .filter(|guess| guess.score != Some(0) && !misses.contains_key(&guess.cell))
+        .count();
     let rows = board.rows.iter().enumerate().map(|(row, clue)| {
         let cells: Vec<_> = board.columns.iter().enumerate().map(|(column, clue)| {
             let index = row * WIDTH + column;
@@ -263,7 +267,7 @@ pub(super) fn grid(board: &Board, guesses: &[Guess], infinite: bool) -> Value {
         "miss_names":miss_names, "solved":solved, "given_up":given_up, "finished":finished, "can_view_boards":finished,
         "moves":guesses.len(), "attempts":breakdown.attempts, "rarity":breakdown.rarity, "penalty":breakdown.penalty, "best":breakdown.best,
         "worst":breakdown.worst, "score":breakdown.score, "share_results":text.join("\n"), "rarity_tiers":TIERS,
-        "latest_guess":guesses.last(), "infinite":infinite,
+        "latest_guess":guesses.last(), "infinite":infinite, "first_try":first_try,
     })
 }
 

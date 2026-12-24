@@ -1,0 +1,40 @@
+<button type="button" class="coach-launch" aria-haspopup="dialog" data-coach-open="summary" disabled>
+    <svg aria-hidden="true" width="28" height="28" viewBox="0 0 24 24" fill="none"
+         stroke="currentColor" stroke-width="1.8" stroke-linejoin="round" stroke-linecap="round">
+        <path d="M6 18H5a3 3 0 0 1-3-3V6a3 3 0 0 1 3-3h14a3 3 0 0 1 3 3v9a3 3 0 0 1-3 3h-8l-5 4z"/>
+        <path d="M7 13v-2m5 2V7m5 6V9"/>
+    </svg>
+    <strong>Grid Coach</strong>
+    <span>{{ first_try }}/9 on the first try</span>
+    <b>Review grid <span aria-hidden="true">→</span></b>
+</button>
+<dialog class="grid-coach" id="grid-coach" aria-labelledby="coach-heading">
+    <header>
+        <h2 id="coach-heading">Grid Coach</h2>
+        <span>{% if duel %}1v1 · Round {{ live.round }}{% elif infinite %}Infinite mode{% else %}Daily · {{ day|date:'F j' }}{% endif %}</span>
+        <button type="button" class="coach-close" data-coach-close aria-label="Close Grid Coach" autofocus>×</button>
+    </header>
+    <div class="coach-loading" data-coach-loading>
+        <span role="status">Reviewing your grid…</span>
+        <button type="button" class="btn btn-outline-primary ml-2" data-coach-retry hidden>Try again</button>
+    </div>
+    <div data-coach-report hidden>
+        <div class="coach-body" role="region" aria-label="Grid analysis" tabindex="0">
+            <aside>
+                <div data-coach-score></div>
+                <nav aria-label="Review a square">
+                    <span class="coach-label">Your grid · Net points</span>
+                    <div class="coach-map" data-coach-map></div>
+                </nav>
+                <button type="button" class="coach-best" data-coach-best hidden></button>
+            </aside>
+            <section data-coach-page aria-live="polite" aria-atomic="true"></section>
+        </div>
+        <footer>
+            <button type="button" class="coach-link" data-coach-summary>Overview</button>
+            <button type="button" class="coach-link" data-review-cell="0" disabled>All answers</button>
+            <button type="button" class="coach-link" data-coach-prev aria-label="Previous square"><span aria-hidden="true">←</span> <span>Previous</span></button>
+            <button type="button" class="btn btn-primary" data-coach-next>Review squares</button>
+        </footer>
+    </div>
+</dialog>

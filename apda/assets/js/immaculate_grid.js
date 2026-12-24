@@ -1,4 +1,5 @@
 import initDuel from "./immaculate_duel";
+import initCoach from "./immaculate_coach";
 
 function initResultsSharing(grid) {
   const button = grid.querySelector("[data-copy-results]");
@@ -324,6 +325,7 @@ function initImmaculateGrid() {
   );
   initResultsSharing(grid);
   initAnswerReview(grid, missNames);
+  initCoach(grid);
   const giveUp = grid.querySelector("#immaculate-give-up");
   giveUp?.addEventListener("submit", (event) => {
     if (

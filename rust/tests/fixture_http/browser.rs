@@ -549,3 +549,85 @@ const MOBILE: &[(&str, &str)] = &[
         "#replay-slider:not([disabled])",
     ),
 ];
+
+#[tokio::test]
+async fn chrome_reviews_a_finished_grid_and_reopens_the_right_answer_key() {
+    if std::env::var("BLACK_ROD_BROWSER_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    let (_directory, pool) = support::empty_sqlite().await;
+    let player = support::create_staff(&pool).await;
+    let (_, id, mut guesses) = super::grid::completed_board(&pool).await;
+    guesses.insert(
+        0,
+        json!({"cell":1, "person":"d777", "name":"Earlier Miss", "score":null}),
+    );
+    sqlx::query("INSERT INTO core_immaculategridplay (board_id,user_id,guesses) VALUES ($1,$2,$3)")
+        .bind(id)
+        .bind(player)
+        .bind(json!(guesses).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let state = support::state(pool)
+        .with_webpack_stats(&support::root().join("webpack-stats.json"))
+        .unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server =
+        tokio::spawn(async { axum::serve(listener, black_rod::app(state)).await.unwrap() });
+    for mobile in [false, true] {
+        let driver = Driver::start(mobile).await;
+        driver.visit(&format!("{base}/accounts/login/")).await;
+        driver
+            .evaluate(
+                r#"
+            const form = document.querySelector('[name=login]').form;
+            form.elements.login.value = 'tab';
+            form.elements.password.value = 'password';
+            form.requestSubmit();
+        "#,
+                json!([]),
+            )
+            .await;
+        driver.visit(&format!("{base}/immaculate-grid/")).await;
+        let review = driver.evaluate(r#"
+            return (async () => {
+                const find = selector => document.querySelector(selector);
+                const waitFor = async selector => {
+                    for (let i=0; i<100; i++) {
+                        if (find(selector)) return find(selector);
+                        await new Promise(resolve => setTimeout(resolve, 100));
+                    }
+                    throw Error('Missing ' + selector);
+                };
+                (await waitFor('[data-coach-open="summary"]:enabled')).click();
+                const report = await waitFor('[data-coach-report]:not([hidden])');
+                const fits = report.scrollWidth <= report.clientWidth + 1;
+                const body = find('.coach-body');
+                body.focus();
+                const scrollable = document.activeElement === body;
+                const summary = report.innerText.includes('510 pts');
+                find('[data-coach-next]').click();
+                find('[data-coach-next]').click();
+                const page = find('.coach-square').innerText;
+                find('#grid-coach [data-review-cell]').click();
+                const square = find('#immaculate-answer-cell').value;
+                find('[data-close-answers]').click();
+                find('[data-coach-summary]').click();
+                find('[data-coach-best]').click();
+                const picks = document.querySelectorAll('.coach-lineup button').length;
+                find('[data-coach-close]').click();
+                find('[data-coach-open="8"]').click();
+                return { fits, scrollable, summary, square, picks, miss: page.includes('Earlier Miss'),
+                    net: page.includes('55 pts'), last: find('.coach-square').innerText.includes('Completed Answer9') };
+            })();
+        "#, json!([])).await;
+        assert_eq!(
+            review,
+            json!({"fits":true,"scrollable":true,"summary":true,"square":"1","picks":9,"miss":true,"net":true,"last":true}),
+            "mobile={mobile}"
+        );
+    }
+    server.abort();
+}

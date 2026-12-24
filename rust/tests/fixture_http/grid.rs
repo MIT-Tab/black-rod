@@ -474,19 +474,36 @@ async fn completed_grid_review_uses_published_clues_and_explains_dated_near_miss
     assert_eq!(legacy["misses"][0]["matches"], json!([true, null]));
     assert_eq!(legacy["misses"][1]["matches"], json!([false, null]));
     assert_eq!(observer.get(&app, &path).await.0, StatusCode::FORBIDDEN);
+    let coach_path = path.replace("cell=0", "view=coach");
+    let (status, headers, body) = browser.get(&app, &coach_path).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        headers[header::CACHE_CONTROL]
+            .to_str()
+            .unwrap()
+            .contains("no-store")
+    );
+    let coach: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(coach["score"], -15);
+    assert_eq!(coach["cells"][0]["net"], -10);
+    assert_eq!(coach["cells"][0]["misses"], legacy["misses"]);
+    assert_eq!(coach["cells"][0]["approximate"], true);
+    assert_eq!(coach["cells"][1]["net"], -5);
+    assert!(coach["maximum"].is_null());
+    assert_eq!(
+        observer.get(&app, &coach_path).await.0,
+        StatusCode::FORBIDDEN
+    );
 }
 
-#[tokio::test]
-async fn completed_daily_grid_keeps_its_share_text_and_uses_the_same_rarity_in_review() {
-    let (_directory, pool) = support::empty_sqlite().await;
-    let player = support::create_user(&pool, "completed-grid-player").await;
-    let campus = school(&pool, "Completed Grid School").await;
+pub(super) async fn completed_board(pool: &AnyPool) -> (String, i64, Vec<Value>) {
+    let campus = school(pool, "Completed Grid School").await;
     let mut answers = Vec::new();
     let mut aliases = BTreeMap::new();
     let mut guesses = Vec::new();
     for cell in 0..9 {
         let name = format!("Completed Answer{}", cell + 1);
-        let person = profile(&pool, &name, campus, None).await;
+        let person = profile(pool, &name, campus, None).await;
         let key = format!("d{person}");
         let score = if cell == 0 { 35 } else { 60 };
         answers.push(json!({(key.clone()):score}));
@@ -504,13 +521,22 @@ async fn completed_daily_grid_keeps_its_share_text_and_uses_the_same_rarity_in_r
     .bind(json!(clues("Column")).to_string())
     .bind(json!(answers).to_string())
     .bind(json!(aliases).to_string())
-    .fetch_one(&pool)
+    .fetch_one(pool)
     .await
     .unwrap();
+    (day, id, guesses)
+}
+
+#[tokio::test]
+async fn completed_daily_grid_keeps_its_share_text_and_uses_the_same_rarity_in_review() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let player = support::create_user(&pool, "completed-grid-player").await;
+    let (day, id, guesses) = completed_board(&pool).await;
     let board = Board { date: day, id };
     let review = format!("{GRID}answers/?day={}&board={id}&cell=0", board.date);
     let app = support::router(pool.clone());
-    for path in [GRID, &review] {
+    let coach_path = review.replace("cell=0", "view=coach");
+    for path in [GRID, &review, &coach_path] {
         let (status, headers, _) = support::send(&app, "GET", path, &[], "").await;
         assert_eq!(status, StatusCode::FOUND, "{path}");
         assert!(
@@ -534,6 +560,18 @@ async fn completed_daily_grid_keeps_its_share_text_and_uses_the_same_rarity_in_r
     let (status, _, html) = browser.get(&app, GRID).await;
     assert_eq!(status, StatusCode::OK);
     assert!(html.contains("You solved every square!"));
+    assert!(html.contains("9/9 on the first try"));
+    assert_eq!(html.matches("data-coach-open=").count(), 10);
+    let (status, _, body) = browser.get(&app, &coach_path).await;
+    assert_eq!(status, StatusCode::OK);
+    let coach: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(coach["score"], 515);
+    assert_eq!(coach["maximum"], 515);
+    assert_eq!(coach["cells"][0]["tier"]["key"], "rare");
+    assert_eq!(coach["cells"][0]["optimal"]["selected"], true);
+    assert!(coach["cells"][0]["swap"].is_null());
+    assert!(coach["peers"].is_null());
+    assert!(!body.contains("debater_id") && !body.contains("person"));
     let document = Html::parse_document(&html);
     let puzzle_inputs = Selector::parse("#immaculate-guess, #immaculate-give-up").unwrap();
     assert!(document.select(&puzzle_inputs).next().is_none());
@@ -563,6 +601,27 @@ async fn completed_daily_grid_keeps_its_share_text_and_uses_the_same_rarity_in_r
 
     let first_answer = guesses[0]["debater_id"].as_i64().unwrap();
     board.guess(&app, &browser, 0, 9, Some(first_answer)).await;
+    assert_eq!(board.moves(&pool, player).await, guesses);
+
+    // A later profile changes what we print, never the published pick or score.
+    let campus = school(&pool, "New Campus").await;
+    let linked = profile(&pool, "Current Name", campus, Some("2026")).await;
+    sqlx::query("INSERT INTO core_debateraliasgroup (id, label) VALUES (1, 'Fixture')")
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core_debater SET alias_group_id=1 WHERE id IN ($1,$2)")
+        .bind(first_answer)
+        .bind(linked)
+        .execute(&pool)
+        .await
+        .unwrap();
+    for path in [GRID, &review, &coach_path] {
+        let (status, _, body) = browser.get(&app, path).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(body.contains("Current Name"));
+        assert!(!body.contains("Completed Answer1"));
+    }
     assert_eq!(board.moves(&pool, player).await, guesses);
 }
 
@@ -671,6 +730,12 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
     assert!(board.moves(&pool, observer).await.is_empty());
     let partial = browser.get(&app, GRID).await;
     assert_eq!(partial.0, StatusCode::OK);
+    let coach_path = answers_path.replace("cell=0", "view=coach");
+    assert!(!partial.2.contains("data-coach-open"));
+    assert_eq!(
+        browser.get(&app, &coach_path).await.0,
+        StatusCode::FORBIDDEN
+    );
     let share_text = Selector::parse("#immaculate-share-results").unwrap();
     let play_page = Html::parse_document(&partial.2);
     let play_url = Selector::parse("main[data-play-url]").unwrap();
@@ -722,6 +787,24 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
     let completed = browser.get(&app, GRID).await;
     assert_eq!(completed.0, StatusCode::OK);
     let completed_page = Html::parse_document(&completed.2);
+    assert!(completed.2.contains("0/9 on the first try"));
+    let (status, _, body) = browser.get(&app, &coach_path).await;
+    assert_eq!(status, StatusCode::OK);
+    let coach: Value = serde_json::from_str(&body).unwrap();
+    assert_eq!(coach["score"], 65);
+    assert_eq!(coach["rarity"], 70);
+    assert_eq!(coach["penalty"], 5);
+    assert_eq!(coach["maximum"], 270);
+    assert_eq!(coach["cells"][0]["net"], 65);
+    assert_eq!(coach["cells"][0]["available"], 2);
+    assert_eq!(
+        coach["cells"][0]["misses"][0]["matches"],
+        json!([true, false])
+    );
+    assert_eq!(coach["cells"][1]["points"], 0);
+    assert_eq!(coach["cells"][1]["swap"]["score"], 25);
+    assert!(coach["cells"][1]["tier"].is_null());
+    assert_eq!(board.moves(&pool, player).await, moves);
     let share = completed_page
         .select(&share_text)
         .next()
@@ -783,6 +866,7 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
     assert!(text.contains("Public correct answer"));
     assert!(text.contains("1 incorrect"));
     assert!(!text.contains("Private missed guess"));
+    assert!(!observed_board.2.contains("data-coach-open"));
     assert!(
         doc.select(&Selector::parse("#immaculate-miss-names,[data-review-cell]").unwrap())
             .next()

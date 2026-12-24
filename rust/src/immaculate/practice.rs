@@ -141,13 +141,21 @@ async fn page_on(state: &AppState, request: Request, day: NaiveDate) -> Response
                 status = StatusCode::INTERNAL_SERVER_ERROR;
             }
         }
-    } else if let Some(play) = play(&stored)
+    } else if let Some(mut play) = play(&stored)
         && clues_visible(&state.pool, &play.board)
             .await
             .unwrap_or(false)
     {
+        let finished = scoring::breakdown(&play.guesses).finished;
+        if finished
+            && super::refresh_names(&state.pool, &play.board, &mut play.guesses)
+                .await
+                .is_err()
+        {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
         data = scoring::grid(&play.board, &play.guesses, true);
-        if scoring::breakdown(&play.guesses).finished {
+        if finished {
             let url = format!(
                 "{origin}/immaculate-grid/infinite/results/{:032x}/",
                 play.board.id
@@ -339,6 +347,27 @@ pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Vec<Value>, 
     Ok(leaders)
 }
 
+pub(super) async fn saved_play(
+    pool: &AnyPool,
+    id: u128,
+    viewer: i64,
+) -> Result<Option<Play>, crate::ApiError> {
+    let Some(row) = sqlx::query(
+        "SELECT CAST(board AS TEXT) AS board, CAST(guesses AS TEXT) AS guesses
+        FROM core_immaculategridinfiniteplay WHERE share_key = $1 AND user_id = $2",
+    )
+    .bind(format!("{id:032x}"))
+    .bind(viewer)
+    .fetch_optional(pool)
+    .await?
+    else {
+        return Ok(None);
+    };
+    let board: Board = serde_json::from_str(row.try_get("board")?)?;
+    let guesses = serde_json::from_str(row.try_get("guesses")?)?;
+    Ok((board.id == id && board.valid_shape()).then_some(Play { board, guesses }))
+}
+
 pub(crate) async fn result(
     State(state): State<AppState>,
     Path(key): Path<String>,
@@ -357,7 +386,7 @@ pub(crate) async fn result(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
-    let (Ok(board), Ok(guesses)) = (
+    let (Ok(board), Ok(mut guesses)) = (
         serde_json::from_str::<Board>(row.get("board")),
         serde_json::from_str::<Vec<Guess>>(row.get("guesses")),
     ) else {
@@ -372,11 +401,20 @@ pub(crate) async fn result(
     let Ok(name) = super::player_name(&row, row.get("id")) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
+    if super::refresh_names(&state.pool, &board, &mut guesses)
+        .await
+        .is_err()
+    {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     let mut data = scoring::grid(&board, &guesses, true);
     data["player_name"] = json!(name);
     data["read_only"] = json!(true);
-    data["own_board"] = json!(false);
-    data["miss_names"] = Value::Null;
+    let own_board = user.id == Some(row.get("id"));
+    data["own_board"] = json!(own_board);
+    if !own_board {
+        data["miss_names"] = Value::Null;
+    }
     render(
         &state,
         &user,

@@ -156,7 +156,10 @@ pub(super) async fn exercise(pool: &AnyPool) {
             "/immaculate-grid/answers/?mode=duel&day=2026-04-25&board=123&room={code}&cell=0"
         );
         assert_eq!(a.get(&app, &review).await.0, StatusCode::NOT_FOUND);
+        let coach = review.replace("cell=0", "view=coach");
+        assert_eq!(a.get(&app, &coach).await.0, StatusCode::NOT_FOUND);
         let markup = a.get(&app, url).await.2;
+        assert!(!markup.contains("data-coach-open"));
         assert!(markup.contains("data-cell=\"0\""));
         assert_eq!(markup.contains("Lock my score"), mode != "race");
         assert!(!markup.contains("immaculate-give-up"));
@@ -226,6 +229,21 @@ pub(super) async fn exercise(pool: &AnyPool) {
         assert!(a.get(&app, url).await.2.contains("You won"));
         let other = b.get(&app, url).await.2;
         assert!(other.contains("You lost") && other.contains("DuelAnswer Number0"));
+        assert_eq!(other.matches("data-coach-open=").count(), 10);
+        let (status, _, body) = b.get(&app, &coach).await;
+        assert_eq!(status, StatusCode::OK);
+        let data: Value = serde_json::from_str(&body).unwrap();
+        assert_eq!(data["maximum"], 360);
+        assert!(data["cells"][0]["answer"].is_null());
+        assert!(data["peers"].is_null());
+        if mode == "penalty" {
+            assert_eq!(data["time_penalty"], 6);
+            assert_eq!(data["score"], -11);
+            assert_eq!(data["cells"][0]["net"], 0);
+            assert_eq!(data["cells"][1]["net"], -5);
+            assert_eq!(data["cells"][1]["misses"][0]["elsewhere"]["cell"], 0);
+        }
+        assert_eq!(observer.get(&app, &coach).await.0, StatusCode::NOT_FOUND);
         assert_eq!(a.get(&app, &review).await.0, StatusCode::OK);
         assert_eq!(observer.get(&app, &review).await.0, StatusCode::NOT_FOUND);
     }

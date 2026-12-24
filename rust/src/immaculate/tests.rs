@@ -322,18 +322,19 @@ async fn hiding_a_linked_partner_generates_a_new_daily_board() {
         assert_eq!(response.status(), status, "{path}");
     }
 
-    let chosen = answer_profiles(&pool, &replacement, 0)
+    let chosen = answer_profiles(&pool, &replacement, Some(0))
         .await
         .unwrap()
         .into_iter()
-        .min_by_key(|profile| profile.score)
+        .min_by_key(|profile| replacement.answers[0][&profile.person])
         .unwrap();
+    let chosen_score = replacement.answers[0][&chosen.person];
     let selected = Guess {
         cell: 0,
+        score: Some(chosen_score),
         person: chosen.person,
         debater_id: Some(chosen.id),
         name: chosen.name,
-        score: Some(chosen.score),
     };
     let completed: Vec<_> = std::iter::once(selected.clone())
         .chain((1..CELLS).map(|cell| Guess {
@@ -367,9 +368,9 @@ async fn hiding_a_linked_partner_generates_a_new_daily_board() {
     let answer = &published["answers"][0];
     assert_eq!(answer["name"], selected.name);
     assert_eq!(answer["selected"], true);
-    assert_eq!(answer["score"], chosen.score);
+    assert_eq!(answer["score"], chosen_score);
     assert_eq!(published["answers"][1]["selected"], false);
-    assert!(published["answers"][1]["score"].as_i64().unwrap() > chosen.score);
+    assert!(published["answers"][1]["score"].as_i64().unwrap() > chosen_score);
     let details: generate::ScoreExplanation =
         serde_json::from_value(answer["explanation"].clone()).unwrap();
     assert_eq!(answer["score"], details.score());
@@ -506,6 +507,7 @@ async fn giving_up_uses_a_frozen_lowest_score_without_adding_a_guess_or_penalty(
         "CREATE TABLE core_school (id BIGINT, name TEXT)",
         "CREATE TABLE core_debater (id BIGINT, alias_group_id BIGINT, school_id BIGINT, first_name TEXT, last_name TEXT, temporary BOOLEAN, synthetic BOOLEAN, recovered BOOLEAN)",
         "INSERT INTO core_debater VALUES (1, NULL, NULL, 'Rare', 'Answer', FALSE, FALSE, FALSE), (2, NULL, NULL, 'Common', 'Answer', FALSE, FALSE, FALSE), (3, NULL, NULL, 'Unavailable', 'Answer', TRUE, FALSE, FALSE)",
+        "ALTER TABLE core_debater ADD COLUMN latest_season TEXT",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
