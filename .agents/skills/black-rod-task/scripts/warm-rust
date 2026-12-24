@@ -1,0 +1,46 @@
+#!/usr/bin/env bash
+# Usage: warm-rust [checkout]
+# Gives a checkout without rust/target the compiled dependencies, so its first build, test and
+# clippy runs compile only Black Rod. They are compiled once per Cargo.toml, Cargo.lock and
+# compiler, into the user's cache directory, and copied from there.
+set -euo pipefail
+
+root=${1:-$(git rev-parse --show-toplevel)}
+rust=$root/rust
+export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-1.94.0}
+[[ -f $rust/Cargo.lock && ! -e $rust/target && -z ${CARGO_TARGET_DIR:-} ]] || exit 0
+compiler=$(rustc -vV 2>/dev/null) || exit 0
+
+cache=${XDG_CACHE_HOME:-$HOME/.cache}/black-rod/rust-dependencies
+key=$({ cat "$rust/Cargo.toml" "$rust/Cargo.lock"; echo "$compiler"; } | git hash-object --stdin)
+shared=$cache/$key
+if [[ ! -e $shared/src/lib.rs ]]; then
+  echo "Compiling the Rust dependencies once for this Cargo.lock. This takes a few minutes."
+  mkdir -p "$shared/src"
+  # An empty crate with the same dependencies. It needs its own name: Cargo identifies a crate by
+  # its name and its place in the project, so it could take this one for a finished Black Rod.
+  for file in Cargo.toml Cargo.lock; do
+    sed 's/^name = "black-rod"$/name = "black-rod-dependencies"/' "$rust/$file" >"$shared/$file"
+    grep -q '^name = "black-rod-dependencies"$' "$shared/$file"
+  done
+  : >"$shared/src/lib.rs"
+fi
+
+# Cargo locks the directory, finishes an interrupted build and does nothing when it is complete.
+for step in "test --no-run" "clippy --all-targets"; do
+  # shellcheck disable=SC2086
+  cargo $step --quiet --locked --manifest-path "$shared/Cargo.toml" \
+    --target-dir "$shared/target"
+done
+
+# Copy-on-write where the file system supports it, so another checkout takes no extra space.
+copy=(cp -a --reflink=auto)
+[[ $(uname) == Darwin ]] && copy=(cp -cRp)
+trap 'rm -rf "$rust/target"' EXIT
+"${copy[@]}" "$shared/target" "$rust/target"
+trap - EXIT
+echo "Rust dependencies are ready in $rust/target."
+
+for old in "$cache"/*; do
+  [[ $old == "$shared" ]] || rm -rf "$old"
+done

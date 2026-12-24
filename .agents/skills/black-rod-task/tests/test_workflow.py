@@ -20,6 +20,21 @@ watch = importlib.util.module_from_spec(spec)
 loader.exec_module(watch)
 
 
+def rust_toolchain():
+    """The project's Rust version, or the stable one that GitHub's runners come with."""
+    for toolchain in ('1.94.0', 'stable'):
+        try:
+            subprocess.run(['cargo', f'+{toolchain}', 'clippy', '--version'], capture_output=True,
+                           check=True)
+        except (OSError, subprocess.CalledProcessError):
+            continue
+        return toolchain
+    return None
+
+
+RUST = os.environ.get('RUSTUP_TOOLCHAIN') or rust_toolchain()
+
+
 def snapshot(sha='abc', status='COMPLETED', conclusion='SUCCESS'):
     return {'headRefOid': sha, 'statusCheckRollup': [
         {'__typename': 'CheckRun', 'name': 'Tests', 'status': status,
@@ -309,20 +324,29 @@ class WorktreeTests(unittest.TestCase):
             ['git', '-C', str(directory), *args], text=True
         ).strip()
 
+    def checkout(self, base):
+        origin = base / 'origin.git'
+        checkout = base / 'black-rod'
+        self.git(base, 'init', '-q', '--bare', str(origin))
+        self.git(base, 'init', '-q', '-b', 'master', str(checkout))
+        self.git(checkout, 'config', 'user.name', 'Fixture')
+        self.git(checkout, 'config', 'user.email', 'fixture@example.test')
+        self.git(checkout, 'remote', 'add', 'origin', str(origin))
+        return checkout
+
+    def publish(self, checkout, files):
+        for name, content in files.items():
+            (checkout / name).parent.mkdir(exist_ok=True)
+            (checkout / name).write_text(content)
+        self.git(checkout, 'add', '.')
+        self.git(checkout, 'commit', '-qm', 'change')
+        self.git(checkout, 'push', '-q', 'origin', 'master')
+
     def test_worktree_leaves_unrelated_changes_alone(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
-            origin = base / 'origin.git'
-            checkout = base / 'black-rod'
-            self.git(base, 'init', '-q', '--bare', str(origin))
-            self.git(base, 'init', '-q', '-b', 'master', str(checkout))
-            self.git(checkout, 'config', 'user.name', 'Fixture')
-            self.git(checkout, 'config', 'user.email', 'fixture@example.test')
-            (checkout / 'tracked.txt').write_text('committed')
-            self.git(checkout, 'add', '.')
-            self.git(checkout, 'commit', '-qm', 'initial')
-            self.git(checkout, 'remote', 'add', 'origin', str(origin))
-            self.git(checkout, 'push', '-q', 'origin', 'master')
+            checkout = self.checkout(base)
+            self.publish(checkout, {'tracked.txt': 'committed'})
             (checkout / 'tracked.txt').write_text('uncommitted')
             (checkout / '.env').write_text('ENV=production\n')
 
@@ -333,6 +357,81 @@ class WorktreeTests(unittest.TestCase):
             self.assertEqual((checkout / 'tracked.txt').read_text(), 'uncommitted')
             self.assertEqual((task / 'tracked.txt').read_text(), 'committed')
             self.assertFalse((task / '.env').exists())
+
+    def test_worktrees_share_compiled_dependencies(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            checkout = self.checkout(base)
+            manifest = 'name = "black-rod"\n'
+            self.publish(checkout, {'.gitignore': 'target\n', 'rust/Cargo.toml': manifest,
+                                    'rust/Cargo.lock': manifest + 'one'})
+            tools = base / 'tools'
+            tools.mkdir()
+            # The stand-in Cargo compiles whatever its lockfile says, unless that is already built.
+            for name, script in {
+                'rustc': 'echo rustc',
+                'cargo': 'for target; do :; done\n'
+                         'lock=${target%/*}/Cargo.lock built=$target/debug/dependency\n'
+                         '[ -e "$built" ] && exit\n'
+                         'grep -q broken "$lock" && exit 1\n'
+                         'mkdir -p "$target/debug"; cp "$lock" "$built"\n'
+                         'echo compiled >> "$COMPILE_LOG"',
+            }.items():
+                (tools / name).write_text(f'#!/bin/sh\n{script}\n')
+                (tools / name).chmod(0o755)
+            log = base / 'compiled'
+            cache = base / 'cache'
+            environment = {**os.environ, 'PATH': f'{tools}:{os.environ["PATH"]}',
+                           'XDG_CACHE_HOME': str(cache), 'COMPILE_LOG': str(log)}
+            environment.pop('CARGO_TARGET_DIR', None)
+
+            def start(slug):
+                subprocess.run([SCRIPTS / 'start-task', slug], cwd=checkout, env=environment,
+                               capture_output=True, check=True)
+                return base / f'black-rod-{slug}/rust/target'
+
+            for slug in ('first', 'second'):
+                self.assertIn('one', (start(slug) / 'debug/dependency').read_text())
+            self.assertEqual(log.read_text().count('compiled'), 1)
+
+            self.publish(checkout, {'rust/Cargo.lock': manifest + 'two'})
+            self.assertIn('two', (start('third') / 'debug/dependency').read_text())
+            self.assertEqual(len(list(cache.glob('black-rod/rust-dependencies/*'))), 1)
+
+            self.publish(checkout, {'rust/Cargo.lock': manifest + 'broken'})
+            self.assertFalse(start('fourth').exists())
+
+    @unittest.skipUnless(RUST, 'needs Rust')
+    def test_every_worktree_runs_its_own_code(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            checkout = self.checkout(base)
+            package = '[package]\nname = "black-rod"\nversion = "0.1.0"\nedition = "2024"\n'
+            self.publish(checkout, {
+                '.gitignore': 'target\n', 'rust/Cargo.toml': package,
+                'rust/Cargo.lock': 'version = 4\n\n[[package]]\nname = "black-rod"\n'
+                                   'version = "0.1.0"\n',
+                'rust/src/lib.rs': 'pub const CHECKOUT: &str = "master";\n',
+                'rust/src/main.rs': 'fn main() { println!("{}", black_rod::CHECKOUT); }\n'})
+            environment = {**os.environ, 'RUSTUP_TOOLCHAIN': RUST,
+                           'XDG_CACHE_HOME': str(base / 'cache')}
+            environment.pop('CARGO_TARGET_DIR', None)
+            slugs = ('first', 'second')
+            for slug in slugs:
+                subprocess.run([SCRIPTS / 'start-task', slug], cwd=checkout, env=environment,
+                               capture_output=True, check=True)
+                task = base / f'black-rod-{slug}/rust'
+                self.assertTrue((task / 'target').is_dir())
+                (task / 'src/lib.rs').write_text(f'pub const CHECKOUT: &str = "{slug}";\n')
+                # Cargo recompiles files that are newer than its last build. These look older
+                # than every build, so another crate's output would pass for this one's.
+                for source in (task / 'src').iterdir():
+                    os.utime(source, (1, 1))
+            for slug in (*slugs, *slugs):
+                output = subprocess.check_output(
+                    ['cargo', 'run', '--quiet', '--locked'], text=True,
+                    cwd=base / f'black-rod-{slug}/rust', env=environment)
+                self.assertEqual(output.strip(), slug)
 
 
 if __name__ == '__main__':
