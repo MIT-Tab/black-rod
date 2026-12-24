@@ -48,6 +48,20 @@ export default function initLeaderboard(board) {
     });
   }
 
+  // Older WebKit stretches an absolute link inside a row over the entire table.
+  // Keep the date a native link and forward taps from the rest of its row.
+  board.querySelectorAll(".personal-rankings tbody th a").forEach((link) => {
+    const row = link.closest("tr");
+    row.classList.add("personal-board-link");
+    row.addEventListener("click", (event) => {
+      if (event.defaultPrevented || event.target.closest("a, button")) return;
+      if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)
+        return;
+      if (window.getSelection()?.type === "Range") return;
+      link.click();
+    });
+  });
+
   // The selected period already names the table. Keep its caption for screen readers.
   board
     .querySelectorAll("caption[id]:not(#leaders-all-time)")
