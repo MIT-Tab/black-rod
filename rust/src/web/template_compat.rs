@@ -26,7 +26,7 @@ fn adapt_debater_profile(template: &str) -> String {
         .replace("tournament.tournament.date|date:'M j'", "tournament.tournament.date|short_date")
         .replace("{{ tournament.team|partner_display:object }}", r#"{% if tournament.partner %}<a href="{{ tournament.partner.url }}">{{ tournament.partner.name }}</a>{% if tournament.partner.school %} (<a href="{{ tournament.partner.school.url }}">{{ tournament.partner.school.name }}</a>){% endif %}{% else %}NO PARTNER{% endif %}"#)
         .replace("award.get_type_of_place_display", "award.type")
-        .replace("award.place|place_as_round_filter:award.ghost_points", "award.place|award_place(award.ghost_points)")
+        .replace("award.place|place_as_round_filter:award.ghost_points", "award.place|award_place(award.ghost_points, tournament.tournament.season)")
         .replace("{{ award.team }}", "{{ award.team.name }}")
 }
 
@@ -858,7 +858,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         .replace("round.round|opponent_side:team", "round.opponent_side")
         .replace("round.round|opponent:team", "round.opponent.name")
         .replace("round.round|wl:team", "round.result")
-        .replace("result.place|place_as_round_filter:result.ghost_points", "result.place|award_place(result.ghost_points)")
+        .replace("result.place|place_as_round_filter:result.ghost_points", "result.place|award_place(result.ghost_points, object.season)")
         .replace("{{ result.team }}", "{{ result.team.name }}")
         .replace("{{ result.team.debaters_display|safe }}", r#"{% for debater in result.team.debaters %}<a href="{{ debater.url }}">{{ debater.name }}</a>{% if not loop.last %} and {% endif %}{% endfor %}"#)
         .replace("video.get_round_display", "video.round")
@@ -885,7 +885,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         .replace("round.round|opponent:object", "round.opponent.name")
         .replace("round.round|wl:object", "round.result")
         .replace("stat.debater_role|upper", "stat.role")
-        .replace("result.result.place|place_as_round_filter:result.result.ghost_points", "result.result.place|award_place(result.result.ghost_points)")
+        .replace("result.result.place|place_as_round_filter:result.result.ghost_points", "result.result.place|award_place(result.result.ghost_points, result.result.tournament.season)")
         .replace("{{ result.result.place|place_as_round_filter }}", "")
         .replace("result.result.get_type_of_place_display", "result.result.type")
         .replace("{{ object.host }}", "")

@@ -20,7 +20,7 @@ use crate::{
     schedule::{TOURNAMENT_COLUMNS, Tournament, proxy_url, season_display},
     schools::{DEBATER_COLUMNS, School, region_label, region_list},
     session::{self, User},
-    standings::place_display,
+    standings::{place_display, tournament_place},
     team_profile::{Card, SCHOOL_COLUMNS, ScoreColumns, cards, read_transaction, school},
     tournament_profile::videos,
 };
@@ -763,7 +763,7 @@ async fn summaries(
                 id: award.id,
                 place: award.place,
                 place_display: if award.place > 0 {
-                    place_display(award.place)
+                    tournament_place(award.place, &tournament.season)
                 } else {
                     String::new()
                 },

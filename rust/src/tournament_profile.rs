@@ -16,7 +16,7 @@ use crate::{
     schedule::{TOURNAMENT_COLUMNS, Tournament, proxy_url},
     schools::{DEBATER_COLUMNS, Debater},
     session::{self, User},
-    standings::place_display,
+    standings::tournament_place,
     team_profile::{
         SCHOOL_COLUMNS, Team, cards, members, read_transaction, school, tournament_card,
     },
@@ -267,7 +267,7 @@ async fn team_awards(
         );
         let result = json!({
             "id": row.try_get::<i64, _>("id")?, "place": place,
-            "place_display": place_display(place),
+            "place_display": tournament_place(place, &tournament.season),
             "type": division_label(division), "type_code": division,
             "ghost_points": row.try_get::<i64, _>("ghost")? != 0,
             "team": team, "tournament": tournament,

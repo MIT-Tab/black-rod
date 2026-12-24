@@ -343,6 +343,65 @@ async fn early_seasons_show_fall_or_spring_instead_of_a_day() {
 }
 
 #[tokio::test]
+async fn early_seasons_show_a_rank_instead_of_a_round() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Archive College").await;
+    for (index, (season, date, shown, hidden)) in [
+        ("1992", "1993-03-12", "7th", "Quarter-Finalist"),
+        ("1996", "1997-03-12", "Quarter-Finalist", "7th"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let event = tournament(&pool, &format!("Open {season}"), campus).await;
+        sqlx::query("UPDATE core_tournament SET season=$1,date=$2 WHERE id=$3")
+            .bind(season)
+            .bind(date)
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let members = [
+            profile(&pool, &format!("First {index}"), campus, Some(season)).await,
+            profile(&pool, &format!("Second {index}"), campus, Some(season)).await,
+        ];
+        let team = pair(&pool, &format!("Archive {index}"), members).await;
+        sqlx::query(
+            "INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+             VALUES ($1,$2,1,7,FALSE,TRUE)",
+        )
+        .bind(team)
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let app = support::router(pool.clone());
+        for path in [
+            format!("/core/tournaments/{event}"),
+            format!("/core/teams/{team}"),
+            format!("/core/debaters/{}", members[0]),
+        ] {
+            let body = page(&app, &path).await;
+            assert!(body.contains(&format!(">{shown}</td>")), "{path}");
+            assert!(!body.contains(&format!(">{hidden}</td>")), "{path}");
+        }
+        for path in [
+            format!("/api/tournaments/{event}/detail/"),
+            format!("/api/teams/{team}/detail/"),
+            format!("/api/debaters/{}/detail/", members[0]),
+        ] {
+            let body = api(&app, &path).await.to_string();
+            assert!(
+                body.contains(&format!(r#""place_display":"{shown}""#)),
+                "{path}"
+            );
+            assert!(!body.contains(hidden), "{path}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_school_list_for_other_software_leaves_out_recovered_schools() {
     let (_directory, pool) = support::empty_sqlite().await;
     let current = school(&pool, "Current College").await;

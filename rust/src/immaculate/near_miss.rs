@@ -4,6 +4,7 @@ use super::catalog::{
     NOVICE_SPEAKER, RECENT_TOP_SPEAKER, TOP_SPEAKER_TEAM_FINALS, TOP_SPEAKER_TEAM_ROUND,
     TOURNAMENT_WIN,
 };
+use crate::standings::ordinal;
 
 const RANKS: &[&str] = &[
     "host",
@@ -44,17 +45,6 @@ pub(super) fn threshold(key: &str) -> Option<(&str, i64)> {
     } else {
         None
     }
-}
-
-fn ordinal(value: i64) -> String {
-    let suffix = match (value % 100, value % 10) {
-        (11..=13, _) => "th",
-        (_, 1) => "st",
-        (_, 2) => "nd",
-        (_, 3) => "rd",
-        _ => "th",
-    };
-    format!("{value}{suffix}")
 }
 
 pub(super) fn explain(
