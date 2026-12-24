@@ -2,6 +2,7 @@
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
+preview=$(cd "$(dirname "$0")" && pwd)/preview
 state="$root/tmp/black-rod-task"
 port="${BR_PORT:-8000}"
 
@@ -35,8 +36,24 @@ PY
   exit
 fi
 
-if [[ $# != 0 || ! $port =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
-  echo "Usage: [BR_PORT=8000] preview [seed-user]" >&2
+if [[ ${1:-} == stop && $# == 1 ]]; then
+  pid=$(cat "$state/preview.pid" 2>/dev/null || true)
+  # The preview leads a process group with its server and webpack. After a restart of the
+  # computer the number can belong to something else.
+  if [[ -n $pid && $(ps -o command= -p "$pid") == *dev-server* ]]; then
+    kill -- "-$pid"
+    for _ in {1..50}; do
+      kill -0 -- "-$pid" 2>/dev/null || break
+      sleep 0.1
+    done
+    kill -KILL -- "-$pid" 2>/dev/null || true
+  fi
+  rm -f "$state/preview.pid"
+  exit
+fi
+
+if [[ ( $# != 0 && $* != --detach ) || ! $port =~ ^[0-9]{1,5}$ ]] || (( 10#$port < 1 || 10#$port > 65535 )); then
+  echo "Usage: [BR_PORT=8000] preview [--detach | stop | seed-user]" >&2
   exit 2
 fi
 
@@ -47,6 +64,39 @@ fi
 
 cd "$root"
 printf 'Fixture preview: http://127.0.0.1:%s\n' "$port"
+if [[ ${1:-} == --detach ]]; then
+  "$preview" stop
+  mkdir -p "$state"
+  exec python3 - "$preview" "$state" "$port" <<'PY'
+import socket
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+program, state, port = sys.argv[1], Path(sys.argv[2]), int(sys.argv[3])
+log = state / "preview.log"
+
+
+def listening():
+    with socket.socket() as probe:
+        return probe.connect_ex(("127.0.0.1", port)) == 0
+
+
+if listening():
+    sys.exit(f"Port {port} is in use. Set BR_PORT to a free port.")
+with log.open("w") as output:
+    preview = subprocess.Popen([program], stdin=subprocess.DEVNULL, stdout=output,
+                               stderr=output, start_new_session=True)
+(state / "preview.pid").write_text(str(preview.pid))
+while not listening():
+    if preview.poll() is not None:
+        print(*log.read_text(errors="replace").splitlines()[-30:], sep="\n", file=sys.stderr)
+        sys.exit(f"The preview could not start. Full log: {log}")
+    time.sleep(0.2)
+print(f"Ready. Log: {log}")
+PY
+fi
 exec env -i PATH="$PATH" HOME="$HOME" \
   "RUSTUP_HOME=${RUSTUP_HOME:-$HOME/.rustup}" "CARGO_HOME=${CARGO_HOME:-$HOME/.cargo}" \
   "CARGO_TARGET_DIR=${CARGO_TARGET_DIR:-$root/rust/target}" \

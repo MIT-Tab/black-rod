@@ -21,7 +21,7 @@ Use the checks in [pr-checks.yml](../../../.github/workflows/pr-checks.yml) and 
 
 ## Capture visible UI changes
 
-Run `"$S/preview"` in a terminal to launch the Rust development server and webpack on loopback with a private fixture database under the worktree's `tmp/`. Set `BR_PORT` to pick a different port. Keep the server running while capturing and stop it when finished. For authenticated pages, run `"$S/preview" seed-user` after startup to enable the local `tab` fixture login.
+Run `"$S/preview" --detach` to launch the Rust development server and webpack on loopback with a private fixture database under the worktree's `tmp/`. It returns when the site is ready, or prints why it isn't. Run it again after changing Rust code. Set `BR_PORT` to pick a different port. Run `"$S/preview" stop` when finished. For authenticated pages, run `"$S/preview" seed-user` after startup to enable the local `tab` fixture login.
 
 Capture the changed state on desktop and mobile using your available browser tool. The screenshot helper uses Selenium in a separate environment and can sign in, click selectors, wait for a state, and capture an element or the full page.
 
