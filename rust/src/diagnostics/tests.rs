@@ -36,3 +36,14 @@ async fn server_reports_distinguish_causes_without_database_values() {
             .contains("private fixture value")
     );
 }
+
+#[tokio::test]
+async fn detached_work_reports_its_cause_to_the_request() {
+    let (result, cause) = with_cause(detached(async {
+        remember_database(&sqlx::Error::PoolTimedOut);
+        7
+    }))
+    .await;
+    assert_eq!(result.unwrap(), 7);
+    assert_eq!(cause.unwrap().ty, "DatabasePoolTimeout");
+}

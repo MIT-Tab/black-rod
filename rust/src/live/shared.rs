@@ -1,11 +1,13 @@
-use std::sync::Arc;
+use std::{sync::Arc, time::Instant};
 
 use serde_pickle::{HashableValue, Value as Pickle};
+use tokio::sync::OwnedMutexGuard;
 
 use super::{FRESH, Live, Payload, STALE};
 use crate::{
     ApiError, AppState,
     cache::{Memcached, python_value},
+    diagnostics,
 };
 
 const LOCK_SECONDS: u32 = 60;
@@ -44,6 +46,7 @@ fn serialize(payload: &Payload) -> Result<Vec<u8>, serde_pickle::Error> {
                     .collect(),
             ),
         ),
+        ("built_at", Pickle::I64(payload.built_at as i64)),
     ];
     let value = Pickle::Dict(
         fields
@@ -106,53 +109,103 @@ pub(super) async fn active(
         return found.active_sources.clone();
     }
     let stale = load(cache, &format!("{key}:stale")).await;
+    refresh_in_background(live, state, season, cache, key);
+    stale.map_or_else(Vec::new, |payload| payload.active_sources.clone())
+}
+
+fn refresh_in_background(
+    live: &Arc<Live>,
+    state: &AppState,
+    season: i32,
+    cache: &Memcached,
+    key: String,
+) {
     if let Ok(guard) = live.refreshing.clone().try_lock_owned() {
         let live = live.clone();
         let state = state.clone();
         let cache = cache.clone();
         tokio::spawn(async move {
             let _guard = guard;
-            if cache
-                .write_raw(&format!("{key}:lock"), 2, b"1", LOCK_SECONDS, false)
-                .await
-            {
+            if lock(&cache, &key).await {
                 let _ = refresh(&live, &state, season, &cache, &key, true).await;
             }
         });
     }
-    stale.map_or_else(Vec::new, |payload| payload.active_sources.clone())
+}
+
+async fn lock(cache: &Memcached, key: &str) -> bool {
+    cache
+        .write_raw(&format!("{key}:lock"), 2, b"1", LOCK_SECONDS, false)
+        .await
 }
 
 pub(super) async fn data(
-    live: &Live,
+    live: &Arc<Live>,
     state: &AppState,
     season: i32,
     cache: &Memcached,
 ) -> Result<Arc<Payload>, ApiError> {
+    let arrived = Instant::now();
     let Some(key) = active_key(cache, season).await else {
-        let _guard = live.refreshing.lock().await;
-        return live.rebuild(state, season).await;
+        return unshared(live, state, season, arrived).await;
     };
     if let Some(found) = load(cache, &key).await {
         return Ok(found);
     }
-    let stale = load(cache, &format!("{key}:stale")).await;
-    if live.refreshing.try_lock().is_err()
-        && let Some(stale) = stale.as_ref()
+    if let Some(stale) = load(cache, &format!("{key}:stale")).await
+        && stale.is_recent()
     {
-        return Ok(stale.clone());
+        refresh_in_background(live, state, season, cache, key);
+        return Ok(stale);
     }
-    let _guard = live.refreshing.lock().await;
+    let guard = live.refreshing.clone().lock_owned().await;
     if let Some(found) = load(cache, &key).await {
         return Ok(found);
     }
-    let locked = cache
-        .write_raw(&format!("{key}:lock"), 2, b"1", LOCK_SECONDS, false)
-        .await;
-    if !locked && let Some(stale) = stale {
-        return Ok(stale);
+    // Finish and release the shared lock even if this visitor leaves.
+    let work = finish_refresh(
+        live.clone(),
+        state.clone(),
+        season,
+        cache.clone(),
+        key,
+        guard,
+    );
+    diagnostics::detached(work)
+        .await
+        .unwrap_or(Err(ApiError::Database))
+}
+
+async fn finish_refresh(
+    live: Arc<Live>,
+    state: AppState,
+    season: i32,
+    cache: Memcached,
+    key: String,
+    _guard: OwnedMutexGuard<()>,
+) -> Result<Arc<Payload>, ApiError> {
+    let locked = lock(&cache, &key).await;
+    refresh(&live, &state, season, &cache, &key, locked).await
+}
+
+// Without memcached no process can see another's invalidations. Visitors only
+// share a rebuild that started after they arrived, which is as new as their own.
+async fn unshared(
+    live: &Live,
+    state: &AppState,
+    season: i32,
+    arrived: Instant,
+) -> Result<Arc<Payload>, ApiError> {
+    let mut latest = live.unshared.lock().await;
+    if let Some((started, payload)) = latest.as_ref()
+        && *started >= arrived
+    {
+        return Ok(payload.clone());
     }
-    refresh(live, state, season, cache, &key, locked).await
+    let started = Instant::now();
+    let payload = live.rebuild(state, season).await?;
+    *latest = Some((started, payload.clone()));
+    Ok(payload)
 }
 
 pub(super) async fn invalidate(cache: &Memcached, season: i32) {

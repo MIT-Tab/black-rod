@@ -16,6 +16,20 @@ pub(crate) async fn with_cause<T>(request: impl Future<Output = T>) -> (T, Optio
         .await
 }
 
+/// Runs work that outlives its caller, passing any recorded cause back to it.
+pub(crate) async fn detached<T: Send + 'static>(
+    work: impl Future<Output = T> + Send + 'static,
+) -> Result<T, tokio::task::JoinError> {
+    let (result, found) = tokio::spawn(with_cause(work)).await?;
+    let _ = CAUSE.try_with(|cause| {
+        let mut cause = cause.borrow_mut();
+        if cause.is_none() {
+            *cause = found;
+        }
+    });
+    Ok(result)
+}
+
 fn remember(kind: &str, detail: Option<String>) {
     // Capture classifications and the original call stack without values from a
     // database row, HTTP body, or template context.

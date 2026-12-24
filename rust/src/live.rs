@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     sync::{Arc, RwLock},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use axum::{
@@ -15,11 +15,15 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sqlx::{AnyPool, AssertSqlSafe, Row, any::AnyRow};
-use tokio::{sync::Mutex, task::JoinSet, time::timeout};
+use tokio::{
+    sync::{Mutex, OwnedMutexGuard},
+    task::JoinSet,
+    time::timeout,
+};
 use url::Url;
 
 use crate::{
-    ApiError, AppState,
+    ApiError, AppState, diagnostics,
     points::{speaker_points_for_size, team_points_for_size},
     schedule::qualification_label,
     session,
@@ -28,7 +32,13 @@ use crate::{
 };
 
 const FRESH: Duration = Duration::from_secs(300);
+// The page does not state its age or reload itself, so a visitor may see results
+// at most one refresh period late. Older copies wait for a refresh.
+const RECENT: Duration = Duration::from_secs(600);
+// The homepage only needs to know whether tournaments were live.
 const STALE: Duration = Duration::from_secs(86_400);
+// Below the shared lock's lifetime, so a stuck refresh always gives way to the next.
+const REFRESH_BUDGET: Duration = Duration::from_secs(45);
 const FETCH_BUDGET: Duration = Duration::from_secs(15);
 const SOURCE_TIMEOUT: Duration = Duration::from_secs(8);
 const MARKER_LIMITS: [usize; 3] = [5, 6, 5];
@@ -48,6 +58,8 @@ pub struct Live {
     client: Client,
     last: RwLock<LocalSnapshot>,
     refreshing: Arc<Mutex<()>>,
+    // The latest rebuild made while memcached was unavailable, with its start time.
+    unshared: Mutex<Option<(Instant, Arc<Payload>)>>,
 }
 
 impl Live {
@@ -60,6 +72,7 @@ impl Live {
                 .build()?,
             last: RwLock::default(),
             refreshing: Arc::default(),
+            unshared: Mutex::default(),
         })
     }
 
@@ -74,6 +87,16 @@ impl Live {
     }
 
     async fn rebuild(&self, state: &AppState, season: i32) -> Result<Arc<Payload>, ApiError> {
+        timeout(REFRESH_BUDGET, self.build(state, season))
+            .await
+            .unwrap_or_else(|_| {
+                eprintln!("Live standings refresh timed out");
+                Err(ApiError::Database)
+            })
+    }
+
+    async fn build(&self, state: &AppState, season: i32) -> Result<Arc<Payload>, ApiError> {
+        let built_at = unix_seconds();
         let generation = self.last.read().ok().map(|snapshot| snapshot.generation);
         let pool = &state.pool;
         let mut boards = base_boards(pool, season).await?;
@@ -100,6 +123,7 @@ impl Live {
             boards: json!({"toty": finalize(toty, 5), "soty": finalize(soty, 6),
                           "noty": finalize(noty, 5), "coty": coty.finalize()}),
             active_sources: names.into_iter().collect(),
+            built_at,
         });
         if state.memcached.is_none()
             && let Ok(mut last) = self.last.write()
@@ -121,36 +145,48 @@ impl Live {
         if let Some(payload) = self.last(FRESH) {
             return payload.active_sources.clone();
         }
-        if let Ok(guard) = self.refreshing.clone().try_lock_owned() {
-            let live = self.clone();
-            let state = state.clone();
-            tokio::spawn(async move {
-                let _guard = guard;
-                let _ = live.rebuild(&state, season).await;
-            });
-        }
+        self.refresh_in_background(state, season);
         self.last(STALE)
             .map(|payload| payload.active_sources.clone())
             .unwrap_or_default()
     }
 
-    async fn page_data(&self, state: &AppState, season: i32) -> Result<Arc<Payload>, ApiError> {
+    fn refresh_in_background(self: &Arc<Self>, state: &AppState, season: i32) {
+        if let Ok(guard) = self.refreshing.clone().try_lock_owned() {
+            tokio::spawn(self.clone().refresh(state.clone(), season, guard));
+        }
+    }
+
+    async fn refresh(
+        self: Arc<Self>,
+        state: AppState,
+        season: i32,
+        _guard: OwnedMutexGuard<()>,
+    ) -> Result<Arc<Payload>, ApiError> {
+        self.rebuild(&state, season).await
+    }
+
+    async fn page_data(
+        self: &Arc<Self>,
+        state: &AppState,
+        season: i32,
+    ) -> Result<Arc<Payload>, ApiError> {
         if let Some(cache) = &state.memcached {
             return shared::data(self, state, season, cache).await;
         }
         if let Some(payload) = self.last(FRESH) {
             return Ok(payload);
         }
-        if let Ok(_guard) = self.refreshing.try_lock() {
-            return self.rebuild(state, season).await;
-        }
-        if let Some(payload) = self.last(STALE) {
+        if let Some(payload) = self.last(RECENT) {
+            self.refresh_in_background(state, season);
             return Ok(payload);
         }
-        let _guard = self.refreshing.lock().await;
+        let guard = self.refreshing.clone().lock_owned().await;
         match self.last(FRESH) {
             Some(payload) => Ok(payload),
-            None => self.rebuild(state, season).await,
+            None => diagnostics::detached(self.clone().refresh(state.clone(), season, guard))
+                .await
+                .unwrap_or(Err(ApiError::Database)),
         }
     }
 
@@ -282,6 +318,21 @@ struct Payload {
     season: String,
     boards: Value,
     active_sources: Vec<String>,
+    // Unix seconds before any data was read. Copies from older releases have none.
+    #[serde(default)]
+    built_at: u64,
+}
+
+impl Payload {
+    fn is_recent(&self) -> bool {
+        unix_seconds().saturating_sub(self.built_at) < RECENT.as_secs()
+    }
+}
+
+fn unix_seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs())
 }
 
 #[derive(Clone, Serialize)]
