@@ -150,11 +150,15 @@ impl Room {
         }
     }
 
-    fn summary(&self, player: &Player, now: i64) -> Value {
+    fn elapsed(&self, player: &Player, now: i64) -> i64 {
         let end = player
             .locked
             .unwrap_or_else(|| self.ends.unwrap_or(now).min(now));
-        let elapsed = (end - self.starts.unwrap_or(end)).max(0);
+        (end - self.starts.unwrap_or(end)).max(0)
+    }
+
+    fn summary(&self, player: &Player, now: i64) -> Value {
+        let elapsed = self.elapsed(player, now);
         let penalty = self.rules.penalty(elapsed);
         // A locked score already includes its final time penalty.
         let score = player.score - if player.locked.is_none() { penalty } else { 0 };
@@ -399,17 +403,20 @@ async fn room_data(pool: &AnyPool, room: &Room, user: i64) -> Result<Value, ApiE
     if phase == "countdown" {
         return Ok(data);
     }
-    let Some((board, guesses)) = store::play(pool, &room.code, room.round, user).await? else {
+    let Some((board, mut guesses)) = store::play(pool, &room.code, room.round, user).await? else {
         return Err(ApiError::Serialization);
     };
     if !clues_visible(pool, &board).await? {
         data["unavailable"] = json!(true);
         return Ok(data);
     }
+    let finished = phase == "finished";
+    if finished {
+        super::refresh_names(pool, &board, &mut guesses).await?;
+    }
     if let Value::Object(grid) = scoring::grid(&board, &guesses, true) {
         data.as_object_mut().unwrap().extend(grid);
     }
-    let finished = phase == "finished";
     if finished || room.round > 1 {
         data["history"] = store::history(pool, room, user, now).await?;
     }
@@ -418,7 +425,8 @@ async fn room_data(pool: &AnyPool, room: &Room, user: i64) -> Result<Value, ApiE
     data["own_board"] = json!(true);
     if finished {
         let other = room.opponent_id(user).ok_or(ApiError::Serialization)?;
-        let other_guesses = store::opponent_guesses(pool, room, other).await?;
+        let mut other_guesses = store::opponent_guesses(pool, room, other).await?;
+        super::refresh_names(pool, &board, &mut other_guesses).await?;
         data["opponent_rows"] = scoring::grid(&board, &other_guesses, true)["rows"].take();
         data["outcome"] = data["history"]["results"][0]["outcome"].clone();
     }
@@ -431,17 +439,20 @@ pub(super) async fn review(
     user: i64,
     board_id: u128,
     day: NaiveDate,
-) -> Result<Option<(Board, Vec<Guess>)>, ApiError> {
+) -> Result<Option<(Board, Vec<Guess>, i64)>, ApiError> {
     let code = field(fields, "room");
     let Some(room) = store::load(pool, code, user).await? else {
         return Ok(None);
     };
-    if !room.participant(user) || room.phase(now_ms()) != "finished" {
+    let now = now_ms();
+    if !room.participant(user) || room.phase(now) != "finished" {
         return Ok(None);
     }
+    let penalty = room.rules.penalty(room.elapsed(&room.me, now));
     Ok(store::play(pool, code, room.round, user)
         .await?
-        .filter(|(board, _)| board.id == board_id && board.date == day))
+        .filter(|(board, _)| board.id == board_id && board.date == day)
+        .map(|(board, guesses)| (board, guesses, penalty)))
 }
 
 pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Vec<Value>, ApiError> {

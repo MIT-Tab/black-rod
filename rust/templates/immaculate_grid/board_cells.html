@@ -1,3 +1,6 @@
+{% if finished and (own_board or not read_only) %}
+    {% include "immaculate_grid/coach.html" %}
+{% endif %}
 <table class="immaculate-board" aria-label="{% if duel %}{% if own_board %}Your{% else %}Opponent’s{% endif %} 1v1 grid{% elif infinite %}Immaculate Grid practice board{% else %}Immaculate Grid for {{ day|date:'F j' }}{% endif %}">
     <thead>
         <tr>
@@ -18,7 +21,7 @@
                         {% elif cell.answer or read_only %}
                             <button type="button"
                                     class="immaculate-square {% if cell.answer and cell.answer.score == 0 %}immaculate-given-up{% elif cell.answer %}immaculate-correct immaculate-rarity-{{ cell.answer.tier.key }}{% else %}immaculate-open{% endif %}"
-                                    data-review-cell="{{ cell.index }}"
+                                    {% if finished %}data-coach-open="{{ cell.index }}"{% else %}data-review-cell="{{ cell.index }}"{% endif %}
                                     disabled
                                     aria-label="Review {{ row.label }} and {{ cell.column }}{% if cell.answer %}, {{ cell.answer.name }}, {{ cell.answer.score }} points{% endif %}, {{ cell.miss_count }} incorrect guesses">
                                 {% include "immaculate_grid/square_content.html" %}

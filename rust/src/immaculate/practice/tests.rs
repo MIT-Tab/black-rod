@@ -232,6 +232,20 @@ async fn exercise_practice_completion(give_up: bool) {
         .await
     };
     assert_eq!(review().await.status(), StatusCode::FORBIDDEN);
+    let coach = async |saved: bool| {
+        let url = format!(
+            "/immaculate-grid/answers/?mode=infinite&view=coach&day={date}&board={id}&saved={}",
+            u8::from(saved)
+        );
+        super::super::answers(
+            State(state.clone()),
+            OriginalUri(url.parse().unwrap()),
+            headers.clone(),
+        )
+        .await
+    };
+    assert_eq!(coach(false).await.status(), StatusCode::FORBIDDEN);
+    assert_eq!(coach(true).await.status(), StatusCode::NOT_FOUND);
     for cell in 0..CELLS {
         let action = if give_up {
             "give_up=1".to_owned()
@@ -264,6 +278,31 @@ async fn exercise_practice_completion(give_up: bool) {
     }
     assert_eq!(saved.guesses[0].name, "Practice 0");
     assert_eq!(review().await.status(), StatusCode::OK);
+    for archived in [false, true] {
+        let response = coach(archived).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let bytes = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        let report: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(report["maximum"], 900);
+        assert_eq!(report["score"], expected_score);
+        assert_eq!(report["cells"][0]["swap"].is_object(), give_up);
+        assert!(report["peers"].is_null());
+    }
+    assert!(saved_play(&pool, id, 2).await.unwrap().is_none());
+    let owner_page = result(
+        State(state.clone()),
+        Path(format!("{id:032x}")),
+        OriginalUri("/immaculate-grid/infinite/results/test/".parse().unwrap()),
+        headers.clone(),
+    )
+    .await;
+    let bytes = axum::body::to_bytes(owner_page.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    let html = std::str::from_utf8(&bytes).unwrap();
+    assert!(html.contains("data-coach-open") && html.contains("mode=infinite&amp;saved=1"));
     let daily_summary = super::super::rankings(&pool, date, 1, true).await.unwrap();
     assert!(daily_summary.all_time.is_empty());
     for scores in [
@@ -446,4 +485,5 @@ async fn completed_games_survive_sessions_and_share_only_public_results() {
     assert!(!html.contains("Private player"));
     assert!(!html.contains("Private incorrect guess"));
     assert!(!html.contains("data-review-cell"));
+    assert!(!html.contains("data-coach-open"));
 }

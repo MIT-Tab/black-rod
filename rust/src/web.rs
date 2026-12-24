@@ -579,6 +579,10 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/immaculate_grid/board_cells.html"),
     ),
     (
+        "immaculate_grid/coach.html",
+        include_str!("../templates/immaculate_grid/coach.html"),
+    ),
+    (
         "resources/detail.html",
         include_str!("../templates/resources/detail.html"),
     ),

@@ -1,4 +1,5 @@
 mod catalog;
+mod coach;
 pub(crate) mod duel;
 mod generate;
 mod near_miss;
@@ -529,7 +530,7 @@ async fn daily_data(
     day: NaiveDate,
     user: i64,
 ) -> Result<Option<Value>, ApiError> {
-    let (board, guesses) = match stored_daily_view(&state.pool, day, user).await? {
+    let (board, mut guesses) = match stored_daily_view(&state.pool, day, user).await? {
         Some(view) => view,
         None => {
             let Some(board) = generate_daily(state, day).await? else {
@@ -540,6 +541,9 @@ async fn daily_data(
         }
     };
     let ranks = rankings(&state.pool, day, user, false).await?;
+    if breakdown(&guesses).finished {
+        refresh_names(&state.pool, &board, &mut guesses).await?;
+    }
     let mut result = scoring::grid(&board, &guesses, false);
     result["today_leaders"] = json!(ranks.today.into_iter().take(3).collect::<Vec<_>>());
     result["week_leaders"] = json!(ranks.week.into_iter().take(3).collect::<Vec<_>>());
@@ -760,7 +764,7 @@ async fn player_board_on(
         Ok(None) => return StatusCode::NOT_FOUND.into_response(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
-    let Ok(play) = serde_json::from_str::<Vec<Guess>>(row.get("guesses")) else {
+    let Ok(mut play) = serde_json::from_str::<Vec<Guess>>(row.get("guesses")) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     if play.is_empty() {
@@ -775,6 +779,9 @@ async fn player_board_on(
     let Ok(player) = row.try_get::<i64, _>("id") else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
+    if refresh_names(&state.pool, &board, &mut play).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
     let mut data = scoring::grid(&board, &play, false);
     let Ok(name) = player_name(&row, player) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
@@ -891,10 +898,10 @@ async fn pick_guess(
         {
             return Ok(Err(issue));
         }
-        let choice = answer_profiles(pool, board, cell)
+        let choice = answer_profiles(pool, board, Some(cell))
             .await?
             .into_iter()
-            .min_by_key(|profile| (profile.score, profile.id));
+            .min_by_key(|profile| (board.answers[cell][&profile.person], profile.id));
         return Ok(choice
             .map(|profile| Guess {
                 cell,
@@ -1115,22 +1122,50 @@ struct AnswerProfile {
     current_identity: String,
     name: String,
     school: String,
-    score: i64,
 }
 
 async fn answer_profiles(
     pool: &AnyPool,
     board: &Board,
-    cell: usize,
+    cell: Option<usize>,
 ) -> Result<Vec<AnswerProfile>, ApiError> {
-    let scores = &board.answers[cell];
-    let mut ids: Vec<_> = board
+    let ids = board
         .aliases
         .iter()
-        .filter(|(_, person)| scores.contains_key(*person))
+        .filter(|(_, person)| cell.is_none_or(|index| board.answers[index].contains_key(*person)))
         .map(|(id, _)| *id)
         .collect();
+    profiles_by_id(pool, board, ids).await
+}
+
+// A saved score belongs to the published identity, but its label follows the
+// latest linked profile. Resolve names only for display, never rewrite a play.
+async fn refresh_names(
+    pool: &AnyPool,
+    board: &Board,
+    guesses: &mut [Guess],
+) -> Result<(), ApiError> {
+    let ids = guesses.iter().filter_map(|g| g.debater_id).collect();
+    let names: BTreeMap<_, _> = profiles_by_id(pool, board, ids)
+        .await?
+        .into_iter()
+        .map(|p| (p.id, p.name))
+        .collect();
+    for guess in guesses {
+        if let Some(name) = guess.debater_id.and_then(|id| names.get(&id)) {
+            guess.name.clone_from(name);
+        }
+    }
+    Ok(())
+}
+
+async fn profiles_by_id(
+    pool: &AnyPool,
+    board: &Board,
+    mut ids: Vec<i64>,
+) -> Result<Vec<AnswerProfile>, ApiError> {
     ids.sort_unstable();
+    ids.dedup();
     let mut profiles = Vec::new();
     for ids in ids.chunks(200) {
         let params = (1..=ids.len())
@@ -1138,19 +1173,23 @@ async fn answer_profiles(
             .collect::<Vec<_>>()
             .join(", ");
         let mut query = sqlx::query(AssertSqlSafe(format!(
-            "{PERSON} AND d.id IN ({params}) ORDER BY d.id"
+            "SELECT p.id, p.alias_group, p.school,
+                COALESCE((SELECT TRIM(l.first_name || ' ' || l.last_name)
+                    FROM core_debater l WHERE l.alias_group_id = p.alias_group
+                    AND NOT l.temporary AND NOT l.synthetic
+                    ORDER BY COALESCE(l.latest_season, '') DESC, l.id DESC LIMIT 1), p.name) AS name
+             FROM ({PERSON} AND d.id IN ({params})) p ORDER BY p.id"
         )));
         for id in ids {
             query = query.bind(*id);
         }
         for row in query.fetch_all(pool).await? {
             let id: i64 = row.try_get("id")?;
-            let person = board.aliases[&id].clone();
+            let group = row.try_get("alias_group")?;
             profiles.push(AnswerProfile {
                 id,
-                score: scores[&person],
-                person,
-                current_identity: person_key(id, row.try_get("alias_group")?),
+                person: board.person(id, group),
+                current_identity: person_key(id, group),
                 name: row.try_get("name")?,
                 school: row.try_get("school")?,
             });
@@ -1166,36 +1205,13 @@ async fn reveal(
     cell: usize,
 ) -> Result<Value, ApiError> {
     let best = board.answers[cell].values().copied().max();
-    let clues = [
-        &board.rows[cell / scoring::WIDTH],
-        &board.columns[cell % scoring::WIDTH],
-    ];
+    let review = near_miss::Review::new(board, guesses, cell);
+    let clues = review.clues;
     let chosen = guesses
         .iter()
         .rev()
         .find(|guess| guess.cell == cell && guess.score.is_some_and(|score| score > 0));
-    let guesses: Vec<_> = guesses
-        .iter()
-        .filter(|guess| guess.cell == cell && guess.score.is_none())
-        .collect();
-    let approximate = board.clue_memberships.is_empty() && !guesses.is_empty();
-    let thresholds = clues.map(|clue| near_miss::threshold(&clue.key));
-    let needed: Vec<_> = thresholds
-        .iter()
-        .zip(clues)
-        .filter_map(|(threshold, clue)| {
-            let (topic, _) = threshold.as_ref()?;
-            (approximate
-                || guesses.iter().any(|guess| {
-                    !board
-                        .clue_memberships
-                        .get(&clue.key)
-                        .is_some_and(|people| people.contains(&guess.person))
-                }))
-            .then_some((*topic).to_owned())
-        })
-        .collect();
-    let mut profiles = answer_profiles(pool, board, cell).await?;
+    let mut profiles = answer_profiles(pool, board, Some(cell)).await?;
     let chosen_profile = chosen.and_then(|guess| {
         let index = profiles
             .iter()
@@ -1210,12 +1226,8 @@ async fn reveal(
     });
     let published = board.explanations.get(cell);
     let reconstruct = published.is_none() && !profiles.is_empty();
-    let catalog = if approximate || !needed.is_empty() || reconstruct {
-        let mut conn = pool.acquire().await?;
-        Some(catalog::load(&mut conn, board.date, &needed).await?)
-    } else {
-        None
-    };
+    let catalog =
+        near_miss::load_catalog(pool, board, std::slice::from_ref(&review), reconstruct).await?;
     let reconstructed = if reconstruct {
         catalog.as_ref().and_then(|catalog| {
             Some(generate::answer_explanations(
@@ -1232,6 +1244,7 @@ async fn reveal(
         .into_iter()
         .filter(|profile| viewed.insert(profile.current_identity.clone()))
         .map(|profile| {
+            let score = board.answers[cell][&profile.person];
             let picked = chosen.filter(|_| Some(profile.id) == chosen_profile);
             let saved = published.and_then(|cell| cell.get(&profile.person));
             let estimate = reconstructed.as_ref().and_then(|cell| {
@@ -1240,11 +1253,11 @@ async fn reveal(
             });
             let explanation = saved.or(estimate);
             json!({
-                "name": picked.map_or(profile.name.as_str(), |guess| guess.name.as_str()),
+                "name": profile.name,
                 "selected": picked.is_some(),
                 "school": profile.school,
-                "score": profile.score,
-                "tier": scoring::tier(profile.score, best),
+                "score": score,
+                "tier": scoring::tier(score, best),
                 "explanation": explanation,
                 "recalculated_score": estimate.map(generate::ScoreExplanation::score),
             })
@@ -1275,45 +1288,10 @@ async fn reveal(
             }),
         );
     }
-    let misses: Vec<_> = guesses
-        .iter()
-        .map(|guess| {
-            let current = catalog
-                .as_ref()
-                .and_then(|catalog| guess.debater_id.and_then(|id| catalog.aliases.get(&id)))
-                .unwrap_or(&guess.person);
-            let matches = clues.map(|clue| {
-                if approximate {
-                    catalog
-                        .as_ref()
-                        .and_then(|catalog| catalog.clues.get(&clue.key))
-                        .map(|category| category.people.contains(current))
-                } else {
-                    board
-                        .clue_memberships
-                        .get(&clue.key)
-                        .map(|people| people.contains(&guess.person))
-                }
-            });
-            let mut miss = json!({"name":guess.name, "matches":matches});
-            if let Some(catalog) = &catalog
-                && !needed.is_empty()
-            {
-                let details = std::array::from_fn::<_, 2, _>(|index| {
-                    (matches[index] == Some(false))
-                        .then(|| near_miss::explain(&catalog.progress, thresholds[index], current))
-                        .flatten()
-                });
-                if details.iter().any(Option::is_some) {
-                    miss["details"] = json!(details);
-                }
-            }
-            miss
-        })
-        .collect();
-    Ok(
-        json!({"answers":options, "misses":misses, "clues":clues.map(|clue| &clue.label), "approximate":approximate}),
-    )
+    Ok(json!({
+        "answers": options, "misses": review.misses(catalog.as_ref()),
+        "clues": clues.map(|clue| &clue.label), "approximate": review.approximate(),
+    }))
 }
 
 fn json_error(status: StatusCode, error: &str) -> Response {
@@ -1333,22 +1311,36 @@ pub(crate) async fn answers(
     };
     let fields = login::form_values(uri.query().unwrap_or_default().as_bytes());
     let field = |name| fields.get(name).map(String::as_str).unwrap_or_default();
-    let (Ok(day), Ok(id), Ok(cell)) = (
+    let (Ok(day), Ok(id)) = (
         field("day").parse::<NaiveDate>(),
         field("board").parse::<u128>(),
-        field("cell").parse::<usize>(),
     ) else {
         return json_error(StatusCode::BAD_REQUEST, "Choose a grid and a square.");
     };
-    if id == 0 || cell >= CELLS {
+    let cell = if field("view") == "coach" {
+        None
+    } else if let Ok(index) = field("cell").parse::<usize>()
+        && index < CELLS
+    {
+        Some(index)
+    } else {
+        return json_error(StatusCode::BAD_REQUEST, "Choose a grid and a square.");
+    };
+    if id == 0 {
         return json_error(StatusCode::BAD_REQUEST, "Choose a grid and a square.");
     }
     let infinite = field("mode") == "infinite";
     let duel = field("mode") == "duel";
-    let (board, guesses) = if duel {
+    let (board, mut guesses, time_penalty) = if duel {
         match duel::review(&state.pool, &fields, user_id, id, day).await {
             Ok(Some(play)) => play,
             Ok(None) => return json_error(StatusCode::NOT_FOUND, "This round is unavailable."),
+            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        }
+    } else if infinite && field("saved") == "1" {
+        match practice::saved_play(&state.pool, id, user_id).await {
+            Ok(Some(play)) if play.board.date == day => (play.board, play.guesses, 0),
+            Ok(_) => return json_error(StatusCode::NOT_FOUND, "This grid is unavailable."),
             Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
         }
     } else if infinite {
@@ -1362,7 +1354,7 @@ pub(crate) async fn answers(
         };
         match practice::play(&stored) {
             Some(play) if play.board.id == id && play.board.date == day => {
-                (play.board, play.guesses)
+                (play.board, play.guesses, 0)
             }
             _ => return json_error(StatusCode::NOT_FOUND, "This grid is unavailable."),
         }
@@ -1375,9 +1367,9 @@ pub(crate) async fn answers(
         let Ok(guesses) = guesses(&state.pool, board.id, user_id).await else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
-        (board, guesses)
+        (board, guesses, 0)
     };
-    if !duel && solved(&guesses).len() != CELLS {
+    if !duel && solved(&guesses).keys().copied().ne(0..CELLS) {
         return json_error(
             StatusCode::FORBIDDEN,
             "Finish all nine squares to view valid answers.",
@@ -1390,7 +1382,19 @@ pub(crate) async fn answers(
         }
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
-    match reveal(&state.pool, &board, &guesses, cell).await {
+    if refresh_names(&state.pool, &board, &mut guesses)
+        .await
+        .is_err()
+    {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let result = if let Some(cell) = cell {
+        reveal(&state.pool, &board, &guesses, cell).await
+    } else {
+        let daily_viewer = (!infinite && !duel).then_some(user_id);
+        coach::report(&state.pool, &board, &guesses, daily_viewer, time_penalty).await
+    };
+    match result {
         Ok(data) => uncached(Json(data).into_response()),
         Err(_) => StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
