@@ -161,12 +161,32 @@ class WatchTests(unittest.TestCase):
 
 
 class WorktreeTests(unittest.TestCase):
+    def test_pr_screenshots_stay_local(self):
+        subprocess.run(
+            ['git', 'check-ignore', '-q', '--no-index', '.pr-screenshots/desktop.png'],
+            cwd=SCRIPTS.parents[3], check=True,
+        )
+        # The retired workflow saved captures in per-branch folders under docs/img.
+        paths = subprocess.check_output(
+            ['git', 'ls-files', '--', '.pr-screenshots/', 'docs/pr-images/', 'docs/img/*/*.png'],
+            cwd=SCRIPTS.parents[3], text=True,
+        )
+        for path in paths.splitlines():
+            with self.subTest(path=path):
+                self.assertTrue(path.startswith('docs/img/'), 'Attach review images to the PR')
+                linked = subprocess.run(
+                    ['git', 'grep', '--cached', '-qF', '-e', path[len('docs/'):],
+                     '--', '*.md', '*.rst', '*.html'],
+                    cwd=SCRIPTS.parents[3],
+                )
+                self.assertEqual(linked.returncode, 0, 'Link this image in docs or attach it to the PR')
+
     def git(self, directory, *args):
         return subprocess.check_output(
             ['git', '-C', str(directory), *args], text=True
         ).strip()
 
-    def test_worktree_and_image_commit_leave_unrelated_changes_alone(self):
+    def test_worktree_leaves_unrelated_changes_alone(self):
         with tempfile.TemporaryDirectory() as directory:
             base = Path(directory)
             origin = base / 'origin.git'
@@ -190,27 +210,6 @@ class WorktreeTests(unittest.TestCase):
             self.assertEqual((checkout / 'tracked.txt').read_text(), 'uncommitted')
             self.assertEqual((task / 'tracked.txt').read_text(), 'committed')
             self.assertFalse((task / '.env').exists())
-
-            (task / 'tracked.txt').write_text('staged')
-            self.git(task, 'add', 'tracked.txt')
-            shots = base / 'shots'
-            shots.mkdir()
-            names = ['desktop.png', 'mobile.png']
-            for name in names:
-                (shots / name).write_bytes(b'\x89PNG\r\n\x1a\nfixture')
-            output = subprocess.check_output(
-                [SCRIPTS / 'pr-images', *(shots / name for name in names)],
-                cwd=task, text=True,
-            )
-            sha = self.git(task, 'rev-parse', 'HEAD')
-            self.assertEqual(self.git(origin, 'rev-parse', 'refs/heads/codex/example'), sha)
-            self.assertEqual(self.git(task, 'diff', '--cached', '--name-only'), 'tracked.txt')
-            self.assertEqual(
-                self.git(task, 'show', '--format=', '--name-only', 'HEAD').splitlines(),
-                [f'docs/img/example/{name}' for name in names],
-            )
-            for name in names:
-                self.assertIn(f'{sha}/docs/img/example/{name}', output)
 
 
 if __name__ == '__main__':
