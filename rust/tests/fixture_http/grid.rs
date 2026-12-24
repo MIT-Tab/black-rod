@@ -115,6 +115,15 @@ pub(super) async fn exercise_postgres_saved_daily_preview(pool: &AnyPool) {
     let solved = share().await;
     assert!(solved.contains("🟪 24"));
     assert!(solved.contains("1/9 solved · 24 points"));
+    let personal = "/immaculate-grid/leaderboard/me/";
+    assert_eq!(browser.get(&app, personal).await.0, StatusCode::NOT_FOUND);
+    for cell in 1..9 {
+        board.guess(&app, &browser, cell, cell, None).await;
+    }
+    let (status, _, own) = browser.get(&app, personal).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(own.contains("8 given up"));
+    assert!(own.contains("24 total points"));
 }
 
 #[tokio::test]
@@ -564,6 +573,214 @@ async fn completed_daily_grid_keeps_its_share_text_and_uses_the_same_rarity_in_r
     let first_answer = guesses[0]["debater_id"].as_i64().unwrap();
     board.guess(&app, &browser, 0, 9, Some(first_answer)).await;
     assert_eq!(board.moves(&pool, player).await, guesses);
+}
+
+#[tokio::test]
+async fn daily_personal_best_distinguishes_first_finish_ties_and_improvements() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let player = support::create_staff(&pool).await;
+    let app = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&app, false, "/").await;
+    let today = grid_day();
+    let previous = today - Days::new(14);
+    for date in [today, previous] {
+        sqlx::query(
+            "INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
+             VALUES ($1,$2,$3,$4,'{}','{}')",
+        )
+        .bind(date.to_string())
+        .bind(json!(clues("Row")).to_string())
+        .bind(json!(clues("Column")).to_string())
+        .bind(json!(vec![json!({}); 9]).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let save = async |date: NaiveDate, points: i64, last: i64| {
+        let mut guesses = vec![json!({"cell":0,"person":"d99","name":"Miss","score":null})];
+        for cell in 0..9 {
+            let value = if cell == 8 { last } else { points };
+            guesses
+                .push(json!({"cell":cell,"person":format!("d{cell}"),"name":"Pick","score":value}));
+        }
+        sqlx::query(
+            "INSERT INTO core_immaculategridplay (board_id,user_id,guesses)
+             SELECT id,$1,$2 FROM core_immaculategridboard WHERE date=$3
+             ON CONFLICT(board_id,user_id) DO UPDATE SET guesses=excluded.guesses",
+        )
+        .bind(player)
+        .bind(json!(guesses).to_string())
+        .bind(date.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    };
+    let best = Selector::parse(".immaculate-summary a[href$='#leaders-personal'] strong").unwrap();
+    let score = |html: &str| {
+        Html::parse_document(html)
+            .select(&best)
+            .next()
+            .map(|node| node.text().collect::<String>())
+    };
+    assert!(score(&browser.get(&app, GRID).await.2).is_none());
+    save(today, 0, 0).await;
+    let first = browser.get(&app, GRID).await.2;
+    assert_eq!(score(&first).as_deref(), Some("-5"));
+    assert!(!first.contains("personal best"));
+
+    save(previous, 40, 40).await;
+    let lower = browser.get(&app, GRID).await.2;
+    assert_eq!(score(&lower).as_deref(), Some("355"));
+    assert!(!lower.contains("personal best"));
+    save(today, 40, 40).await;
+    assert!(
+        browser
+            .get(&app, GRID)
+            .await
+            .2
+            .contains("You tied your personal best!")
+    );
+    let leaderboard = browser.get(&app, "/immaculate-grid/leaderboard/").await.2;
+    let caption = Selector::parse("#leaders-all-time time").unwrap();
+    let document = Html::parse_document(&leaderboard);
+    let original = document.select(&caption).next().unwrap();
+    assert_eq!(
+        original.value().attr("datetime"),
+        Some(previous.to_string().as_str())
+    );
+    let boards = Selector::parse(".personal-rankings tbody th a").unwrap();
+    let links: Vec<_> = document
+        .select(&boards)
+        .map(|a| a.attr("href").unwrap())
+        .collect();
+    assert_eq!(
+        links,
+        [
+            format!("{GRID}leaderboard/me/?day={previous}"),
+            format!("{GRID}leaderboard/me/?day={today}"),
+        ]
+    );
+
+    save(today, 40, 41).await;
+    let narrow = browser.get(&app, GRID).await.2;
+    assert!(narrow.contains("You beat 355 by 1 point."));
+    save(today, 41, 41).await;
+    for _ in 0..2 {
+        let improved = browser.get(&app, GRID).await.2;
+        assert_eq!(score(&improved).as_deref(), Some("364"));
+        assert!(improved.contains("New personal best!"));
+        assert!(improved.contains("You beat 355 by 9 points."));
+        let share = Selector::parse("#immaculate-share-results").unwrap();
+        let doc = Html::parse_document(&improved);
+        let text = doc
+            .select(&share)
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>();
+        assert!(text.contains("364 points"));
+        assert!(!text.contains("355"));
+    }
+}
+
+#[tokio::test]
+async fn personal_boards_are_private_finished_history_even_after_switching_incognito() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let owner = support::create_staff(&pool).await;
+    support::create_user(&pool, "other-grid-player").await;
+    let day = grid_day() - Days::new(21);
+    let id = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
+         VALUES ($1,$2,$3,$4,'{}','{}') RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(day.to_string())
+    .bind(json!(clues("Historical row")).to_string())
+    .bind(json!(clues("Historical column")).to_string())
+    .bind(json!(vec![json!({}); 9]).to_string())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let mut guesses = vec![json!({"cell":3,"person":"d22","name":"Private miss","score":null})];
+    for cell in (0..9).rev() {
+        guesses.push(json!({"cell":cell,"person":format!("d{cell}"),"name":format!("Pick {cell}"),"score":cell}));
+    }
+    sqlx::query("INSERT INTO core_immaculategridplay (board_id,user_id,guesses) VALUES ($1,$2,$3)")
+        .bind(id)
+        .bind(owner)
+        .bind(json!(guesses).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&app, false, "/").await;
+    let (other, _) = Browser::signin_as(&app, "other-grid-player", false, "/").await;
+    let url = format!("{GRID}leaderboard/me/?day={day}");
+    let leaders = format!("{GRID}leaderboard/");
+    let page = browser.get(&app, &leaders).await.2;
+    let squares = Selector::parse(".personal-grid-preview span").unwrap();
+    let preview: Vec<_> = Html::parse_document(&page)
+        .select(&squares)
+        .map(|cell| cell.inner_html())
+        .collect();
+    assert_eq!(preview, ["0", "1", "2", "3", "4", "5", "6", "7", "8"]);
+    assert!(page.contains(&url));
+    assert!(!page.contains("Private miss"));
+    assert_eq!(
+        support::send(&app, "GET", &url, &[], "").await.0,
+        StatusCode::FOUND
+    );
+    let (status, _, missing) = other.get(&app, &url).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(missing.contains("Back to your top 10"));
+    assert!(!missing.contains("Pick 8"));
+    let empty = other.get(&app, &leaders).await.2;
+    assert!(empty.contains("to see it here"));
+    assert!(!empty.contains(&url));
+    let public = format!("{GRID}leaderboard/{owner}/?day={day}");
+    assert_eq!(other.get(&app, &public).await.0, StatusCode::NOT_FOUND);
+    for mode in ["on", "off"] {
+        let switch = browser
+            .submit(&app, "/immaculate-grid/incognito/", &[("incognito", mode)])
+            .await;
+        assert_eq!(switch.0, StatusCode::FOUND);
+        let (status, headers, board) = browser.get(&app, &url).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(headers[header::VARY], "Cookie");
+        assert!(
+            headers[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("private")
+        );
+        assert!(board.contains("Your grid"));
+        assert!(board.contains("Historical row clue 0"));
+        assert!(board.contains("Historical column clue 2"));
+        assert!(board.contains("Pick 8"));
+        assert!(board.contains("Private miss"));
+        assert!(board.contains("31 total points"));
+        assert!(board.contains("/immaculate-grid/leaderboard/#leaders-personal"));
+        assert_eq!(board.matches("data-review-cell=").count(), 9);
+        assert!(!board.contains("data-guess-url"));
+    }
+    let mut hidden = clues("Historical row");
+    hidden[0]["subject"] = json!("d99999999");
+    sqlx::query("UPDATE core_immaculategridboard SET rows=$1 WHERE id=$2")
+        .bind(json!(hidden).to_string())
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, _, missing) = browser.get(&app, &url).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert!(!missing.contains("Historical row"));
+    assert!(!missing.contains("Private miss"));
+    sqlx::query("UPDATE core_immaculategridboard SET replaced_at=CURRENT_TIMESTAMP WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(browser.get(&app, &url).await.0, StatusCode::NOT_FOUND);
+    assert!(!browser.get(&app, &leaders).await.2.contains(&url));
 }
 
 #[tokio::test]

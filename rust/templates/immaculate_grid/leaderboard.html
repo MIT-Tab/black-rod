@@ -23,11 +23,20 @@
                 <a href="#leaders-today">Today</a>
                 <a href="#leaders-week">This week</a>
                 <a href="#leaders-all-time">All time</a>
+                <a href="#leaders-personal">Your top 10</a>
             </nav>
             {% include "immaculate_grid/leaderboard_tables.html" %}
             <div class="immaculate-rankings-scroll mt-3" role="region" aria-labelledby="leaders-all-time" tabindex="0">
                 <table class="table immaculate-rankings-table mb-0">
-                    <caption id="leaders-all-time">Top 10 completed daily grids</caption>
+                    <caption id="leaders-all-time">
+                        Top 10 completed daily grids
+                        {% if personal_best %}
+                            <span class="d-block small font-weight-normal mt-1">
+                                <a href="#leaders-personal">Your best</a> was <strong>{{ personal_best.score }} point{% if personal_best.score != 1 %}s{% endif %}</strong> on
+                                <time class="d-inline-block" datetime="{{ personal_best.day|date:'Y-m-d' }}">{{ personal_best.day|date:"M j, Y" }}</time>
+                            </span>
+                        {% endif %}
+                    </caption>
                     <thead class="thead-light">
                         <tr>
                             <th scope="col">Rank</th>
@@ -51,6 +60,45 @@
                             <tr>
                                 <td colspan="4">No completed daily grids yet.</td>
                             </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            <div class="immaculate-rankings-scroll personal-rankings" role="region" aria-labelledby="leaders-personal" tabindex="0">
+                <table class="table immaculate-rankings-table mb-0">
+                    <caption id="leaders-personal">Your top 10 completed daily grids</caption>
+                    <thead class="thead-light">
+                        <tr>
+                            <th scope="col">Rank</th>
+                            <th scope="col">Board</th>
+                            <th scope="col" class="text-center">Squares</th>
+                            <th scope="col" class="text-right personal-detail">Guesses</th>
+                            <th scope="col" class="text-right personal-detail">Penalty</th>
+                            <th scope="col" class="text-right">Score</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for entry in personal_leaders %}
+                            <tr>
+                                <td>{{ entry.rank }}</td>
+                                <th scope="row">
+                                    <a href="{% url 'core:immaculate_grid_player_board' entry.board_key %}?day={{ entry.day|date:'Y-m-d' }}">
+                                        <span class="sr-only">View your board for </span>
+                                        <time datetime="{{ entry.day|date:'Y-m-d' }}">{{ entry.day|date:"M j, Y" }}</time>
+                                    </a>
+                                </th>
+                                <td>
+                                    <div class="personal-grid-preview" aria-hidden="true">
+                                        {% for points in entry.squares %}<span style="--points: {{ points }}">{{ points }}</span>{% endfor %}
+                                    </div>
+                                    <span class="sr-only">{{ entry.squares|join(", ") }} points by square</span>
+                                </td>
+                                <td class="text-right personal-detail">{{ entry.attempts }}</td>
+                                <td class="text-right personal-detail">{{ entry.penalty }}</td>
+                                <td class="text-right font-weight-bold">{{ entry.score }}</td>
+                            </tr>
+                        {% empty %}
+                            <tr><td colspan="6">Finish a <a href="{% url 'core:immaculate_grid' %}">daily grid</a> to see it here.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>

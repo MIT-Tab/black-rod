@@ -697,6 +697,13 @@ async fn daily_preview_and_leaderboards_rank_only_the_eligible_games() {
     play(prior_week, 1, vec![Some(500)]).await;
     play(archived_today, 1, vec![Some(500); 9]).await;
     play(tomorrow, 1, vec![Some(500); 9]).await;
+    // Two equal personal bests outside the top ten. Today's unfinished 50 is higher.
+    play(prior_week, 2, vec![Some(5); 9]).await;
+    play(daily_board(35, false).await, 2, vec![Some(5); 9]).await;
+    sqlx::query("UPDATE core_user SET grid_incognito_key='hidden' WHERE id=2")
+        .execute(&pool)
+        .await
+        .unwrap();
     let mut viewer_scores = vec![Some(13), Some(7)];
     viewer_scores.resize(10, None);
     play(today, 1, viewer_scores).await;
@@ -721,6 +728,11 @@ async fn daily_preview_and_leaderboards_rank_only_the_eligible_games() {
         [53, 52, 51]
     );
     assert_eq!(daily["week_leaders"][0]["score"], 52);
+    assert_eq!(
+        daily["personal_best"],
+        json!({"score":895,"day":"2026-11-04"})
+    );
+    assert!(daily["previous_best"].is_null());
     let ranks = rankings(&pool, day, 1, true).await.unwrap();
     assert_eq!(ranks.days, ["2026-11-16", "2026-11-17", "2026-11-18"]);
     assert_eq!(scores(&ranks.today), [53, 52, 51, 50, -20]);
@@ -744,7 +756,26 @@ async fn daily_preview_and_leaderboards_rank_only_the_eligible_games() {
         .chain((1..10).map(|day| 900 - 9 * day))
         .collect();
     assert_eq!(scores(&ranks.all_time), expected);
+    assert_eq!(scores(&ranks.personal), expected);
+    assert_eq!(
+        ranks.personal[0]["squares"],
+        json!([100, 100, 100, 100, 100, 100, 100, 100, 100])
+    );
+    assert_eq!(ranks.personal[0]["penalty"], 5);
+    assert_eq!(ranks.personal[9]["rank"], 10);
     assert!(ranks.all_time.iter().all(|row| row["is_viewer"] == true));
+    let outside = daily_data(&state, day, 2).await.unwrap().unwrap();
+    assert_eq!(
+        outside["personal_best"],
+        json!({"score":45,"day":"2026-10-14"})
+    );
+    let full = rankings(&pool, day, 2, true).await.unwrap();
+    assert_eq!(scores(&full.personal), [45, 45]);
+    assert_eq!(full.personal[0]["day"], outside["personal_best"]["day"]);
+    assert_eq!(full.personal[1]["day"], "2026-11-15");
+    assert!(full.personal.iter().all(|row| row["rank"] == 1));
+    assert!(full.all_time.iter().all(|row| row["is_viewer"] == false));
+    assert!(daily_data(&state, day, 3).await.unwrap().unwrap()["personal_best"].is_null());
 }
 
 #[tokio::test]
