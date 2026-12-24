@@ -520,18 +520,19 @@
       white-space: nowrap;
     }
 
-    tbody tr:has(th) {
-      position: relative;
+    tbody th a {
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      min-height: 2.75rem;
+    }
+
+    .personal-board-link {
+      cursor: pointer;
 
       &:hover,
       &:focus-within {
         background: var(--duel-selected);
-      }
-
-      a::after {
-        position: absolute;
-        inset: 0;
-        content: "";
       }
     }
 

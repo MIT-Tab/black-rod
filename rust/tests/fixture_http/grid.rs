@@ -819,12 +819,7 @@ async fn exercise_infinite_history(pool: &AnyPool) {
     assert!(page.contains("#leaders-infinite"));
 }
 
-#[tokio::test]
-async fn personal_boards_are_private_finished_history_even_after_switching_incognito() {
-    let (_directory, pool) = support::empty_sqlite().await;
-    let owner = support::create_staff(&pool).await;
-    support::create_user(&pool, "other-grid-player").await;
-    let day = grid_day() - Days::new(21);
+pub(super) async fn finished_daily_board(pool: &AnyPool, owner: i64, day: NaiveDate) -> i64 {
     let id = sqlx::query_scalar::<_, i64>(
         "INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
          VALUES ($1,$2,$3,$4,'{}','{}') RETURNING CAST(id AS BIGINT)",
@@ -833,7 +828,7 @@ async fn personal_boards_are_private_finished_history_even_after_switching_incog
     .bind(json!(clues("Historical row")).to_string())
     .bind(json!(clues("Historical column")).to_string())
     .bind(json!(vec![json!({}); 9]).to_string())
-    .fetch_one(&pool)
+    .fetch_one(pool)
     .await
     .unwrap();
     let mut guesses = vec![json!({"cell":3,"person":"d22","name":"Private miss","score":null})];
@@ -844,9 +839,19 @@ async fn personal_boards_are_private_finished_history_even_after_switching_incog
         .bind(id)
         .bind(owner)
         .bind(json!(guesses).to_string())
-        .execute(&pool)
+        .execute(pool)
         .await
         .unwrap();
+    id
+}
+
+#[tokio::test]
+async fn personal_boards_are_private_finished_history_even_after_switching_incognito() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let owner = support::create_staff(&pool).await;
+    support::create_user(&pool, "other-grid-player").await;
+    let day = grid_day() - Days::new(21);
+    let id = finished_daily_board(&pool, owner, day).await;
     let app = support::router(pool.clone());
     let (browser, _) = Browser::signin(&app, false, "/").await;
     let (other, _) = Browser::signin_as(&app, "other-grid-player", false, "/").await;

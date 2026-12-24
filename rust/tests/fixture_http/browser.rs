@@ -124,6 +124,17 @@ impl Driver {
             .await
     }
 
+    async fn login(&self, base: &str) {
+        self.visit(&format!("{base}/accounts/login/")).await;
+        self.evaluate(
+            "document.querySelector('[name=login]').value = 'tab';
+             document.querySelector('[name=password]').value = 'password';
+             document.querySelector('[name=login]').form.requestSubmit();",
+            json!([]),
+        )
+        .await;
+    }
+
     async fn audit(&self, base: &str, axe: &str, pages: &[(&str, &str)]) {
         for (path, selector) in pages {
             self.visit(&format!("{base}{path}")).await;
@@ -195,15 +206,7 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         .evaluate("localStorage.setItem('theme', 'dark');", json!([]))
         .await;
     desktop.audit(&base, &axe, PUBLIC).await;
-    desktop.visit(&format!("{base}/accounts/login/")).await;
-    desktop
-        .evaluate(
-            "document.querySelector('[name=login]').value = 'tab';
-         document.querySelector('[name=password]').value = 'password';
-         document.querySelector('[name=login]').form.requestSubmit();",
-            json!([]),
-        )
-        .await;
+    desktop.login(&base).await;
     desktop.audit(&base, &axe, STAFF).await;
     drop(desktop);
 
@@ -398,6 +401,64 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         directory,
         json!({"fits":true, "labels":true, "sortable":true, "linked":true})
     );
+    server.abort();
+}
+
+#[tokio::test]
+async fn chrome_personal_grid_taps_open_the_board_under_the_pointer() {
+    if std::env::var("BLACK_ROD_BROWSER_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    let (_directory, pool) = support::empty_sqlite().await;
+    let owner = support::create_staff(&pool).await;
+    for day in ["2025-12-01", "2025-12-15"] {
+        super::grid::finished_daily_board(&pool, owner, day.parse().unwrap()).await;
+    }
+    let state = support::state(pool)
+        .with_webpack_stats(&support::root().join("webpack-stats.json"))
+        .unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server =
+        tokio::spawn(async { axum::serve(listener, black_rod::app(state)).await.unwrap() });
+    let driver = Driver::start(true).await;
+    driver.login(&base).await;
+    for (index, target) in [
+        (0, "time"),
+        (0, ".personal-grid-preview"),
+        (1, "td:last-child"),
+    ] {
+        driver
+            .visit(&format!(
+                "{base}/immaculate-grid/leaderboard/#leaders-personal"
+            ))
+            .await;
+        let expected = driver
+            .evaluate(
+                r#"
+                const rows = document.querySelectorAll('#leaders-personal ~ tbody tr');
+                // Older WebKit ignores relative positioning on table rows. Hit-test
+                // the coordinates so an overlapping link can actually steal the click.
+                for (const row of rows) row.style.position = 'static';
+                const row = rows[arguments[0]];
+                const target = row.querySelector(arguments[1]);
+                target.scrollIntoView({block: 'center', behavior: 'instant'});
+                const {x, y, width, height} = target.getBoundingClientRect();
+                const date = row.querySelector('time').dateTime;
+                document.elementFromPoint(x + width / 2, y + height / 2).click();
+                return date;
+            "#,
+                json!([index, target]),
+            )
+            .await;
+        let opened = driver
+            .evaluate(
+                "return document.querySelector('main').dataset.day;",
+                json!([]),
+            )
+            .await;
+        assert_eq!(opened, expected, "row {index}, {target}");
+    }
     server.abort();
 }
 
