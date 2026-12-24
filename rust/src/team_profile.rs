@@ -17,7 +17,7 @@ use crate::{
     routing::limit,
     schedule::{TOURNAMENT_COLUMNS, Tournament, proxy_url, season_display},
     schools::{DEBATER_COLUMNS, Debater, School},
-    standings::place_display,
+    standings::{place_display, tournament_place},
 };
 
 pub(crate) const SCHOOL_COLUMNS: &str = "CAST(s.id AS BIGINT) AS school_id, s.name AS school_name,
@@ -471,7 +471,7 @@ async fn load(
         };
         shown.entry(tournament).or_default().push(json!({
             "id": row.try_get::<i64, _>("id")?, "place": place,
-            "place_display": if place > 0 { place_display(place) } else { String::new() },
+            "place_display": if place > 0 { tournament_place(place, &tournaments[&tournament].season) } else { String::new() },
             "type": division_label, "type_code": division, "ghost_points": row.try_get::<i64, _>("ghost")? != 0,
             "team": team, "tournament": tournaments[&tournament],
         }));

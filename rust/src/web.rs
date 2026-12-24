@@ -766,16 +766,7 @@ static TEMPLATES: LazyLock<Result<Environment<'static>, minijinja::Error>> = Laz
             .replace('+', "%20")
             .replace("%2F", "/")
     });
-    environment.add_filter("ordinal", |number: i64| {
-        let suffix = match (number % 100, number % 10) {
-            (11..=13, _) => "th",
-            (_, 1) => "st",
-            (_, 2) => "nd",
-            (_, 3) => "rd",
-            _ => "th",
-        };
-        format!("{number}{suffix}")
-    });
+    environment.add_filter("ordinal", crate::standings::ordinal);
     environment.add_filter("calendar_date", |value: String, format: String| {
         chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")
             .map_or(String::new(), |date| date.format(&format).to_string())
@@ -813,20 +804,24 @@ static TEMPLATES: LazyLock<Result<Environment<'static>, minijinja::Error>> = Laz
         url.path_segments_mut().unwrap().pop_if_empty().push(&name);
         url.path().to_owned()
     });
+    environment.add_filter("half_season", |value: String| {
+        chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")
+            .map_or(String::new(), crate::schedule::half_season)
+    });
     environment.add_filter("short_date", |value: String| {
         chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")
             .map_or(String::new(), |date| date.format("%b %-d").to_string())
     });
     environment.add_filter(
         "award_place",
-        |place: minijinja::Value, ghost: Option<bool>| {
+        |place: minijinja::Value, ghost: Option<bool>, season: &str| {
             if ghost.unwrap_or(false) {
                 return "Alternate".to_owned();
             }
             i64::try_from(place)
                 .ok()
                 .filter(|place| *place > 0)
-                .map(crate::standings::place_display)
+                .map(|place| crate::standings::tournament_place(place, season))
                 .unwrap_or_default()
         },
     );

@@ -214,6 +214,194 @@ async fn recovered_records_stay_public_and_say_where_they_came_from() {
 }
 
 #[tokio::test]
+async fn a_partial_list_shows_the_places_on_record() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Archive College").await;
+    let event = tournament(&pool, "Archive Open", campus).await;
+    mark(&pool, "core_tournament", event).await;
+    // Only some places survive. One novice team also placed in varsity, so it is
+    // listed there and the novice teams after it move up by one.
+    for (name, varsity, novice) in [
+        ("Second", Some(2), None),
+        ("Seventh", Some(7), Some(1)),
+        ("Novice Third", None, Some(3)),
+        ("Novice Sixth", None, Some(6)),
+    ] {
+        let members = [
+            profile(&pool, &format!("{name} One"), campus, Some("1993")).await,
+            profile(&pool, &format!("{name} Two"), campus, Some("1993")).await,
+        ];
+        let team = pair(&pool, &format!("Archive {name}"), members).await;
+        for (division, place) in [(1, varsity), (0, novice)] {
+            let Some(place) = place else { continue };
+            sqlx::query(
+                "INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+                 VALUES ($1,$2,$3,$4,FALSE,TRUE)",
+            )
+            .bind(team)
+            .bind(event)
+            .bind(division)
+            .bind(place)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    }
+
+    let app = support::router(pool.clone());
+    let body = page(&app, &format!("/core/tournaments/{event}")).await;
+    let labels: Vec<&str> = body
+        .split("<td>")
+        .filter_map(|cell| cell.split_once("</td>"))
+        .map(|(cell, _)| cell.trim())
+        .filter(|cell| ["1st", "2nd"].contains(cell) || cell.ends_with("-Finalist"))
+        .collect();
+    assert_eq!(
+        labels,
+        ["2nd", "Quarter-Finalist", "2nd", "Quarter-Finalist"]
+    );
+    assert!(body.contains("Recovered from old records."));
+
+    let detail = api(&app, &format!("/api/tournaments/{event}/detail/")).await;
+    let places = |division: &str| {
+        let awards = detail["team_awards"][division].as_array().unwrap().iter();
+        awards
+            .map(|award| award["place"].clone())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(places("varsity"), [2, 7]);
+    assert_eq!(places("novice"), [3, 6]);
+}
+
+#[tokio::test]
+async fn early_seasons_show_fall_or_spring_instead_of_a_day() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Archive College").await;
+    let mut events = Vec::new();
+    for (name, season, date) in [
+        ("Autumn Open", "1993", "1993-10-15"),
+        ("Thaw Open", "1993", "1994-02-15"),
+        ("Later Open", "1996", "1996-10-04"),
+    ] {
+        let event = tournament(&pool, name, campus).await;
+        sqlx::query("UPDATE core_tournament SET season=$1,date=$2 WHERE id=$3")
+            .bind(season)
+            .bind(date)
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        events.push(event);
+    }
+    let app = support::router(pool.clone());
+    for (event, shown) in events
+        .iter()
+        .zip(["Fall 1993", "Spring 1994", "Oct. 4, 1996"])
+    {
+        let body = page(&app, &format!("/core/tournaments/{event}")).await;
+        assert!(body.contains(&format!("<td>{shown}</td>")), "{shown}");
+    }
+
+    let members = [
+        profile(&pool, "First Speaker", campus, Some("1993")).await,
+        profile(&pool, "Second Speaker", campus, Some("1993")).await,
+    ];
+    let team = pair(&pool, "Archive FS", members).await;
+    sqlx::query(
+        "INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+         VALUES ($1,$2,1,1,FALSE,TRUE)",
+    )
+    .bind(team)
+    .bind(events[0])
+    .execute(&pool)
+    .await
+    .unwrap();
+    for path in [
+        format!("/core/debaters/{}", members[0]),
+        format!("/core/teams/{team}"),
+        format!("/core/schools/{campus}?season=1993"),
+        "/core/tournaments/?season=1993".to_owned(),
+    ] {
+        let body = page(&app, &path).await;
+        assert!(body.contains("Fall 1993"), "{path}");
+        assert!(!body.contains("Oct 15"), "{path}");
+    }
+
+    let early = page(&app, "/core/schedules/?season=1993").await;
+    assert!(early.contains(">Fall 1993</time>") && early.contains(">Spring 1994</time>"));
+    assert!(!early.contains("Oct 15") && !early.contains("Feb 15"));
+    assert!(!early.contains("Download .ics") && !early.contains("id=\"period\""));
+    let later = page(&app, "/core/schedules/?season=1996").await;
+    assert!(later.contains(">Oct 4–5</time>"));
+    assert!(later.contains("Download .ics") && later.contains("id=\"period\""));
+
+    for (season, events) in [(1993, 0), (1996, 1)] {
+        let calendar = page(&app, &format!("/core/schedules/apda.ics?season={season}")).await;
+        assert!(calendar.starts_with("BEGIN:VCALENDAR"));
+        assert_eq!(calendar.matches("BEGIN:VEVENT").count(), events);
+    }
+}
+
+#[tokio::test]
+async fn early_seasons_show_a_rank_instead_of_a_round() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Archive College").await;
+    for (index, (season, date, shown, hidden)) in [
+        ("1992", "1993-03-12", "7th", "Quarter-Finalist"),
+        ("1996", "1997-03-12", "Quarter-Finalist", "7th"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let event = tournament(&pool, &format!("Open {season}"), campus).await;
+        sqlx::query("UPDATE core_tournament SET season=$1,date=$2 WHERE id=$3")
+            .bind(season)
+            .bind(date)
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let members = [
+            profile(&pool, &format!("First {index}"), campus, Some(season)).await,
+            profile(&pool, &format!("Second {index}"), campus, Some(season)).await,
+        ];
+        let team = pair(&pool, &format!("Archive {index}"), members).await;
+        sqlx::query(
+            "INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+             VALUES ($1,$2,1,7,FALSE,TRUE)",
+        )
+        .bind(team)
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let app = support::router(pool.clone());
+        for path in [
+            format!("/core/tournaments/{event}"),
+            format!("/core/teams/{team}"),
+            format!("/core/debaters/{}", members[0]),
+        ] {
+            let body = page(&app, &path).await;
+            assert!(body.contains(&format!(">{shown}</td>")), "{path}");
+            assert!(!body.contains(&format!(">{hidden}</td>")), "{path}");
+        }
+        for path in [
+            format!("/api/tournaments/{event}/detail/"),
+            format!("/api/teams/{team}/detail/"),
+            format!("/api/debaters/{}/detail/", members[0]),
+        ] {
+            let body = api(&app, &path).await.to_string();
+            assert!(
+                body.contains(&format!(r#""place_display":"{shown}""#)),
+                "{path}"
+            );
+            assert!(!body.contains(hidden), "{path}");
+        }
+    }
+}
+
+#[tokio::test]
 async fn the_school_list_for_other_software_leaves_out_recovered_schools() {
     let (_directory, pool) = support::empty_sqlite().await;
     let current = school(&pool, "Current College").await;

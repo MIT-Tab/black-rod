@@ -163,6 +163,27 @@ pub(crate) async fn school_abbreviations(pool: &AnyPool) -> Vec<(String, String)
 
 pub(crate) type Boards = Vec<(&'static str, Vec<Value>)>;
 
+pub(crate) fn ordinal(number: i64) -> String {
+    let suffix = match (number % 100, number % 10) {
+        (11..=13, _) => "th",
+        (_, 1) => "st",
+        (_, 2) => "nd",
+        (_, 3) => "rd",
+        _ => "th",
+    };
+    format!("{number}{suffix}")
+}
+
+/// A team's place at one tournament. Before 1996-97 the places come from old
+/// records that rank teams without saying which round they reached.
+pub(crate) fn tournament_place(place: i64, season: &str) -> String {
+    if place > 0 && season < "1996" {
+        ordinal(place)
+    } else {
+        place_display(place)
+    }
+}
+
 pub(crate) fn place_display(place: i64) -> String {
     match place {
         0 => String::new(),

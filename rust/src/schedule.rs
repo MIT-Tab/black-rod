@@ -603,6 +603,15 @@ fn is_synthetic_tournament(name: &str) -> bool {
     lower.starts_with("miscellaneous ")
 }
 
+/// Tournaments before 1996-97 are stored under a rough date, often only the half
+/// of the season they fell in.
+const FIRST_SEASON_WITH_DAYS: i32 = 1996;
+
+pub(crate) fn half_season(date: NaiveDate) -> String {
+    let half = if date.month() >= 8 { "Fall" } else { "Spring" };
+    format!("{half} {}", date.year())
+}
+
 fn format_date_range(start: NaiveDate, end: NaiveDate) -> String {
     let first = start.format("%b %-d");
     if end <= start {
@@ -1114,13 +1123,23 @@ pub(crate) async fn page(
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
-    let months = match build_unified_months(&entries, &tournaments) {
+    let mut months = match build_unified_months(&entries, &tournaments) {
         Ok(months) => months,
         Err(error) => {
             eprintln!("Schedule page failed: {error:?}");
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
+    let days_recorded = year >= FIRST_SEASON_WITH_DAYS;
+    if !days_recorded {
+        let weeks = months.iter_mut().flat_map(|month| &mut month.weeks);
+        for item in weeks.flat_map(|week| &mut week.tournaments) {
+            if let Ok(date) = NaiveDate::parse_from_str(&item.start_date, "%Y-%m-%d") {
+                item.date_label = half_season(date);
+                item.start_date = date.year().to_string();
+            }
+        }
+    }
     let active_tags = collect_active_tags(&months);
     let can_manage = user.is_staff || user.is_superuser;
     let total_tournaments: usize = months
@@ -1156,6 +1175,7 @@ pub(crate) async fn page(
                 ics_url => format!("/core/schedules/apda.ics?season={year}"),
                 manage_url => format!("/core/schedules/manage/?season={year}"),
                 sheet_url,
+                days_recorded,
             }
         },
     ) {
@@ -1310,6 +1330,8 @@ pub(crate) async fn ics(
         }
     };
     let months = match build_unified_months(&entries, &tournaments) {
+        // A calendar needs a real day for every event.
+        Ok(_) if season < FIRST_SEASON_WITH_DAYS => Vec::new(),
         Ok(months) => months,
         Err(error) => {
             eprintln!("Schedule ICS build failed: {error:?}");
