@@ -567,6 +567,102 @@ async fn completed_daily_grid_keeps_its_share_text_and_uses_the_same_rarity_in_r
 }
 
 #[tokio::test]
+async fn daily_personal_best_distinguishes_first_finish_ties_and_improvements() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let player = support::create_staff(&pool).await;
+    let app = support::router(pool.clone());
+    let (browser, _) = Browser::signin(&app, false, "/").await;
+    let today = grid_day();
+    let previous = today - Days::new(14);
+    for date in [today, previous] {
+        sqlx::query(
+            "INSERT INTO core_immaculategridboard (date,rows,columns,answers,aliases,clue_memberships)
+             VALUES ($1,$2,$3,$4,'{}','{}')",
+        )
+        .bind(date.to_string())
+        .bind(json!(clues("Row")).to_string())
+        .bind(json!(clues("Column")).to_string())
+        .bind(json!(vec![json!({}); 9]).to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let save = async |date: NaiveDate, points: i64, last: i64| {
+        let mut guesses = vec![json!({"cell":0,"person":"d99","name":"Miss","score":null})];
+        for cell in 0..9 {
+            let value = if cell == 8 { last } else { points };
+            guesses
+                .push(json!({"cell":cell,"person":format!("d{cell}"),"name":"Pick","score":value}));
+        }
+        sqlx::query(
+            "INSERT INTO core_immaculategridplay (board_id,user_id,guesses)
+             SELECT id,$1,$2 FROM core_immaculategridboard WHERE date=$3
+             ON CONFLICT(board_id,user_id) DO UPDATE SET guesses=excluded.guesses",
+        )
+        .bind(player)
+        .bind(json!(guesses).to_string())
+        .bind(date.to_string())
+        .execute(&pool)
+        .await
+        .unwrap();
+    };
+    let best = Selector::parse(".immaculate-summary a[href$='#leaders-all-time'] strong").unwrap();
+    let score = |html: &str| {
+        Html::parse_document(html)
+            .select(&best)
+            .next()
+            .map(|node| node.text().collect::<String>())
+    };
+    assert!(score(&browser.get(&app, GRID).await.2).is_none());
+    save(today, 0, 0).await;
+    let first = browser.get(&app, GRID).await.2;
+    assert_eq!(score(&first).as_deref(), Some("-5"));
+    assert!(!first.contains("personal best"));
+
+    save(previous, 40, 40).await;
+    let lower = browser.get(&app, GRID).await.2;
+    assert_eq!(score(&lower).as_deref(), Some("355"));
+    assert!(!lower.contains("personal best"));
+    save(today, 40, 40).await;
+    assert!(
+        browser
+            .get(&app, GRID)
+            .await
+            .2
+            .contains("You tied your personal best!")
+    );
+    let leaderboard = browser.get(&app, "/immaculate-grid/leaderboard/").await.2;
+    let caption = Selector::parse("#leaders-all-time time").unwrap();
+    let document = Html::parse_document(&leaderboard);
+    let original = document.select(&caption).next().unwrap();
+    assert_eq!(
+        original.value().attr("datetime"),
+        Some(previous.to_string().as_str())
+    );
+
+    save(today, 40, 41).await;
+    let narrow = browser.get(&app, GRID).await.2;
+    assert!(narrow.contains("You beat 355 by 1 point."));
+    save(today, 41, 41).await;
+    for _ in 0..2 {
+        let improved = browser.get(&app, GRID).await.2;
+        assert_eq!(score(&improved).as_deref(), Some("364"));
+        assert!(improved.contains("New personal best!"));
+        assert!(improved.contains("You beat 355 by 9 points."));
+        let share = Selector::parse("#immaculate-share-results").unwrap();
+        let doc = Html::parse_document(&improved);
+        let text = doc
+            .select(&share)
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>();
+        assert!(text.contains("364 points"));
+        assert!(!text.contains("355"));
+    }
+}
+
+#[tokio::test]
 async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress() {
     let (_directory, pool) = support::empty_sqlite().await;
     let player = support::create_staff(&pool).await;

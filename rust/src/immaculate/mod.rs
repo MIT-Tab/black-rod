@@ -34,12 +34,21 @@ const BOARD: &str = "
 const PLAY: &str = "
     SELECT CAST(guesses AS TEXT) FROM core_immaculategridplay WHERE board_id = $1 AND user_id = $2
 ";
+// The grid needs this week's players plus only the viewer's older plays.
+// Keep the ranges disjoint so the older lookup can use the user_id index.
 const RANKINGS: &str = "
-    SELECT CAST(b.date AS TEXT) AS day, CAST(p.user_id AS BIGINT) AS id,
+    SELECT CAST(p.date AS TEXT) AS day, CAST(p.user_id AS BIGINT) AS id,
            CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
-    FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
+    FROM (
+        SELECT b.date, p.user_id, p.guesses
+        FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
+        WHERE CAST(b.date AS TEXT) BETWEEN $1 AND $2 AND b.replaced_at IS NULL
+        UNION ALL
+        SELECT b.date, p.user_id, p.guesses
+        FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
+        WHERE p.user_id = $3 AND CAST(b.date AS TEXT) < $1 AND b.replaced_at IS NULL
+    ) p
     JOIN core_user u ON u.id = p.user_id
-    WHERE CAST(b.date AS TEXT) BETWEEN $1 AND $2 AND b.replaced_at IS NULL
 ";
 const PLAYER: &str = "
     SELECT CAST(p.user_id AS BIGINT) AS id, CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
@@ -241,11 +250,19 @@ fn rank(rows: &mut [Value], viewer: i64) {
     }
 }
 
+#[derive(serde::Serialize)]
+struct DailyBest {
+    score: i64,
+    day: String,
+}
+
 struct Rankings {
     today: Vec<Value>,
     week: Vec<Value>,
     days: Vec<String>,
     all_time: Vec<Value>,
+    personal_best: Option<DailyBest>,
+    previous_best: Option<DailyBest>,
     career_total: Vec<Value>,
     career_average: Vec<Value>,
 }
@@ -270,17 +287,24 @@ async fn rankings(
     let monday = start.to_string();
     let end = day.to_string();
     let begin = if all_time { "0001-01-01" } else { &monday };
-    let mut rows = sqlx::query(RANKINGS).bind(begin).bind(&end).fetch(pool);
+    let mut rows = sqlx::query(RANKINGS)
+        .bind(begin)
+        .bind(&end)
+        .bind(viewer)
+        .fetch(pool);
     let mut result = Rankings {
         today: Vec::new(),
         week: Vec::new(),
         days: dates,
         all_time: Vec::new(),
+        personal_best: None,
+        previous_best: None,
         career_total: Vec::new(),
         career_average: Vec::new(),
     };
     let mut career = BTreeMap::<i64, (String, i64, i64)>::new();
     let mut weekly = BTreeMap::<i64, WeeklyPlayer>::new();
+    let mut completed_today = None;
     while let Some(row) = rows.next().await {
         let row = row?;
         let play: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
@@ -288,12 +312,27 @@ async fn rankings(
             continue;
         }
         let id = row.try_get::<i64, _>("id")?;
-        let name = player_name(&row, id)?;
         let date: &str = row.try_get("day")?;
+        let score = breakdown(&play);
+        if id == viewer && score.finished {
+            if date == end {
+                completed_today = Some(score.score);
+            } else if result.personal_best.as_ref().is_none_or(|best| {
+                score.score > best.score || (score.score == best.score && date < best.day.as_str())
+            }) {
+                result.personal_best = Some(DailyBest {
+                    score: score.score,
+                    day: date.to_owned(),
+                });
+            }
+        }
+        if !all_time && date < monday.as_str() {
+            continue;
+        }
+        let name = player_name(&row, id)?;
         let board_key = row
             .try_get::<Option<String>, _>("grid_incognito_key")?
             .unwrap_or_else(|| id.to_string());
-        let score = breakdown(&play);
         if all_time
             && row
                 .try_get::<Option<String>, _>("grid_incognito_key")?
@@ -323,6 +362,14 @@ async fn rankings(
             rank(&mut result.all_time, viewer);
             result.all_time.truncate(10);
         }
+    }
+    if let Some(score) = completed_today
+        && result
+            .personal_best
+            .as_ref()
+            .is_none_or(|best| score > best.score)
+    {
+        result.previous_best = result.personal_best.replace(DailyBest { score, day: end });
     }
     for (
         id,
@@ -544,6 +591,8 @@ async fn daily_data(
     result["today_leaders"] = json!(ranks.today.into_iter().take(3).collect::<Vec<_>>());
     result["week_leaders"] = json!(ranks.week.into_iter().take(3).collect::<Vec<_>>());
     result["week_days"] = json!(ranks.days);
+    result["personal_best"] = json!(ranks.personal_best);
+    result["previous_best"] = json!(ranks.previous_best);
     Ok(Some(result))
 }
 
@@ -684,6 +733,7 @@ pub(crate) async fn leaderboard(
         json!({
             "day":day.to_string(), "today_leaders": rankings.today, "week_leaders": rankings.week,
             "week_days": rankings.days, "all_time_leaders": rankings.all_time, "can_view_boards": can_view,
+            "personal_best": rankings.personal_best,
             "career_total_leaders": rankings.career_total, "career_average_leaders": rankings.career_average,
             "duel_leaders": match duel::rankings(&state.pool, id).await {
                 Ok(tables) => tables,

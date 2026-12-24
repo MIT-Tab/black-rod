@@ -96,6 +96,21 @@
                     <span>Points</span>
                     <strong>{{ score }}</strong>
                 </div>
+                {% if not infinite %}
+                    <div>
+                        {% if personal_best %}
+                            <a class="d-block" href="{% url 'core:immaculate_grid_leaderboard' %}#leaders-all-time">
+                                <span>Your best</span>
+                                <strong>{{ personal_best.score }}</strong>
+                                <span class="sr-only">View the all-time leaderboard</span>
+                            </a>
+                        {% else %}
+                            <span>Your best</span>
+                            <strong aria-hidden="true">—</strong>
+                            <span class="sr-only">No completed daily grids</span>
+                        {% endif %}
+                    </div>
+                {% endif %}
             </div>
             <p class="small text-muted mb-2">
                 Each incorrect guess costs 5 points.
@@ -104,11 +119,18 @@
             <div class="immaculate-feedback" aria-live="polite">
                 {% for message in messages %}<p class="mb-1">{{ message }}</p>{% endfor %}
                 {% if finished %}
-                    {% if given_up %}
-                        <p class="mb-1">Grid complete.</p>
-                    {% else %}
-                        <p class="mb-1">You solved every square!</p>
-                    {% endif %}
+                    <p class="mb-1">
+                        {% if previous_best %}
+                            <strong>New personal best!</strong>
+                            You beat {{ previous_best.score }} by {{ score - previous_best.score }} point{% if score - previous_best.score != 1 %}s{% endif %}.
+                        {% elif personal_best and score == personal_best.score and personal_best.day != day %}
+                            <strong>You tied your personal best!</strong>
+                        {% elif given_up %}
+                            Grid complete.
+                        {% else %}
+                            You solved every square!
+                        {% endif %}
+                    </p>
                 {% elif not messages and latest_guess %}
                     {% if latest_guess.score is None %}
                         <p class="mb-1">Incorrect guess for that square.</p>
