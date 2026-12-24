@@ -7,51 +7,81 @@ on:
     branches: [master]
   workflow_dispatch: {}
 
+# A new push to a pull request replaces its older run. Every master commit is still tested.
+concurrency:
+  group: rust-tests-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  RUSTUP_TOOLCHAIN: 1.94.0
+  # Only master saves the compiled dependencies. Pull requests can read master's cache.
+  SAVE_CACHE: ${{ github.ref == 'refs/heads/master' }}
+
 jobs:
   lint:
-    name: Rust formatting, lint, and release build
+    name: Rust formatting and lint
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - run: rustup toolchain install 1.94.0 --profile minimal --component rustfmt,clippy
-      - run: cargo +1.94.0 fmt --manifest-path rust/Cargo.toml --check
-      - run: cargo +1.94.0 clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings
-      - run: cargo +1.94.0 build --manifest-path rust/Cargo.toml --locked --release
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt,clippy
+      - run: cargo fmt --manifest-path rust/Cargo.toml --check
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: cargo clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings
+
+  release:
+    name: Rust release build
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: cargo build --manifest-path rust/Cargo.toml --locked --release
 
   native:
     name: Rust tests and coverage
     runs-on: ubuntu-24.04
     env:
       UNIT_TEST_FILES: '(^|/)src/(.*/)?tests\.rs$'
-    services:
-      memcached:
-        image: memcached:1.6
-        ports:
-          - 11211:11211
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: black_rod
-          POSTGRES_PASSWORD: fixture
-          POSTGRES_DB: black_rod_native_test
-          POSTGRES_INITDB_ARGS: --locale=C --encoding=UTF8
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd="pg_isready -U black_rod"
-          --health-interval=3s
-          --health-timeout=3s
-          --health-retries=10
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
           node-version-file: .nvmrc
           cache: npm
-      - run: npm ci
-      - run: npm run build
-      - run: rustup toolchain install 1.94.0 --profile minimal --component llvm-tools-preview
-      - run: cargo +1.94.0 install cargo-llvm-cov --version 0.9.2 --locked
+      - name: Start memcached and PostgreSQL
+        id: databases
+        background: true
+        run: |
+          docker run --detach --publish 11211:11211 memcached:1.6
+          docker run --detach --name postgres --publish 5432:5432 --tmpfs /var/lib/postgresql/data \
+            --env POSTGRES_USER=black_rod --env POSTGRES_PASSWORD=fixture --env POSTGRES_DB=black_rod_native_test \
+            --env POSTGRES_INITDB_ARGS='--locale=C --encoding=UTF8' postgres:17
+          timeout 60 sh -c 'until docker exec postgres pg_isready -h 127.0.0.1 -U black_rod; do sleep 1; done'
+      - name: Build the frontend
+        id: frontend
+        background: true
+        run: |
+          npm ci
+          npm run build
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component llvm-tools-preview
+      # The HTTP tests spend most of their time in libraries, which run far faster with light optimization.
+      - run: printf '[profile.dev.package."*"]\nopt-level = 1\n' >> ~/.cargo/config.toml
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: rust
+          save-if: ${{ env.SAVE_CACHE }}
+      - run: cargo install cargo-llvm-cov --version 0.9.2 --locked
+      - name: Compile the tests
+        # Listing the tests builds them without running any.
+        run: cargo llvm-cov --manifest-path rust/Cargo.toml --locked --no-report -- --list > /dev/null
+      - wait: [databases, frontend]
       - name: Run native tests on SQLite, PostgreSQL, and Chrome
         env:
           BLACK_ROD_TEST_POSTGRES_URL: postgres://black_rod:fixture@127.0.0.1:5432/black_rod_native_test
@@ -61,12 +91,12 @@ jobs:
           if [ -n "${CHROMEWEBDRIVER:-}" ]; then
             export CHROMEDRIVER_BIN="$CHROMEWEBDRIVER/chromedriver"
           fi
-          cargo +1.94.0 llvm-cov --manifest-path rust/Cargo.toml --locked --no-report
+          cargo llvm-cov --manifest-path rust/Cargo.toml --locked --no-report
       - name: Report Rust coverage
         run: |
-          cargo +1.94.0 llvm-cov report --manifest-path rust/Cargo.toml \
+          cargo llvm-cov report --manifest-path rust/Cargo.toml \
             --ignore-filename-regex "$UNIT_TEST_FILES" --lcov --output-path rust-coverage.lcov
-          cargo +1.94.0 llvm-cov report --manifest-path rust/Cargo.toml \
+          cargo llvm-cov report --manifest-path rust/Cargo.toml \
             --ignore-filename-regex "$UNIT_TEST_FILES" > rust-coverage.txt
           cat rust-coverage.txt
           {
@@ -83,5 +113,5 @@ jobs:
           if-no-files-found: error
       - name: Enforce the Rust line coverage floor
         run: |
-          cargo +1.94.0 llvm-cov report --manifest-path rust/Cargo.toml \
+          cargo llvm-cov report --manifest-path rust/Cargo.toml \
             --ignore-filename-regex "$UNIT_TEST_FILES" --fail-under-lines 70 > /dev/null
