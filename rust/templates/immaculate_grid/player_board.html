@@ -4,7 +4,7 @@
     {% render_bundle 'immaculate-grid' %}
 {% endblock extra_head %}
 {% block title %}
-    {% if personal %}Your grid · {{ day|date:"M j, Y" }}{% else %}{{ player_name }}{% endif %} · Immaculate Grid
+    {% if personal %}Your grid{% if completed_day %} · {{ completed_day|date:"M j, Y" }}{% elif day %} · {{ day|date:"M j, Y" }}{% endif %}{% else %}{{ player_name }}{% endif %} · Immaculate Grid
 {% endblock title %}
 {% block content %}
     <main class="immaculate-grid mx-auto my-4 my-md-5"
@@ -12,21 +12,30 @@
               data-immaculate-grid
               data-day="{{ day|date:'Y-m-d' }}"
               data-board="{{ board_id }}"
-              data-answers-url="{% url 'core:immaculate_grid_answers' %}"
+              {% if saved_query %}
+                  data-answers-url="{% url 'core:immaculate_grid_answers' %}?mode=saved&amp;{{ saved_query }}"
+              {% else %}
+                  data-answers-url="{% url 'core:immaculate_grid_answers' %}"
+              {% endif %}
           {% endif %}>
         {% if personal %}
-            <a href="{% url 'core:immaculate_grid_leaderboard' %}#leaders-personal">Back to your top 10</a>
+            <a href="{% url 'core:immaculate_grid_leaderboard' %}#{% if section %}{{ section }}{% else %}leaders-personal{% endif %}">Back to your top 10</a>
         {% else %}
             <a href="{% url 'core:immaculate_grid_leaderboard' %}{% if infinite %}#leaders-infinite{% endif %}">Back to leaderboard</a>
         {% endif %}
-        <p class="immaculate-date mt-3 mb-2">{% if infinite %}Completed infinite grid · {% endif %}{{ day|date:"F j, Y" }}</p>
+        {% if completed_day %}
+            <p class="immaculate-date mt-3 mb-2">{% if saved_round %}1v1 · Round {{ saved_round.number }}{% else %}Infinite{% endif %} · {{ completed_day|date:"F j, Y" }} · {{ clock }}</p>
+        {% elif day %}
+            <p class="immaculate-date mt-3 mb-2">{% if infinite %}Completed infinite grid · {% endif %}{{ day|date:"F j, Y" }}</p>
+        {% endif %}
         <h1>{% if personal %}Your grid{% else %}{{ player_name }}’s grid{% endif %}</h1>
         {% if unavailable %}
-            <p>There’s no completed grid available for your account on this date.</p>
+            <p>This completed grid isn’t available for your account.</p>
         {% else %}
+            {% if saved_round %}<p class="mb-1">{{ saved_round.label }} · {{ saved_round.elapsed }} elapsed</p>{% endif %}
             <p class="mb-1">{{ solved }}/9 solved {% if given_up %}· {{ given_up }} given up {% endif %}· {{ attempts }} guesses · {{ score }} total points</p>
             <p class="text-muted">
-                {{ rarity }} rarity points − {{ penalty }} penalty points.
+                {{ rarity }} rarity points − {{ penalty }} penalty points{% if saved_round and saved_round.time_penalty %} − {{ saved_round.time_penalty }} time penalty{% endif %}.
                 Best square {{ best|default_if_none:"—" }} · Worst square {{ worst|default_if_none:"—" }}
             </p>
             {% include "immaculate_grid/board_cells.html" %}

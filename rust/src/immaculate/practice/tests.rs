@@ -275,7 +275,7 @@ async fn exercise_practice_completion(give_up: bool) {
         assert_eq!(scores[0]["score"].as_f64(), Some(50.0));
     }
     assert_eq!(
-        rankings(&pool, 1).await.unwrap()[0]["score"],
+        rankings(&pool, 1).await.unwrap().leaders[0]["score"],
         expected_score
     );
     let mut request = Request::get(URL).body(Body::empty()).unwrap();
@@ -285,11 +285,11 @@ async fn exercise_practice_completion(give_up: bool) {
     let body = axum::body::to_bytes(response.into_body(), 1024 * 1024)
         .await
         .unwrap();
-    assert!(
-        String::from_utf8(body.to_vec())
-            .unwrap()
-            .contains("Copy results and link")
-    );
+    let html = std::str::from_utf8(&body).unwrap();
+    assert!(html.contains("Copy results and link"));
+    assert!(html.contains("/immaculate-grid/leaderboard/#leaders-infinite-personal"));
+    assert!(html.contains(&format!("<strong>{expected_score}</strong>")));
+    assert!(!html.contains("New personal best!") && !html.contains("You tied"));
     let results: Vec<(String, String)> = sqlx::query_as(
         "SELECT share_key,guesses FROM core_immaculategridinfiniteplay WHERE user_id=1",
     )
@@ -354,7 +354,9 @@ async fn practice_rankings_limit_completed_games_and_apply_miss_penalties() {
         vec![json!({"cell":0,"person":"d30","name":"Incomplete","score":999})],
     )
     .await;
-    let rows = rankings(&pool, 1).await.unwrap();
+    let results = rankings(&pool, 1).await.unwrap();
+    assert!(results.personal.is_empty());
+    let rows = results.leaders;
     assert_eq!(rows.len(), 10);
     let scores: Vec<_> = rows
         .iter()
@@ -365,6 +367,32 @@ async fn practice_rankings_limit_completed_games_and_apply_miss_penalties() {
         rows.iter()
             .all(|row| row["id"] == 2 && row["is_viewer"] == false)
     );
+    // The same user can improve and tie a record within one game day.
+    let finished = |points| {
+        (0..CELLS)
+            .map(|cell| json!({"cell":cell,"person":format!("d{cell}"),"name":"Answer","score":points}))
+            .collect()
+    };
+    store(101, 1, finished(50)).await;
+    store(102, 1, finished(60)).await;
+    let mut new_best = json!({"board_id":"102","finished":true,"score":540});
+    personal_summary(&pool, 1, &mut new_best).await.unwrap();
+    assert_eq!(new_best["personal_best"]["score"], 540);
+    assert_eq!(new_best["previous_best"]["score"], 450);
+    assert!(new_best["tied_best"].is_null());
+    store(103, 1, finished(60)).await;
+    let mut tie = json!({"board_id":"103","finished":true,"score":540});
+    personal_summary(&pool, 1, &mut tie).await.unwrap();
+    assert_eq!(tie["tied_best"], true);
+    assert!(tie["previous_best"].is_null());
+    let mut reopened = json!({"board_id":"102","finished":true,"score":540});
+    personal_summary(&pool, 1, &mut reopened).await.unwrap();
+    assert_eq!(reopened["tied_best"], true);
+    assert!(reopened["previous_best"].is_null());
+    let mut in_progress = json!({"board_id":"104","finished":false,"score":540});
+    personal_summary(&pool, 1, &mut in_progress).await.unwrap();
+    assert_eq!(in_progress["personal_best"]["score"], 540);
+    assert!(in_progress["tied_best"].is_null() && in_progress["previous_best"].is_null());
     let key = format!("{incomplete:032x}");
     let response = result(
         State(AppState::new(pool, 2026)),
@@ -425,7 +453,7 @@ async fn completed_games_survive_sessions_and_share_only_public_results() {
     save(&mut conn, &play, 1).await.unwrap();
     save(&mut conn, &play, 1).await.unwrap();
     drop(conn);
-    let leaders = rankings(&pool, 1).await.unwrap();
+    let leaders = rankings(&pool, 1).await.unwrap().leaders;
     assert_eq!(leaders.len(), 1);
     assert_eq!(leaders[0]["score"], 625);
     assert_eq!(leaders[0]["name"], "Incognito");

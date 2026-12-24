@@ -27,8 +27,22 @@ export default function initLeaderboard(board) {
     tables.forEach((table) => {
       table.toggleAttribute("hidden", table !== selected);
     });
+    // A 1v1 link identifies both the rules and whose results to show.
+    // Switching either control keeps the other choice, including on Back.
+    const section = selected?.getAttribute("aria-labelledby");
+    if (section?.startsWith("duel-")) {
+      const mode = section.replace(/-personal$/, "");
+      const suffix = section.endsWith("-personal") ? "-personal" : "";
+      active.querySelectorAll("[data-duel-scope] a").forEach((link) => {
+        const scope = link.hash.endsWith("-personal") ? "-personal" : "";
+        link.setAttribute("href", `#${mode}${scope}`);
+      });
+      active.querySelectorAll("[data-duel-modes] a").forEach((link) => {
+        link.setAttribute("href", link.hash.replace(/-personal$/, "") + suffix);
+      });
+    }
     active.querySelectorAll(".ranking-periods a").forEach((link) => {
-      if (link.hash.slice(1) === selected?.getAttribute("aria-labelledby")) {
+      if (link.hash.slice(1) === section) {
         link.setAttribute("aria-current", "true");
       }
     });

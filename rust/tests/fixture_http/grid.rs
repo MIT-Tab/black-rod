@@ -124,6 +124,7 @@ pub(super) async fn exercise_postgres_saved_daily_preview(pool: &AnyPool) {
     assert_eq!(status, StatusCode::OK);
     assert!(own.contains("8 given up"));
     assert!(own.contains("24 total points"));
+    exercise_infinite_history(pool).await;
 }
 
 #[tokio::test]
@@ -681,6 +682,141 @@ async fn daily_personal_best_distinguishes_first_finish_ties_and_improvements() 
         assert!(text.contains("364 points"));
         assert!(!text.contains("355"));
     }
+}
+
+#[tokio::test]
+async fn infinite_best_boards_are_scoped_to_the_player_and_survive_a_new_game() {
+    let (_dir, pool) = support::empty_sqlite().await;
+    exercise_infinite_history(&pool).await;
+}
+
+async fn exercise_infinite_history(pool: &AnyPool) {
+    let owner = support::create_user(pool, "infinite-history").await;
+    let other = support::create_user(pool, "infinite-rival").await;
+    let app = support::router(pool.clone());
+    let (player, _) = Browser::signin_as(&app, "infinite-history", false, "/").await;
+    let (rival, _) = Browser::signin_as(&app, "infinite-rival", false, "/").await;
+    let leaders = "/immaculate-grid/leaderboard/";
+    let infinite = "/immaculate-grid/infinite/";
+    assert!(player.get(&app, leaders).await.2.contains("Finish an"));
+    let sqlite = pool.acquire().await.unwrap().backend_name() == "SQLite";
+    let sql = if sqlite {
+        "INSERT INTO core_immaculategridinfiniteplay (user_id,share_key,board,guesses,completed_at)
+        VALUES ($1,$2,$3,$4,'2026-11-19 02:31:59') RETURNING CAST(id AS BIGINT)"
+    } else {
+        "INSERT INTO core_immaculategridinfiniteplay (user_id,share_key,board,guesses,completed_at)
+        VALUES ($1,$2,CAST($3 AS JSONB),CAST($4 AS JSONB),'2026-11-19 02:31:59+00') RETURNING CAST(id AS BIGINT)"
+    };
+    let save = async |user: i64, n: i64, value: i64, count: i64| {
+        let board = json!({"id":n, "date":"2026-11-17", "rows":clues("Saved"), "columns":clues("Column"),
+            "aliases":{},"clue_memberships":{}, "answers":vec![json!({});9]});
+        let mut guesses = vec![json!({"cell":2,"person":"d100","name":"Owner miss","score":null})];
+        for cell in (0..count).rev() {
+            guesses.push(json!({"cell":cell,"person":format!("d{cell}"),"name":format!("Person {n}-{cell}"),"score":value+cell}));
+        }
+        sqlx::query_scalar::<_, i64>(sql)
+            .bind(user)
+            .bind(format!("{n:032x}"))
+            .bind(board.to_string())
+            .bind(json!(guesses).to_string())
+            .fetch_one(pool)
+            .await
+            .unwrap()
+    };
+    for n in 100..110 {
+        save(other, n, 90, 9).await;
+    }
+    let unfinished = save(owner, 120, 92, 8).await;
+    let first = save(owner, 121, 50, 9).await;
+    let second = save(owner, 122, 50, 9).await;
+    for n in 123..134 {
+        save(owner, n, 170 - n, 9).await;
+    }
+    let summary = player.get(&app, infinite).await.2;
+    assert!(summary.contains("Your top 10 · Best 481"), "{summary}");
+    let (status, _, page) = player.get(&app, leaders).await;
+    assert_eq!(status, StatusCode::OK);
+    let doc = Html::parse_document(&page);
+    let selector = Selector::parse("#leaders-infinite-personal ~ tbody tr").unwrap();
+    let rows = doc.select(&selector).collect::<Vec<_>>();
+    assert_eq!(rows.len(), 10);
+    let link = Selector::parse("th a").unwrap();
+    let url = |id| format!("{leaders}me/?infinite={id}");
+    for (i, id) in [first, second].iter().enumerate() {
+        let row = rows[i];
+        assert_eq!(
+            row.select(&link).next().unwrap().attr("href"),
+            Some(url(*id).as_str())
+        );
+        assert_eq!(
+            row.select(&Selector::parse("td").unwrap())
+                .next()
+                .unwrap()
+                .inner_html(),
+            "1"
+        );
+        let text = row.text().collect::<String>();
+        assert!(
+            text.contains("481") && text.contains("Nov 18, 2026") && text.contains("9:31 PM EST"),
+            "{text}"
+        );
+    }
+    let preview = rows[0]
+        .select(&Selector::parse(".personal-grid-preview span").unwrap())
+        .map(|sq| sq.inner_html())
+        .collect::<Vec<_>>();
+    assert_eq!(
+        preview,
+        ["50", "51", "52", "53", "54", "55", "56", "57", "58"]
+    );
+    assert!(!page.contains("Owner miss"));
+    assert!(!page.contains(&url(unfinished)));
+    assert_eq!(
+        player.get(&app, &url(unfinished)).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let review =
+        format!("{GRID}answers/?mode=saved&infinite={first}&day=2026-11-17&board=121&cell=2");
+    assert_eq!(rival.get(&app, &url(first)).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(rival.get(&app, &review).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(
+        support::send(&app, "GET", &url(first), &[], "").await.0,
+        StatusCode::FOUND
+    );
+    assert_eq!(
+        player
+            .get(&app, &review.replace("board=121", "board=122"))
+            .await
+            .0,
+        StatusCode::NOT_FOUND
+    );
+    assert_eq!(
+        player.get(&app, &review.replace("11-17", "11-18")).await.0,
+        StatusCode::NOT_FOUND
+    );
+    for mode in ["on", "off"] {
+        let switch = player
+            .submit(&app, "/immaculate-grid/incognito/", &[("incognito", mode)])
+            .await;
+        assert_eq!(switch.0, StatusCode::FOUND);
+        let (status, headers, body) = player.get(&app, &url(first)).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(
+            headers[header::CACHE_CONTROL]
+                .to_str()
+                .unwrap()
+                .contains("private")
+        );
+        assert!(body.contains("481 total points") && body.contains("Person 121-0"));
+        assert!(body.contains("Owner miss") && body.contains("#leaders-infinite-personal"));
+        assert_eq!(body.matches("data-review-cell=").count(), 9);
+        assert_eq!(player.get(&app, &review).await.0, StatusCode::OK);
+    }
+    let shared = format!("{infinite}results/{:032x}/", 121);
+    let (status, _, page) = support::send(&app, "GET", &shared, &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(!page.contains("Owner miss") && !page.contains("data-review-cell"));
+    assert!(page.contains("#leaders-infinite"));
 }
 
 #[tokio::test]

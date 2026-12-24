@@ -527,8 +527,16 @@ const STAFF: &[(&str, &str)] = &[
         ".ranking-modes a[href='#leaders-infinite'][aria-current]",
     ),
     (
+        "/immaculate-grid/leaderboard/#leaders-infinite-personal",
+        ".ranking-periods a[href='#leaders-infinite-personal'][aria-current]",
+    ),
+    (
         "/immaculate-grid/leaderboard/#duel-points",
         ".ranking-periods a[href='#duel-points'][aria-current]",
+    ),
+    (
+        "/immaculate-grid/leaderboard/#duel-penalty-personal",
+        "[data-duel-modes] a[href='#duel-penalty-personal'][aria-current]",
     ),
     ("/DOTY", "caption"),
     ("/core/admin-tools/", ".card"),

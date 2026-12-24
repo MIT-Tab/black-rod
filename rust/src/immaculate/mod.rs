@@ -1,11 +1,11 @@
 mod catalog;
 pub(crate) mod duel;
 mod generate;
+mod history;
 mod near_miss;
 pub(crate) mod practice;
 mod scoring;
 
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 
 use axum::{
@@ -69,9 +69,12 @@ pub(super) fn game_day() -> NaiveDate {
     game_day_at(Utc::now())
 }
 
-fn game_day_at(now: DateTime<Utc>) -> NaiveDate {
+fn game_time(now: DateTime<Utc>) -> DateTime<FixedOffset> {
     now.with_timezone(&FixedOffset::west_opt(5 * 3600).unwrap())
-        .date_naive()
+}
+
+fn game_day_at(now: DateTime<Utc>) -> NaiveDate {
+    game_time(now).date_naive()
 }
 
 fn week_start(day: NaiveDate) -> NaiveDate {
@@ -239,10 +242,13 @@ fn rank(rows: &mut [Value], viewer: i64) {
             .then_with(|| a["id"].as_i64().cmp(&b["id"].as_i64()))
             .then_with(|| a["day"].as_str().cmp(&b["day"].as_str()))
     });
-    assign_places(rows, viewer);
+    assign_places(rows);
+    for row in rows {
+        row["is_viewer"] = json!(row["id"].as_i64() == Some(viewer));
+    }
 }
 
-fn assign_places(rows: &mut [Value], viewer: i64) {
+fn assign_places(rows: &mut [Value]) {
     let mut last = None;
     let mut place = 0;
     for (position, row) in rows.iter_mut().enumerate() {
@@ -252,7 +258,6 @@ fn assign_places(rows: &mut [Value], viewer: i64) {
             last = score;
         }
         row["rank"] = json!(place);
-        row["is_viewer"] = json!(row["id"].as_i64() == Some(viewer));
     }
 }
 
@@ -302,9 +307,7 @@ async fn rankings(
     };
     let mut career = BTreeMap::<i64, (String, i64, i64)>::new();
     let mut weekly = BTreeMap::<i64, WeeklyPlayer>::new();
-    // The daily page only needs the record and the score it beat.
-    let personal_limit = if all_time { 10 } else { 2 };
-    let mut personal = BTreeMap::new();
+    let mut personal = history::PersonalBests::new(all_time);
     while let Some(row) = rows.next().await {
         let row = row?;
         let play: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
@@ -314,22 +317,8 @@ async fn rankings(
         let id = row.try_get::<i64, _>("id")?;
         let date: &str = row.try_get("day")?;
         let score = breakdown(&play);
-        if id == viewer && score.finished {
-            let key = (Reverse(score.score), date.to_owned());
-            if personal.len() < personal_limit
-                || personal.keys().next_back().is_some_and(|last| &key < last)
-            {
-                let squares = all_time.then(|| {
-                    solved(&play)
-                        .values()
-                        .filter_map(|guess| guess.score)
-                        .collect::<Vec<_>>()
-                });
-                personal.insert(key, (score, squares));
-                if personal.len() > personal_limit {
-                    personal.pop_last();
-                }
-            }
+        if id == viewer {
+            personal.consider(date, None, score, &play);
         }
         if !all_time && date < monday.as_str() {
             continue;
@@ -368,20 +357,7 @@ async fn rankings(
             result.all_time.truncate(10);
         }
     }
-    for ((_, date), (score, squares)) in personal {
-        let entry = if let Some(squares) = squares {
-            // The link always resolves to the signed-in player, even after an incognito switch.
-            let mut row = score_row(viewer, "You", "me", &date, score);
-            row["squares"] = json!(squares);
-            row
-        } else {
-            json!({"day":date, "score":score.score})
-        };
-        result.personal.push(entry);
-    }
-    if all_time {
-        assign_places(&mut result.personal, viewer);
-    }
+    result.personal = personal.rows()?;
     for (
         id,
         WeeklyPlayer {
@@ -729,6 +705,9 @@ pub(crate) async fn leaderboard(
     let Ok(rankings) = rankings(&state.pool, day, id, true).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
+    let Ok(infinite) = practice::rankings(&state.pool, id).await else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
     let Ok(active_board) = board(&state.pool, day).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
@@ -753,10 +732,7 @@ pub(crate) async fn leaderboard(
                 Ok(tables) => tables,
                 Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
             },
-            "infinite_leaders": match practice::rankings(&state.pool, id).await {
-                Ok(leaders) => leaders,
-                Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
-            },
+            "infinite_leaders": infinite.leaders, "infinite_personal": infinite.personal,
         }),
         StatusCode::OK,
     )
@@ -784,10 +760,13 @@ async fn player_board_on(
     let Some(viewer) = user.id else {
         return uncached(login::redirect_to_login(uri));
     };
-    let filter = url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes())
-        .filter(|(key, _)| key == "day")
-        .last();
-    let day = filter.map_or_else(|| Ok(today), |(_, day)| day.parse::<NaiveDate>());
+    let fields = login::form_values(uri.query().unwrap_or_default().as_bytes());
+    if player_key == "me" && (fields.contains_key("infinite") || fields.contains_key("room")) {
+        return history::page(state, &user, uri, &fields).await;
+    }
+    let day = fields
+        .get("day")
+        .map_or_else(|| Ok(today), |day| day.parse::<NaiveDate>());
     let Ok(day) = day else {
         return StatusCode::NOT_FOUND.into_response();
     };
@@ -1428,7 +1407,16 @@ pub(crate) async fn answers(
     }
     let infinite = field("mode") == "infinite";
     let duel = field("mode") == "duel";
-    let (board, guesses) = if duel {
+    let saved = field("mode") == "saved";
+    let (board, guesses) = if saved {
+        match history::load(&state.pool, user_id, &fields).await {
+            Ok(Some(play)) if play.board.id == id && play.board.date == day => {
+                (play.board, play.guesses)
+            }
+            Ok(_) => return json_error(StatusCode::NOT_FOUND, "This grid is unavailable."),
+            Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
+        }
+    } else if duel {
         match duel::review(&state.pool, &fields, user_id, id, day).await {
             Ok(Some(play)) => play,
             Ok(None) => return json_error(StatusCode::NOT_FOUND, "This round is unavailable."),
@@ -1460,7 +1448,7 @@ pub(crate) async fn answers(
         };
         (board, guesses)
     };
-    if !duel && solved(&guesses).len() != CELLS {
+    if !duel && !saved && solved(&guesses).len() != CELLS {
         return json_error(
             StatusCode::FORBIDDEN,
             "Finish all nine squares to view valid answers.",

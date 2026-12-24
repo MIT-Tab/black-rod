@@ -16,8 +16,8 @@ use crate::{
 };
 
 use super::{
-    Board, CELLS, Guess, catalog, clues_visible, game_day, generate, pick_guess,
-    redirect_with_message, render, scoring, submitted_debater, uncached,
+    Board, CELLS, Guess, catalog, clues_visible, game_day, generate, history::PersonalBests,
+    pick_guess, redirect_with_message, render, scoring, submitted_debater, uncached,
 };
 
 const SESSION_KEY: &str = "immaculate_grid_practice";
@@ -158,6 +158,12 @@ async fn page_on(state: &AppState, request: Request, day: NaiveDate) -> Response
                 data["share_results"].as_str().unwrap_or_default()
             ));
         }
+    }
+    if personal_summary(&state.pool, user.id.unwrap(), &mut data)
+        .await
+        .is_err()
+    {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
     let messages = flash::messages(&parts.headers, secret);
     let Ok((csrf, token)) = login::csrf_tokens(&parts.headers) else {
@@ -309,15 +315,72 @@ async fn save(conn: &mut AnyConnection, play: &Play, user: i64) -> Result<(), cr
     Ok(())
 }
 
-pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Vec<Value>, crate::ApiError> {
+async fn personal_summary(
+    pool: &AnyPool,
+    viewer: i64,
+    data: &mut Value,
+) -> Result<(), crate::ApiError> {
+    // Only read this player's guesses here. Published boards can be much larger.
     let mut rows = sqlx::query(
-        "SELECT CAST(p.user_id AS BIGINT) AS id, p.share_key,
-        CAST(p.guesses AS TEXT) AS guesses, SUBSTR(CAST(p.completed_at AS TEXT), 1, 10) AS day,
+        "SELECT CAST(id AS BIGINT) AS play_id, share_key, CAST(guesses AS TEXT) AS guesses,
+                CAST(completed_at AS TEXT) AS completed_at
+         FROM core_immaculategridinfiniteplay WHERE user_id=$1",
+    )
+    .bind(viewer)
+    .fetch(pool);
+    let mut personal = PersonalBests::new(false);
+    let current = data["board_id"]
+        .as_str()
+        .and_then(|value| value.parse::<u128>().ok())
+        .map(|id| format!("{id:032x}"));
+    let mut saved_id = None;
+    while let Some(row) = rows.next().await {
+        let row = row?;
+        let play_id = row.try_get("play_id")?;
+        if current.as_deref() == Some(row.try_get::<&str, _>("share_key")?) {
+            saved_id = Some(play_id);
+        }
+        let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
+        personal.consider(
+            row.try_get("completed_at")?,
+            Some(play_id),
+            scoring::breakdown(&guesses),
+            &guesses,
+        );
+    }
+    let scores = personal.rows()?;
+    if let Some(best) = scores.first() {
+        data["personal_best"] = best.clone();
+        if data["finished"] == true && data["score"] == best["score"] && saved_id.is_some() {
+            // A second device might have tied this board since it was finished.
+            if scores
+                .get(1)
+                .is_some_and(|other| other["score"] == best["score"])
+            {
+                data["tied_best"] = json!(true);
+            } else if best["infinite_id"].as_i64() == saved_id {
+                data["previous_best"] = json!(scores.get(1));
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) struct Rankings {
+    pub leaders: Vec<Value>,
+    pub personal: Vec<Value>,
+}
+
+pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Rankings, crate::ApiError> {
+    let mut rows = sqlx::query(
+        "SELECT CAST(p.user_id AS BIGINT) AS id, p.share_key, CAST(p.id AS BIGINT) AS play_id,
+        CAST(p.guesses AS TEXT) AS guesses, CAST(p.completed_at AS TEXT) AS completed_at,
         u.username, u.first_name, u.last_name, u.grid_incognito_key
         FROM core_immaculategridinfiniteplay p JOIN core_user u ON u.id = p.user_id",
     )
     .fetch(pool);
     let mut leaders = Vec::new();
+    let mut personal = PersonalBests::new(true);
     while let Some(row) = rows.next().await {
         let row = row?;
         let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
@@ -326,17 +389,24 @@ pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Vec<Value>, 
             continue;
         }
         let id = row.try_get("id")?;
+        let completed: &str = row.try_get("completed_at")?;
+        if id == viewer {
+            personal.consider(completed, Some(row.try_get("play_id")?), score, &guesses);
+        }
         let name = super::player_name(&row, id)?;
         let mut entry = serde_json::to_value(score).map_err(|_| crate::ApiError::Serialization)?;
         entry["id"] = json!(id);
         entry["name"] = json!(name);
         entry["share_key"] = json!(row.try_get::<&str, _>("share_key")?);
-        entry["day"] = json!(row.try_get::<&str, _>("day")?);
+        entry["day"] = json!(completed.get(..10));
         leaders.push(entry);
         super::rank(&mut leaders, viewer);
         leaders.truncate(10);
     }
-    Ok(leaders)
+    Ok(Rankings {
+        leaders,
+        personal: personal.rows()?,
+    })
 }
 
 pub(crate) async fn result(

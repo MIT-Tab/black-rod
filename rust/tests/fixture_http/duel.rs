@@ -155,6 +155,10 @@ pub(super) async fn exercise(pool: &AnyPool) {
         let review = format!(
             "/immaculate-grid/answers/?mode=duel&day=2026-04-25&board=123&room={code}&cell=0"
         );
+        let saved = format!("/immaculate-grid/leaderboard/me/?room={code}&round=1");
+        let saved_answers = review.replace("mode=duel", "mode=saved&round=1");
+        assert_eq!(a.get(&app, &saved).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(a.get(&app, &saved_answers).await.0, StatusCode::NOT_FOUND);
         assert_eq!(a.get(&app, &review).await.0, StatusCode::NOT_FOUND);
         let markup = a.get(&app, url).await.2;
         assert!(markup.contains("data-cell=\"0\""));
@@ -223,11 +227,35 @@ pub(super) async fn exercise(pool: &AnyPool) {
             }
         }
         assert_eq!(snapshot(&app, url, &a).await["phase"], "finished");
-        assert!(a.get(&app, url).await.2.contains("You won"));
+        let winner = a.get(&app, url).await.2;
+        assert!(winner.contains("You won"));
+        assert!(winner.contains(&format!("#duel-{mode}-personal")));
         let other = b.get(&app, url).await.2;
         assert!(other.contains("You lost") && other.contains("DuelAnswer Number0"));
         assert_eq!(a.get(&app, &review).await.0, StatusCode::OK);
         assert_eq!(observer.get(&app, &review).await.0, StatusCode::NOT_FOUND);
+        let (status, _, archived) = a.get(&app, &saved).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(archived.contains("DuelAnswer Number0"));
+        assert!(archived.contains(&format!("#duel-{mode}-personal")));
+        assert_eq!(archived.matches("data-review-cell=").count(), 9);
+        if mode == "penalty" {
+            assert!(archived.contains("34 total points"));
+            assert!(archived.contains("6 time penalty"));
+        }
+        assert_eq!(a.get(&app, &saved_answers).await.0, StatusCode::OK);
+        assert_eq!(observer.get(&app, &saved).await.0, StatusCode::NOT_FOUND);
+        assert_eq!(
+            observer.get(&app, &saved_answers).await.0,
+            StatusCode::NOT_FOUND
+        );
+        assert_eq!(
+            a.get(&app, &saved.replace("round=1", "round=2")).await.0,
+            StatusCode::NOT_FOUND
+        );
+        if mode == "race" {
+            assert_eq!(b.get(&app, &saved).await.0, StatusCode::NOT_FOUND);
+        }
     }
     let (_, _, body) = a.get(&app, "/immaculate-grid/leaderboard/").await;
     let doc = Html::parse_document(&body);
@@ -240,6 +268,24 @@ pub(super) async fn exercise(pool: &AnyPool) {
             .text()
             .collect::<String>();
         assert!(row.contains("DuelHost") && row.contains(score), "{row}");
+        let selector = Selector::parse(&format!("#duel-{mode}-personal ~ tbody tr")).unwrap();
+        let personal = doc.select(&selector).next().unwrap();
+        assert!(personal.text().collect::<String>().contains(score));
+        assert!(
+            personal
+                .select(&Selector::parse("a").unwrap())
+                .next()
+                .unwrap()
+                .attr("href")
+                .unwrap()
+                .contains("&round=1")
+        );
+        assert_eq!(
+            personal
+                .select(&Selector::parse(".personal-grid-preview span").unwrap())
+                .count(),
+            9
+        );
     }
     let solo: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM core_immaculategridinfiniteplay WHERE user_id=$1")
