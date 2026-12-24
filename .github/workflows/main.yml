@@ -18,9 +18,19 @@ jobs:
         with:
           node-version-file: '.nvmrc'
           cache: npm
+      - name: Restore compiled dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            rust/target
+          key: deploy-rust-1.94.0-${{ hashFiles('rust/Cargo.toml', 'rust/Cargo.lock') }}
       - name: Build the Linux Rust release
         run: |
           rustup toolchain install 1.94.0 --profile minimal
+          # Only dependencies may come from the cache. The site itself is always compiled from this commit.
+          cargo +1.94.0 clean --manifest-path rust/Cargo.toml --locked --release -p black-rod
           cargo +1.94.0 build --manifest-path rust/Cargo.toml --release --locked
           npm ci
           npm run build
