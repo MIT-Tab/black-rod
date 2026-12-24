@@ -226,11 +226,13 @@ fn hybrid(people: &[Value]) -> bool {
         == 2
 }
 
+/// Varsity awards, novice awards, and the novice places left out because the
+/// team is already listed in varsity.
 async fn team_awards(
     conn: &mut AnyConnection,
     tournament: &Tournament,
     origin: &str,
-) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
+) -> Result<(Vec<Value>, Vec<Value>, Vec<i64>), ApiError> {
     let rows = sqlx::query(AWARDS)
         .bind(tournament.id)
         .fetch_all(&mut *conn)
@@ -246,10 +248,13 @@ async fn team_awards(
     let mut varsity_ids = HashSet::new();
     let mut varsity = Vec::new();
     let mut novice = Vec::new();
+    let mut listed_in_varsity = Vec::new();
     for row in rows {
         let division = row.try_get::<i64, _>("division")?;
         let team_id = row.try_get::<i64, _>("team_id")?;
+        let place: i64 = row.try_get("place")?;
         if division == 0 && varsity_ids.contains(&team_id) {
+            listed_in_varsity.push(place);
             continue;
         }
         let people = all_members.get(&team_id).unwrap_or(&empty_members);
@@ -260,7 +265,6 @@ async fn team_awards(
             people,
             origin,
         );
-        let place: i64 = row.try_get("place")?;
         let result = json!({
             "id": row.try_get::<i64, _>("id")?, "place": place,
             "place_display": place_display(place),
@@ -275,7 +279,7 @@ async fn team_awards(
             novice.push(result);
         }
     }
-    Ok((varsity, novice))
+    Ok((varsity, novice, listed_in_varsity))
 }
 
 async fn speaker_awards(
@@ -343,7 +347,7 @@ async fn load(
 ) -> Result<Value, ApiError> {
     let mut tx = read_transaction(&state.pool).await?;
     let tournament = tournament(&mut tx, id, origin).await?;
-    let (varsity, novice) = team_awards(&mut tx, &tournament, origin).await?;
+    let (varsity, novice, _) = team_awards(&mut tx, &tournament, origin).await?;
     let (varsity_speakers, novice_speakers) = speaker_awards(&mut tx, &tournament, origin).await?;
     let has_rounds = sqlx::query_scalar::<_, i64>(
         "
@@ -475,7 +479,17 @@ async fn html(
 ) -> Result<String, ApiError> {
     let mut tx = read_transaction(&state.pool).await?;
     let tournament = tournament(&mut tx, id, "").await?;
-    let (varsity_team_results, novice_team_results) = team_awards(&mut tx, &tournament, "").await?;
+    let (varsity_team_results, mut novice_team_results, listed_in_varsity) =
+        team_awards(&mut tx, &tournament, "").await?;
+    // The other novice teams move up. A place missing from the records stays missing.
+    for row in &mut novice_team_results {
+        let place = row["place"].as_i64().unwrap_or_default();
+        let skipped = listed_in_varsity
+            .iter()
+            .filter(|&&varsity| varsity < place)
+            .count();
+        row["place"] = (place - i64::try_from(skipped).unwrap_or_default()).into();
+    }
     let (mut varsity_speaker_results, mut novice_speaker_results) =
         speaker_awards(&mut tx, &tournament, "").await?;
     for row in varsity_speaker_results

@@ -1,6 +1,6 @@
 /// The season of the first National Championship, held in spring 1981.
 pub(crate) const FIRST_SEASON: i32 = 1980;
-/// The first season with standings. Earlier seasons keep only their championships.
+/// The first season with standings. Earlier seasons keep only the places on record.
 /// The league published 1996-97 as places without points, so those rows hold 0.
 pub(crate) const FIRST_SCORED_SEASON: i32 = 1996;
 /// The first season on the current points scale. Earlier standings stay as the

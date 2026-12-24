@@ -1051,13 +1051,14 @@ async fn rows(
                 cells.push(vec![(row.try_get("name")?, url)]);
                 let date: String = row.try_get("date")?;
                 let season: String = row.try_get("season")?;
-                let format = if season.as_str() < "1996" {
-                    "%Y"
-                } else {
-                    "%m/%d/%Y"
-                };
                 let date = chrono::NaiveDate::parse_from_str(&date, "%Y-%m-%d")
-                    .map(|date| date.format(format).to_string())
+                    .map(|date| {
+                        if season.as_str() < "1996" {
+                            crate::schedule::half_season(date)
+                        } else {
+                            date.format("%m/%d/%Y").to_string()
+                        }
+                    })
                     .unwrap_or(date);
                 let season = season
                     .parse()

@@ -22,10 +22,11 @@
         <nav aria-label="Schedule links">
             {% if sheet_url %}<a href="{{ sheet_url }}" target="_blank" rel="noopener noreferrer">Spreadsheet</a>{% endif %}
             <a href="{{ google_calendar_url }}" target="_blank" rel="noopener noreferrer">Google Calendar</a>
-            <a href="{{ ics_url }}">Download .ics</a>
+            {% if days_recorded %}<a href="{{ ics_url }}">Download .ics</a>{% endif %}
         </nav>
     </header>
     {% if tournaments %}
+        {% if days_recorded %}
         <div class="filters" hidden>
             <select id="period" aria-label="Date range">
                 <option value="next"{% if is_current_season %} selected{% endif %}>Upcoming</option>
@@ -43,6 +44,7 @@
             <span id="total" role="status"></span>
             <button type="button" id="earlier">Past events</button>
         </div>
+        {% endif %}
         <table class="dates" aria-label="APDA events for {{ season_display }}">
             <colgroup><col class="when"><col><col class="format"></colgroup>
             <thead><tr><th scope="col">Date</th><th scope="col">Event</th><th scope="col">Format</th></tr></thead>

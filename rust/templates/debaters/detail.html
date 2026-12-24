@@ -323,7 +323,7 @@
             </h5>
             <hr />
             {% if results and results.0.tournament.recovered and not object.recovered %}
-                <p class="text-muted small">Recovered from APDA's old website and matched to this profile by name.</p>
+                <p class="text-muted small">Recovered from old records and matched to this profile by name.</p>
             {% endif %}
             {% for tournament in results %}
                 {% if tournament.tab_card and user.is_authenticated %}
@@ -378,7 +378,7 @@
                                 <td colspan="2">
                                     <a href="{{ tournament.tournament.get_absolute_url }}">{{ tournament.tournament.name }}</a>
                                 </td>
-                                <td>{{ tournament.tournament.date|date:'M j' }}</td>
+                                <td>{% if tournament.tournament.season < "1996" %}{{ tournament.tournament.date|half_season }}{% else %}{{ tournament.tournament.date|date:'M j' }}{% endif %}</td>
                                 <td {% if not tournament.team and not tournament.tab_card %}colspan="3"{% elif not tournament.team %}colspan="2"{% endif %}>
                                     {{ tournament.tournament.get_season_display }}
                                 </td>

@@ -62,7 +62,7 @@
                     <td>
                         <a href="{% url 'core:tournament_detail' pk=result.result.tournament.id %}">{{ result.result.tournament.name }}</a>
                     </td>
-                    <td>{% if result.result.tournament.season >= "1996" %}{{ result.result.tournament.date|date:"M j" }}{% endif %}</td>
+                    <td>{% if result.result.tournament.season < "1996" %}{{ result.result.tournament.date|half_season }}{% else %}{{ result.result.tournament.date|date:"M j" }}{% endif %}</td>
                     <td>{{ result.result.tournament.get_season_display }}</td>
                     <td>{{ result.result.get_type_of_place_display }}</td>
                 {% else %}
@@ -70,7 +70,7 @@
                     <td>
                         <a href="{% url 'core:tournament_detail' pk=result.tournament.id %}">{{ result.tournament.name }}</a>
                     </td>
-                    <td>{% if result.tournament.season >= "1996" %}{{ result.tournament.date|date:"M j" }}{% endif %}</td>
+                    <td>{% if result.tournament.season < "1996" %}{{ result.tournament.date|half_season }}{% else %}{{ result.tournament.date|date:"M j" }}{% endif %}</td>
                     <td>{{ result.tournament.get_season_display }}</td>
                     <td>{{ result.record }}</td>
                 {% endif %}

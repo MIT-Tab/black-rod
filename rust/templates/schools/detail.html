@@ -65,7 +65,7 @@
                             <td>
                                 <a href="{{ tournament.get_absolute_url }}">{{ tournament.name }}</a>
                             </td>
-                            <td>{% if tournament.season >= "1996" %}{{ tournament.date|date:"M j" }}{% endif %}</td>
+                            <td>{% if tournament.season < "1996" %}{{ tournament.date|half_season }}{% else %}{{ tournament.date|date:"M j" }}{% endif %}</td>
                             <td>{{ tournament.get_season_display }}</td>
                         </tr>
                     {% empty %}

@@ -813,6 +813,10 @@ static TEMPLATES: LazyLock<Result<Environment<'static>, minijinja::Error>> = Laz
         url.path_segments_mut().unwrap().pop_if_empty().push(&name);
         url.path().to_owned()
     });
+    environment.add_filter("half_season", |value: String| {
+        chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")
+            .map_or(String::new(), crate::schedule::half_season)
+    });
     environment.add_filter("short_date", |value: String| {
         chrono::NaiveDate::parse_from_str(&value, "%Y-%m-%d")
             .map_or(String::new(), |date| date.format("%b %-d").to_string())

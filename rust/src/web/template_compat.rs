@@ -858,7 +858,7 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         .replace("round.round|opponent_side:team", "round.opponent_side")
         .replace("round.round|opponent:team", "round.opponent.name")
         .replace("round.round|wl:team", "round.result")
-        .replace("loop.index|place_as_round_filter:result.ghost_points", "loop.index|award_place(result.ghost_points)")
+        .replace("result.place|place_as_round_filter:result.ghost_points", "result.place|award_place(result.ghost_points)")
         .replace("{{ result.team }}", "{{ result.team.name }}")
         .replace("{{ result.team.debaters_display|safe }}", r#"{% for debater in result.team.debaters %}<a href="{{ debater.url }}">{{ debater.name }}</a>{% if not loop.last %} and {% endif %}{% endfor %}"#)
         .replace("video.get_round_display", "video.round")
