@@ -756,6 +756,13 @@ async fn daily_preview_and_leaderboards_rank_only_the_eligible_games() {
         .chain((1..10).map(|day| 900 - 9 * day))
         .collect();
     assert_eq!(scores(&ranks.all_time), expected);
+    assert_eq!(scores(&ranks.personal), expected);
+    assert_eq!(
+        ranks.personal[0]["squares"],
+        json!([100, 100, 100, 100, 100, 100, 100, 100, 100])
+    );
+    assert_eq!(ranks.personal[0]["penalty"], 5);
+    assert_eq!(ranks.personal[9]["rank"], 10);
     assert!(ranks.all_time.iter().all(|row| row["is_viewer"] == true));
     let outside = daily_data(&state, day, 2).await.unwrap().unwrap();
     assert_eq!(
@@ -763,7 +770,10 @@ async fn daily_preview_and_leaderboards_rank_only_the_eligible_games() {
         json!({"score":45,"day":"2026-10-14"})
     );
     let full = rankings(&pool, day, 2, true).await.unwrap();
-    assert_eq!(json!(full.personal_best), outside["personal_best"]);
+    assert_eq!(scores(&full.personal), [45, 45]);
+    assert_eq!(full.personal[0]["day"], outside["personal_best"]["day"]);
+    assert_eq!(full.personal[1]["day"], "2026-11-15");
+    assert!(full.personal.iter().all(|row| row["rank"] == 1));
     assert!(full.all_time.iter().all(|row| row["is_viewer"] == false));
     assert!(daily_data(&state, day, 3).await.unwrap().unwrap()["personal_best"].is_null());
 }

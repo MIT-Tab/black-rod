@@ -99,10 +99,10 @@
                 {% if not infinite %}
                     <div>
                         {% if personal_best %}
-                            <a class="d-block" href="{% url 'core:immaculate_grid_leaderboard' %}#leaders-all-time">
+                            <a class="d-block" href="{% url 'core:immaculate_grid_leaderboard' %}#leaders-personal">
                                 <span>Your best</span>
                                 <strong>{{ personal_best.score }}</strong>
-                                <span class="sr-only">View the all-time leaderboard</span>
+                                <span class="sr-only">View your top 10 daily grids</span>
                             </a>
                         {% else %}
                             <span>Your best</span>

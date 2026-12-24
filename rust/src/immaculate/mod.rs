@@ -5,6 +5,7 @@ mod near_miss;
 pub(crate) mod practice;
 mod scoring;
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, HashSet};
 
 use axum::{
@@ -53,7 +54,8 @@ const RANKINGS: &str = "
 const PLAYER: &str = "
     SELECT CAST(p.user_id AS BIGINT) AS id, CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
     FROM core_immaculategridplay p JOIN core_user u ON p.user_id = u.id
-    WHERE p.board_id = $1 AND COALESCE(u.grid_incognito_key, CAST(u.id AS TEXT)) = $2
+    WHERE p.board_id = $1 AND CASE WHEN $2 = 'me' THEN p.user_id = $3
+        ELSE COALESCE(u.grid_incognito_key, CAST(u.id AS TEXT)) = $2 END
 ";
 const PERSON: &str = "
     SELECT CAST(d.id AS BIGINT) AS id, CAST(d.alias_group_id AS BIGINT) AS alias_group,
@@ -237,6 +239,10 @@ fn rank(rows: &mut [Value], viewer: i64) {
             .then_with(|| a["id"].as_i64().cmp(&b["id"].as_i64()))
             .then_with(|| a["day"].as_str().cmp(&b["day"].as_str()))
     });
+    assign_places(rows, viewer);
+}
+
+fn assign_places(rows: &mut [Value], viewer: i64) {
     let mut last = None;
     let mut place = 0;
     for (position, row) in rows.iter_mut().enumerate() {
@@ -250,19 +256,12 @@ fn rank(rows: &mut [Value], viewer: i64) {
     }
 }
 
-#[derive(serde::Serialize)]
-struct DailyBest {
-    score: i64,
-    day: String,
-}
-
 struct Rankings {
     today: Vec<Value>,
     week: Vec<Value>,
     days: Vec<String>,
     all_time: Vec<Value>,
-    personal_best: Option<DailyBest>,
-    previous_best: Option<DailyBest>,
+    personal: Vec<Value>,
     career_total: Vec<Value>,
     career_average: Vec<Value>,
 }
@@ -297,14 +296,15 @@ async fn rankings(
         week: Vec::new(),
         days: dates,
         all_time: Vec::new(),
-        personal_best: None,
-        previous_best: None,
+        personal: Vec::new(),
         career_total: Vec::new(),
         career_average: Vec::new(),
     };
     let mut career = BTreeMap::<i64, (String, i64, i64)>::new();
     let mut weekly = BTreeMap::<i64, WeeklyPlayer>::new();
-    let mut completed_today = None;
+    // The daily page only needs the record and the score it beat.
+    let personal_limit = if all_time { 10 } else { 2 };
+    let mut personal = BTreeMap::new();
     while let Some(row) = rows.next().await {
         let row = row?;
         let play: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
@@ -315,15 +315,20 @@ async fn rankings(
         let date: &str = row.try_get("day")?;
         let score = breakdown(&play);
         if id == viewer && score.finished {
-            if date == end {
-                completed_today = Some(score.score);
-            } else if result.personal_best.as_ref().is_none_or(|best| {
-                score.score > best.score || (score.score == best.score && date < best.day.as_str())
-            }) {
-                result.personal_best = Some(DailyBest {
-                    score: score.score,
-                    day: date.to_owned(),
+            let key = (Reverse(score.score), date.to_owned());
+            if personal.len() < personal_limit
+                || personal.keys().next_back().is_some_and(|last| &key < last)
+            {
+                let squares = all_time.then(|| {
+                    solved(&play)
+                        .values()
+                        .filter_map(|guess| guess.score)
+                        .collect::<Vec<_>>()
                 });
+                personal.insert(key, (score, squares));
+                if personal.len() > personal_limit {
+                    personal.pop_last();
+                }
             }
         }
         if !all_time && date < monday.as_str() {
@@ -363,13 +368,19 @@ async fn rankings(
             result.all_time.truncate(10);
         }
     }
-    if let Some(score) = completed_today
-        && result
-            .personal_best
-            .as_ref()
-            .is_none_or(|best| score > best.score)
-    {
-        result.previous_best = result.personal_best.replace(DailyBest { score, day: end });
+    for ((_, date), (score, squares)) in personal {
+        let entry = if let Some(squares) = squares {
+            // The link always resolves to the signed-in player, even after an incognito switch.
+            let mut row = score_row(viewer, "You", "me", &date, score);
+            row["squares"] = json!(squares);
+            row
+        } else {
+            json!({"day":date, "score":score.score})
+        };
+        result.personal.push(entry);
+    }
+    if all_time {
+        assign_places(&mut result.personal, viewer);
     }
     for (
         id,
@@ -591,8 +602,11 @@ async fn daily_data(
     result["today_leaders"] = json!(ranks.today.into_iter().take(3).collect::<Vec<_>>());
     result["week_leaders"] = json!(ranks.week.into_iter().take(3).collect::<Vec<_>>());
     result["week_days"] = json!(ranks.days);
-    result["personal_best"] = json!(ranks.personal_best);
-    result["previous_best"] = json!(ranks.previous_best);
+    result["personal_best"] = json!(ranks.personal.first());
+    // Equal scores sort by earliest date, so today is first only on a new high.
+    if result["personal_best"]["day"] == result["day"] {
+        result["previous_best"] = json!(ranks.personal.get(1));
+    }
     Ok(Some(result))
 }
 
@@ -733,7 +747,7 @@ pub(crate) async fn leaderboard(
         json!({
             "day":day.to_string(), "today_leaders": rankings.today, "week_leaders": rankings.week,
             "week_days": rankings.days, "all_time_leaders": rankings.all_time, "can_view_boards": can_view,
-            "personal_best": rankings.personal_best,
+            "personal_best": rankings.personal.first(), "personal_leaders": rankings.personal,
             "career_total_leaders": rankings.career_total, "career_average_leaders": rankings.career_average,
             "duel_leaders": match duel::rankings(&state.pool, id).await {
                 Ok(tables) => tables,
@@ -777,15 +791,29 @@ async fn player_board_on(
     let Ok(day) = day else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    if !(week_start(today)..=today).contains(&day) {
-        return StatusCode::NOT_FOUND.into_response();
+    let personal = player_key == "me";
+    let unavailable = || {
+        if !personal {
+            return StatusCode::NOT_FOUND.into_response();
+        }
+        render(
+            state,
+            &user,
+            uri,
+            "immaculate_grid/player_board.html",
+            json!({"personal":true,"unavailable":true,"day":day.to_string()}),
+            StatusCode::NOT_FOUND,
+        )
+    };
+    if day > today || (!personal && day < week_start(today)) {
+        return unavailable();
     }
     let board = match current_board(state, day).await {
         Ok(Some(board)) => board,
-        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Ok(None) => return unavailable(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
-    if day == today {
+    if !personal && day == today {
         let Ok(viewer_guesses) = guesses(&state.pool, board.id, viewer).await else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
@@ -803,16 +831,20 @@ async fn player_board_on(
     let row = match sqlx::query(PLAYER)
         .bind(board.id as i64)
         .bind(player_key)
+        .bind(viewer)
         .fetch_optional(&state.pool)
         .await
     {
         Ok(Some(row)) => row,
-        Ok(None) => return StatusCode::NOT_FOUND.into_response(),
+        Ok(None) => return unavailable(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
     let Ok(play) = serde_json::from_str::<Vec<Guess>>(row.get("guesses")) else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
+    if personal && !breakdown(&play).finished {
+        return unavailable();
+    }
     if play.is_empty() {
         return uncached(
             (
@@ -830,6 +862,7 @@ async fn player_board_on(
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
     data["player_name"] = json!(name);
+    data["personal"] = json!(personal);
     data["read_only"] = json!(true);
     data["own_board"] = json!(viewer == player);
     if viewer != player {
