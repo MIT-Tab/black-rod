@@ -16,3 +16,7 @@ webpack-stats.json
 v8-compile-cache-0/
 
 deploy.sh
+
+# Local PR evidence
+/.pr-screenshots/
+/docs/pr-images/

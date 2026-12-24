@@ -28,14 +28,33 @@ Capture the changed state on desktop and mobile using your available browser too
 ```bash
 python3 -m venv tmp/black-rod-task/screenshots
 tmp/black-rod-task/screenshots/bin/pip install -r "$S/../requirements.txt"
-tmp/black-rod-task/screenshots/bin/python "$S/shot.py" / tmp/desktop.png
-tmp/black-rod-task/screenshots/bin/python "$S/shot.py" --mobile / tmp/mobile.png
+tmp/black-rod-task/screenshots/bin/python "$S/shot.py" / .pr-screenshots/desktop.png
+tmp/black-rod-task/screenshots/bin/python "$S/shot.py" --mobile / .pr-screenshots/mobile.png
 ```
 
 Pass `--login` after seeding the fixture account. Selenium Manager can supply Chrome and its matching driver. Set `CHROME_BIN` and `CHROMEDRIVER_BIN` to use an installed pair. Review the images before publishing and use fixture or synthetic data.
 
 ## Open the PR and watch CI
 
-Feature and bug-fix requests authorize this handoff unless the user asks for local work. Commit the implementation first. For UI changes, run `"$S/pr-images" tmp/desktop.png tmp/mobile.png` and include its Markdown in the PR body. It commits the named PNGs under `docs/img/<slug>/`, pushes the branch, and prints image URLs pinned to the commit. For other changes, push with `git push -u origin HEAD`.
+Feature and bug-fix requests authorize this handoff unless the user asks for local work.
 
-Open or update the PR against `master` with a summary and verification results. With `gh`, use `--body-file` for the description. After opening the PR or pushing an update, run `"$S/ci-watch" <pr-number> --detach` once and hand off the PR link. The watcher tracks the current PR head, alerts on the first failure, and records the result locally. It queues failures to `CODEX_THREAD_ID` when `codex queue` is available. Use the printed result path when notifications are unavailable. A successful run ends quietly.
+Commit the implementation and push with `git push -u origin HEAD`. Describe the
+change, validation and limitations in a body file and set `body` to its path.
+For visible changes, include the tested commit SHA and attach reviewed fixture
+screenshots directly. Omit the attachment flags for non-UI work.
+Keep review images out of Git. Reserve `docs/img/` for published documentation.
+
+```bash
+gh pr create -R MIT-Tab/black-rod --base master --head "$(git branch --show-current)" \
+  --title "..." --body-file "$body" \
+  --attach .pr-screenshots/desktop.png --attach .pr-screenshots/mobile.png
+```
+
+For an existing PR, use `gh pr edit NUMBER -R MIT-Tab/black-rod --attach FILE` for
+missing images. Verify the saved PR body, including after an upload error, as
+a partial upload can still create the PR. Retry only missing files. For a large
+review, put representative views in the body and use `gh pr comment --attach`
+for other requested images (50 files per command). If the CLI lacks `--attach`,
+use the GitHub web uploader or report the missing evidence.
+
+After opening the PR or pushing an update, run `"$S/ci-watch" <pr-number> --detach` once and hand off the PR link. The watcher tracks the current PR head, alerts on the first failure, and records the result locally. It queues failures to `CODEX_THREAD_ID` when `codex queue` is available. Use the printed result path when notifications are unavailable. A successful run ends quietly.
