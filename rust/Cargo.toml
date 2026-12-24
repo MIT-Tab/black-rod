@@ -71,3 +71,7 @@ tracing = "0.1"
 
 [profile.release]
 lto = "thin"
+
+# Each password check is a million hash rounds. Unoptimized, they were most of the test suite's CPU time.
+[profile.dev.package.ring]
+opt-level = 3
