@@ -735,7 +735,7 @@ async fn summaries(
                             .iter()
                             .map(serde_json::to_value)
                             .collect::<Result<Vec<_>, _>>()?;
-                        cards(&mut *conn, team_id, &people_json, origin, None, columns).await?
+                        cards(&mut *conn, team_id, &people_json, origin, columns).await?
                     } else {
                         HashMap::new()
                     };
