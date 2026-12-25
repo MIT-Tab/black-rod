@@ -1017,7 +1017,7 @@ pub(crate) fn bundles(
 
 #[derive(Serialize)]
 pub(crate) struct MenuItem {
-    name: &'static str,
+    name: String,
     url: &'static str,
     selected: bool,
     submenu: Vec<Self>,
@@ -1032,7 +1032,7 @@ impl MenuItem {
                 && url != "/core/debaters/partnership-paths/"
                 && actual_path.starts_with(url));
         Self {
-            name,
+            name: name.to_owned(),
             url,
             selected,
             submenu: Vec::new(),
@@ -1045,7 +1045,7 @@ impl MenuItem {
             .map(|&(name, url)| Self::link(name, url, path))
             .collect();
         Self {
-            name,
+            name: name.to_owned(),
             url: "",
             selected: submenu.iter().any(|item| item.selected)
                 && !(name == "Fun" && path == "/core/debaters/partnership-paths/stats/")
@@ -1106,7 +1106,7 @@ pub(crate) fn menu(user: &User, path: &str) -> Vec<MenuItem> {
         menu.push(MenuItem::dropdown("My Account", &account, path));
     }
     if user.is_superuser {
-        menu.push(MenuItem::dropdown(
+        let mut admin = MenuItem::dropdown(
             "Admin",
             &[
                 ("Site Admin", "/admin/"),
@@ -1124,7 +1124,15 @@ pub(crate) fn menu(user: &User, path: &str) -> Vec<MenuItem> {
                 ("Potential Debater Merges", "/core/admin/merge-suggestions/"),
             ],
             path,
-        ));
+        );
+        if user.pending_claims > 0 {
+            for item in &mut admin.submenu {
+                if item.url == "/core/claim-debater/review/" {
+                    item.name = format!("{} ({} pending)", item.name, user.pending_claims);
+                }
+            }
+        }
+        menu.push(admin);
     }
     menu
 }

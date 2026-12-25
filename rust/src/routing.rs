@@ -173,6 +173,10 @@ pub fn app(state: AppState) -> Router {
             get(claims::review).post(claims::review),
         )
         .route(
+            "/core/claim-debater/withdraw/",
+            axum::routing::post(claims::withdraw),
+        )
+        .route(
             "/core/merge-debaters/request/",
             get(merge_requests::page).post(merge_requests::page),
         )

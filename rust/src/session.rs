@@ -35,6 +35,8 @@ pub(crate) struct User {
     pub(crate) has_exclusive_pre_access: bool,
     pub(crate) can_view_private_videos: bool,
     pub(crate) can_view_video: bool,
+    /// Pending profile claims, counted for superusers, who review them.
+    pub(crate) pending_claims: i64,
 }
 
 #[derive(Deserialize)]
@@ -779,7 +781,10 @@ pub(crate) async fn active_user(
                                    WHERE ug.user_id = u.id AND gp.permission_id = p.id)
                      )
                ) THEN 1 ELSE 0 END AS BIGINT) AS view_video,
-               CAST(CASE WHEN u.can_view_private_videos THEN 1 ELSE 0 END AS BIGINT) AS private_videos
+               CAST(CASE WHEN u.can_view_private_videos THEN 1 ELSE 0 END AS BIGINT) AS private_videos,
+               CAST(CASE WHEN u.is_superuser THEN (
+                   SELECT COUNT(*) FROM core_claimdebaterrequest c WHERE c.status = 'pending'
+               ) ELSE 0 END AS BIGINT) AS pending_claims
         FROM core_user u WHERE u.id = $1 AND u.is_active
     ",
     )
@@ -817,6 +822,7 @@ pub(crate) async fn active_user(
         has_exclusive_pre_access: row.try_get::<i64, _>("exclusive_pre_access")? != 0,
         can_view_private_videos: row.try_get::<i64, _>("private_videos")? != 0,
         can_view_video: row.try_get::<i64, _>("view_video")? != 0,
+        pending_claims: row.try_get("pending_claims")?,
     };
     Ok(Some((user, row.try_get("password")?)))
 }

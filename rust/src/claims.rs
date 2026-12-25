@@ -179,15 +179,74 @@ pub(crate) async fn profile(State(state): State<AppState>, request: Request) -> 
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         }
     };
+    let Ok((csrf, token)) = login::csrf_tokens(request.headers()) else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
     render(
         &state,
         &user,
         request.uri(),
         request.headers(),
         "debater/my_profile.html",
-        context! {claimed_debaters=>claimed,pending_requests=>pending,recent_requests=>recent},
-        None,
+        context! {
+            claimed_debaters=>claimed,pending_requests=>pending,recent_requests=>recent,csrf=>token,
+        },
+        Some(&csrf),
     )
+}
+
+/// Deletes the signed-in user's own pending claim so that the profile can be claimed again.
+pub(crate) async fn withdraw(State(state): State<AppState>, request: Request) -> Response {
+    let Ok(user) = session::user(&state.pool, request.headers(), state.secret.as_deref()).await
+    else {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    };
+    let Some(id) = user.id else {
+        return login::redirect_to_login(request.uri());
+    };
+    let Some(origin) = state.origin(request.headers()) else {
+        return StatusCode::BAD_REQUEST.into_response();
+    };
+    let (parts, body) = request.into_parts();
+    let form = match login::parse_form(&parts.headers, body, 16 * 1024).await {
+        Ok(fields) => fields,
+        Err(status) => return status.into_response(),
+    };
+    if !login::csrf_valid(
+        &parts.headers,
+        form.get("csrfmiddlewaretoken").map(String::as_str),
+        &origin,
+    ) {
+        return login::csrf_failure();
+    }
+    let claim = form.get("request_id").and_then(|id| id.parse::<i64>().ok());
+    let withdrawn = match claim {
+        Some(claim) => sqlx::query(
+            "DELETE FROM core_claimdebaterrequest
+             WHERE id=$1 AND requested_by_id=$2 AND status='pending'",
+        )
+        .bind(claim)
+        .bind(id)
+        .execute(&state.pool)
+        .await
+        .map(|done| done.rows_affected() > 0),
+        None => Ok(false),
+    };
+    let path = "/core/my-profile/";
+    match withdrawn {
+        Ok(true) => redirect(&state, &parts.headers, path, 25, "Claim request withdrawn."),
+        Ok(false) => redirect(
+            &state,
+            &parts.headers,
+            path,
+            30,
+            "This claim request can no longer be withdrawn.",
+        ),
+        Err(error) => {
+            eprintln!("Claim withdrawal failed: {error}");
+            StatusCode::INTERNAL_SERVER_ERROR.into_response()
+        }
+    }
 }
 
 type LocalLimit = std::sync::Arc<tokio::sync::Mutex<u32>>;
@@ -371,15 +430,25 @@ pub(crate) async fn create(State(state): State<AppState>, request: Request) -> R
                 );
             }
         }
-        if let (Some((school, _)), Some((debater, _))) = (&school, &debater) {
-            match submit_claim(&state, id, *school, *debater).await {
+        if let (Some(school), Some(debater)) = (&school, &debater) {
+            match submit_claim(&state, id, school.0, debater.0).await {
                 Ok(None) => {
+                    notify::submitted(
+                        &state,
+                        &origin,
+                        notify::Submission {
+                            claimant: user.display_name.clone(),
+                            username: user.username.clone(),
+                            debater: debater.1.clone(),
+                            school: school.1.clone(),
+                        },
+                    );
                     return redirect(
                         &state,
                         &parts.headers,
                         "/core/my-profile/",
                         25,
-                        "Claim request submitted. A site administrator will review it shortly.",
+                        "Claim request submitted for review. You will get an email when a site administrator approves or denies it, and you can withdraw it here while it is pending.",
                     );
                 }
                 Ok(Some(error)) => {
@@ -445,7 +514,7 @@ async fn process_claim(
     reviewer: i64,
     approve: bool,
     reason: &str,
-) -> Result<(i32, String), sqlx::Error> {
+) -> Result<(i32, String, Option<notify::Decision>), sqlx::Error> {
     let mut tx = pool.begin().await?;
     sqlx::query("UPDATE core_claimdebaterrequest SET status=status WHERE id=$1")
         .bind(id)
@@ -463,19 +532,20 @@ async fn process_claim(
     .fetch_optional(&mut *tx)
     .await?;
     let Some(record) = record else {
-        return Ok((40, "Claim request could not be found.".to_owned()));
+        return Ok((40, "Claim request could not be found.".to_owned(), None));
     };
     if record.try_get::<&str, _>("status")? != "pending" {
         return Ok((
             30,
             "This claim request has already been processed.".to_owned(),
+            None,
         ));
     }
+    let email: &str = record.try_get("email")?;
+    let name: &str = record.try_get("name")?;
     let (status, level, message) = if approve {
         let debater: i64 = record.try_get("debater")?;
         let requested: i64 = record.try_get("requested_by")?;
-        let email: &str = record.try_get("email")?;
-        let name: &str = record.try_get("name")?;
         let username: &str = record.try_get("username")?;
         let result = sqlx::query(
             "UPDATE core_debater SET user_id=$2,
@@ -491,6 +561,7 @@ async fn process_claim(
             return Ok((
                 40,
                 format!("{name} has already been claimed by another user."),
+                None,
             ));
         }
         (
@@ -505,7 +576,13 @@ async fn process_claim(
         denial_reason=CASE WHEN $2='denied' THEN $4 ELSE denial_reason END WHERE id=$1")
         .bind(id).bind(status).bind(reviewer).bind(reason).execute(&mut *tx).await?;
     tx.commit().await?;
-    Ok((level, message))
+    let decision = notify::Decision {
+        email: email.to_owned(),
+        debater: name.to_owned(),
+        approved: approve,
+        reason: reason.to_owned(),
+    };
+    Ok((level, message, Some(decision)))
 }
 
 pub(crate) async fn review(State(state): State<AppState>, request: Request) -> Response {
@@ -535,7 +612,7 @@ pub(crate) async fn review(State(state): State<AppState>, request: Request) -> R
         ) {
             return login::csrf_failure();
         }
-        let path = "/core/claim-debater/review/";
+        let path = notify::REVIEW_PATH;
         let action = form.get("action").map(String::as_str);
         let id = form.get("request_id").and_then(|id| id.parse::<i64>().ok());
         let result = if let (Some(id), Some(action @ ("approve" | "deny"))) = (id, action) {
@@ -545,10 +622,15 @@ pub(crate) async fn review(State(state): State<AppState>, request: Request) -> R
                 .unwrap_or_default();
             process_claim(&state.pool, id, reviewer, action == "approve", reason).await
         } else {
-            Ok((40, "Invalid request submission.".to_owned()))
+            Ok((40, "Invalid request submission.".to_owned(), None))
         };
         return match result {
-            Ok((level, message)) => redirect(&state, &parts.headers, path, level, &message),
+            Ok((level, message, decision)) => {
+                if let Some(decision) = decision {
+                    notify::decided(&state, &origin, decision);
+                }
+                redirect(&state, &parts.headers, path, level, &message)
+            }
             Err(error) => {
                 eprintln!("Claim review failed: {error}");
                 StatusCode::INTERNAL_SERVER_ERROR.into_response()
@@ -575,3 +657,4 @@ pub(crate) async fn review(State(state): State<AppState>, request: Request) -> R
 }
 
 pub(crate) mod edit;
+mod notify;

@@ -2,7 +2,7 @@ mod connections;
 mod emails;
 mod entrance;
 pub(crate) mod limits;
-mod mail;
+pub(crate) mod mail;
 mod passwords;
 mod reauthentication;
 mod reset;

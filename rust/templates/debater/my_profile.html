@@ -112,6 +112,11 @@
                                         School: {{ request.debater.school.name|default:"Unknown" }}
                                     </small>
                                 </p>
+                                <form method="post" action="/core/claim-debater/withdraw/" class="mt-2">
+                                    {% csrf_token %}
+                                    <input type="hidden" name="request_id" value="{{ request.id }}">
+                                    <button type="submit" class="btn btn-outline-secondary btn-sm">Withdraw request</button>
+                                </form>
                             </div>
                             {% endfor %}
                         </div>
