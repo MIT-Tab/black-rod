@@ -367,8 +367,10 @@ class WorktreeTests(unittest.TestCase):
             manifest = 'name = "black-rod"\n'
             self.publish(checkout, {'.gitignore': 'target\n', 'rust/Cargo.toml': manifest,
                                     'rust/Cargo.lock': manifest + 'one'})
-            tools = base / 'tools'
-            tools.mkdir()
+            # Only where rustup installs them, not on the path, as in many agents' shells.
+            home = base / 'home'
+            tools = home / '.cargo/bin'
+            tools.mkdir(parents=True)
             # The stand-in Cargo compiles whatever its lockfile says, unless that is already built.
             for name, script in {
                 'rustc': 'echo rustc',
@@ -383,7 +385,8 @@ class WorktreeTests(unittest.TestCase):
                 (tools / name).chmod(0o755)
             log = base / 'compiled'
             cache = base / 'cache'
-            environment = {**os.environ, 'PATH': f'{tools}:{os.environ["PATH"]}',
+            environment = {**os.environ, 'HOME': str(home),
+                           'PATH': '/usr/bin:/bin:/usr/sbin:/sbin',
                            'XDG_CACHE_HOME': str(cache), 'COMPILE_LOG': str(log)}
             environment.pop('CARGO_TARGET_DIR', None)
 

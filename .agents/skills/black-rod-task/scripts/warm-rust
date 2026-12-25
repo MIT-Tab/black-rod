@@ -7,9 +7,14 @@ set -euo pipefail
 
 root=${1:-$(git rev-parse --show-toplevel)}
 rust=$root/rust
+# Agents' shells often lack the folder where rustup installs Cargo.
+export PATH=$PATH:$HOME/.cargo/bin
 export RUSTUP_TOOLCHAIN=${RUSTUP_TOOLCHAIN:-1.94.0}
 [[ -f $rust/Cargo.lock && ! -e $rust/target && -z ${CARGO_TARGET_DIR:-} ]] || exit 0
-compiler=$(rustc -vV 2>/dev/null) || exit 0
+if ! compiler=$(rustc -vV 2>/dev/null); then
+  echo "Rust $RUSTUP_TOOLCHAIN was not found, so its dependencies were not prepared." >&2
+  exit 0
+fi
 
 cache=${XDG_CACHE_HOME:-$HOME/.cache}/black-rod/rust-dependencies
 key=$({ cat "$rust/Cargo.toml" "$rust/Cargo.lock"; echo "$compiler"; } | git hash-object --stdin)
