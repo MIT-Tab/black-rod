@@ -2,7 +2,6 @@ name: Rust tests
 
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
   push:
     branches: [master]
   workflow_dispatch: {}
@@ -11,6 +10,9 @@ on:
 concurrency:
   group: rust-tests-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: true
+
+permissions:
+  contents: read
 
 env:
   RUSTUP_TOOLCHAIN: 1.94.0
