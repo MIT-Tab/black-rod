@@ -15,19 +15,28 @@ const QUERY: &str = "
 WITH missing AS (
   SELECT id,name,short_name FROM core_school
   WHERE NOT temporary AND (short_name IS NULL OR short_name='' OR LOWER(short_name)=LOWER(name))
+),
+-- Starting from the listed schools' debaters keeps each count on an index. A
+-- subquery per school made PostgreSQL scan the award tables once per school.
+people AS (
+  SELECT d.id, d.school_id FROM core_debater d JOIN missing s ON s.id=d.school_id
+),
+appearances AS (
+  SELECT p.school_id, 'toty' AS board, COUNT(DISTINCT a.id) AS total FROM people p
+    JOIN core_team_debaters td ON td.debater_id=p.id JOIN core_toty a ON a.team_id=td.team_id GROUP BY p.school_id
+  UNION ALL SELECT p.school_id, 'soty', COUNT(*) FROM people p JOIN core_soty a ON a.debater_id=p.id GROUP BY p.school_id
+  UNION ALL SELECT p.school_id, 'noty', COUNT(*) FROM people p JOIN core_noty a ON a.debater_id=p.id GROUP BY p.school_id
+  UNION ALL SELECT p.school_id, 'online', COUNT(*) FROM people p JOIN core_onlinequal a ON a.debater_id=p.id GROUP BY p.school_id
+  UNION ALL SELECT a.school_id, 'coty', COUNT(*) FROM core_coty a JOIN missing s ON s.id=a.school_id GROUP BY a.school_id
 )
 SELECT CAST(s.id AS BIGINT) AS id, s.name, s.short_name,
-  (SELECT COUNT(DISTINCT a.id) FROM core_debater d
-    JOIN core_team_debaters td ON td.debater_id=d.id JOIN core_toty a ON a.team_id=td.team_id
-    WHERE d.school_id=s.id) AS toty_count,
-  (SELECT COUNT(a.id) FROM core_debater d JOIN core_soty a ON a.debater_id=d.id
-    WHERE d.school_id=s.id) AS soty_count,
-  (SELECT COUNT(a.id) FROM core_debater d JOIN core_noty a ON a.debater_id=d.id
-    WHERE d.school_id=s.id) AS noty_count,
-  (SELECT COUNT(a.id) FROM core_debater d JOIN core_onlinequal a ON a.debater_id=d.id
-    WHERE d.school_id=s.id) AS online_qual_count,
-  (SELECT COUNT(a.id) FROM core_coty a WHERE a.school_id=s.id) AS coty_count
-FROM missing s";
+  CAST(COALESCE(SUM(CASE WHEN board='toty' THEN total END),0) AS BIGINT) AS toty_count,
+  CAST(COALESCE(SUM(CASE WHEN board='soty' THEN total END),0) AS BIGINT) AS soty_count,
+  CAST(COALESCE(SUM(CASE WHEN board='noty' THEN total END),0) AS BIGINT) AS noty_count,
+  CAST(COALESCE(SUM(CASE WHEN board='online' THEN total END),0) AS BIGINT) AS online_qual_count,
+  CAST(COALESCE(SUM(CASE WHEN board='coty' THEN total END),0) AS BIGINT) AS coty_count
+FROM missing s LEFT JOIN appearances a ON a.school_id=s.id
+GROUP BY s.id, s.name, s.short_name";
 
 #[derive(Serialize)]
 struct School {
