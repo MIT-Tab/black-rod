@@ -69,6 +69,14 @@ adotenv = { version = "1.8.0", default-features = false }
 http-body-util = "0.1"
 tracing = "0.1"
 
+# Backtraces keep file and line numbers. Full debug info made one checkout's build output 7 GB.
+# For a debugger, build with CARGO_PROFILE_DEV_DEBUG=full.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
 [profile.release]
 lto = "thin"
 
