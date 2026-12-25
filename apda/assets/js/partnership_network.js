@@ -250,10 +250,10 @@ async function initPartnershipNetwork() {
       worker = new Worker(
         new URL("./partnership_layout_worker.js", import.meta.url),
       );
-      worker.onmessage = ({ data: { frames: rawFrames } }) => {
+      worker.onmessage = ({ data: { positions } }) => {
         worker.terminate();
         worker = null;
-        freePositions = rawFrames[rawFrames.length - 1];
+        freePositions = positions;
         axes.setBase(freePositions);
         const finalPositions = axes.project(freePositions);
         nodes.update(finalPositions);
