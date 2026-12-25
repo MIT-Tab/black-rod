@@ -17,7 +17,7 @@ S="$(git rev-parse --show-toplevel)/.agents/skills/black-rod-task/scripts"
 
 ## Verify
 
-Use the checks in [pr-checks.yml](../../../.github/workflows/pr-checks.yml) and [rust-native.yml](../../../.github/workflows/rust-native.yml) as the source of truth. Run checks that cover the change before publishing. For Rust, use `cargo +1.94.0 fmt --manifest-path rust/Cargo.toml --check`, `cargo +1.94.0 clippy --manifest-path rust/Cargo.toml --locked --all-targets -- -D warnings`, and the relevant `cargo +1.94.0 test --manifest-path rust/Cargo.toml --locked` tests. For frontend changes, run `npm run lint` and `npm run build`. Check shell helpers with `bash -n`. Run the workflow's offline tests with `python3 -B -m unittest discover -s .agents/skills/black-rod-task/tests` when changing these helpers.
+Use the checks in [pr-checks.yml](../../../.github/workflows/pr-checks.yml) and [rust-native.yml](../../../.github/workflows/rust-native.yml) as the source of truth. Run checks that cover the change before publishing. For Rust, run `"$S/check"`. It runs the format check, clippy and the tests in one call and prints only failures. While editing, pass `cargo test` arguments to run fewer tests, as in `"$S/check" --test fixture_http grid`. For frontend changes, run `npm run lint` and `npm run build`. Check shell helpers with `bash -n`. Run the workflow's offline tests with `python3 -B -m unittest discover -s .agents/skills/black-rod-task/tests` when changing these helpers.
 
 ## Capture visible UI changes
 
