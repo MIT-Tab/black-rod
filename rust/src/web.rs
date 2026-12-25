@@ -154,10 +154,6 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/site_admin/change_list.html"),
     ),
     (
-        "account/legacy_passwords.html",
-        include_str!("../templates/account/legacy_passwords.html"),
-    ),
-    (
         "account/reset.html",
         include_str!("../templates/account/reset.html"),
     ),

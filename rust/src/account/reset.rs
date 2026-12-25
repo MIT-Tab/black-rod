@@ -1,5 +1,3 @@
-pub(crate) mod legacy;
-
 use std::collections::BTreeSet;
 
 use axum::{

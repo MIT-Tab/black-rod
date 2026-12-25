@@ -25,9 +25,24 @@ pub(crate) use entrance::{
 };
 pub(crate) use passwords::change;
 pub(crate) use reauthentication::endpoint as reauthenticate;
-pub(crate) use reset::{legacy::page as legacy_passwords, page as reset};
+pub(crate) use reset::page as reset;
 
 type Fields = HashMap<String, String>;
+
+/// The Django-auth password pages under /auth/ were retired in favour of the
+/// /accounts/password/ pages. Their paths redirect so that bookmarks and reset
+/// mail sent in the old format (valid for three days) do not end in a 404. An
+/// old reset link leads to a new reset request, since its token is not
+/// accepted by the current reset pages.
+pub(crate) async fn legacy_passwords(request: Request) -> Response {
+    let target = match request.uri().path() {
+        "/auth/password_change/" | "/auth/password_change/done/" => "/accounts/password/change/",
+        "/auth/password_reset/done/" => "/accounts/password/reset/done/",
+        "/auth/reset/done/" => "/accounts/password/reset/key/done/",
+        _ => "/accounts/password/reset/",
+    };
+    (StatusCode::MOVED_PERMANENTLY, [(header::LOCATION, target)]).into_response()
+}
 type Errors = HashMap<&'static str, Vec<String>>;
 
 pub(crate) struct Visit {
