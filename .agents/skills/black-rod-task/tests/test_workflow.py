@@ -69,8 +69,10 @@ class PreviewTests(unittest.TestCase):
 
     def test_detach_returns_when_ready_and_stop_ends_every_process(self):
         # Like the real one, this server is a child of the script that starts it.
-        self.script('bin/dev-server', 'sleep 0.5; python3 -m http.server --bind 127.0.0.1 '
-                                      '"${BLACK_ROD_BIND#*:}"; true')
+        # It only listens. http.server first looks up a name, which can take a Mac half a minute.
+        self.script('bin/dev-server', 'sleep 0.5; python3 -c "import socket, time; '
+                                      'server = socket.create_server((\'127.0.0.1\', '
+                                      '${BLACK_ROD_BIND#*:})); time.sleep(60)"; true')
         for _ in range(2):
             result = self.preview('--detach')
             self.assertEqual(result.returncode, 0, result.stderr)
