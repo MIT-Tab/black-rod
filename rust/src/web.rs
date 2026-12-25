@@ -1152,11 +1152,11 @@ pub(crate) async fn show(
     } else {
         None
     };
-    let accepts_gzip = crate::routing::protocol::accepts_gzip(&headers);
+    let page_request = crate::PageRequest::new(&headers);
     if let Some(key) = &cache_key
         && let Some(cached) = state.home_html.get(key).await
     {
-        return cached.to_response(accepts_gzip, crate::CacheStatus::Hit);
+        return cached.to_response(&page_request, crate::CacheStatus::Hit);
     }
     let render = async {
         let home = if is_home {
@@ -1244,7 +1244,7 @@ pub(crate) async fn show(
         } else {
             crate::CacheStatus::Hit
         };
-        entry.value().to_response(accepts_gzip, status)
+        entry.value().to_response(&page_request, status)
     } else {
         match render.await {
             Some(html) => ([(header::VARY, "Cookie")], Html(html)).into_response(),

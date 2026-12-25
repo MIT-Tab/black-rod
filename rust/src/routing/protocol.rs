@@ -641,14 +641,14 @@ pub(super) async fn public_page_cache(
     if !anonymous || wants_json || !cacheable_public_html_path(path) {
         return next.run(request).await;
     }
-    let wants_gzip = accepts_gzip(headers);
+    let page_request = crate::PageRequest::new(headers);
     let uri_key = request
         .uri()
         .path_and_query()
         .map_or_else(|| path.to_owned(), |pq| pq.as_str().to_owned());
     let key = (state.page_html_generation(), uri_key, state.bundles());
     if let Some(cached) = state.page_html.get(&key).await {
-        return cached.to_response(wants_gzip, crate::CacheStatus::Hit);
+        return cached.to_response(&page_request, crate::CacheStatus::Hit);
     }
     // Moka runs one initializer per key. Only share responses that passed all
     // cache checks. A rejected response belongs solely to the originating request.
@@ -678,9 +678,9 @@ pub(super) async fn public_page_cache(
         };
     };
     let Some(headers) = original_headers else {
-        return cached.to_response(wants_gzip, crate::CacheStatus::Hit);
+        return cached.to_response(&page_request, crate::CacheStatus::Hit);
     };
-    let mut out = cached.to_response(wants_gzip, crate::CacheStatus::Miss);
+    let mut out = cached.to_response(&page_request, crate::CacheStatus::Miss);
     // Preserve any non-conflicting headers set by inner layers.
     for (name, value) in &headers {
         if !matches!(
