@@ -363,6 +363,76 @@ async fn bulk_qualification_rebuild_handles_a_hundred_members_and_corrected_resu
     assert_eq!(points().await, 6.0);
 }
 
+async fn recompute_awards_in_a_fixed_number_of_queries(statements: &AtomicUsize) {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let host = support::school(&pool, "Award Budget University").await;
+    let add = async |range: std::ops::Range<i64>| {
+        for index in range {
+            let event =
+                support::tournament(&pool, &format!("Award Budget Open {index}"), host).await;
+            sqlx::query("UPDATE core_tournament SET season='2026',num_teams=128 WHERE id=$1")
+                .bind(event)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let person =
+                support::profile(&pool, &format!("Budget Speaker{index}"), host, Some("2026"))
+                    .await;
+            let team: i64 = sqlx::query_scalar("INSERT INTO core_team (name,short_name,synthetic) VALUES ($1,'',FALSE) RETURNING CAST(id AS BIGINT)")
+                .bind(format!("Budget Team {index}")).fetch_one(&pool).await.unwrap();
+            for insert in [
+                "INSERT INTO core_team_debaters (debater_id,team_id) VALUES ($1,$2)",
+                "INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points) VALUES ($1,$2,1,1,TRUE,FALSE)",
+                "INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile) VALUES ($1,$2,1,1,FALSE,TRUE,FALSE)",
+            ] {
+                let owner = if insert.contains("speakerresult") {
+                    person
+                } else {
+                    team
+                };
+                let first = if insert.contains("team_debaters") {
+                    person
+                } else {
+                    event
+                };
+                sqlx::query(insert)
+                    .bind(first)
+                    .bind(owner)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
+    };
+    let router = support::router(pool.clone());
+    let (admin, _) = support::Browser::signin(&router, false, "/").await;
+    let recompute = async |ranking: &str| {
+        let fields = [("season", "2026"), ("ranking_type", ranking)];
+        let request = admin.submit(&router, "/core/rankings-recompute/", &fields);
+        let (queries, (_, _, body)) = measure(&pool, statements, request).await;
+        assert!(body.contains("Successfully"), "{ranking}: {body}");
+        queries
+    };
+    add(0..2).await;
+    let small = [recompute("toty").await, recompute("soty").await];
+    add(2..60).await;
+    let large = [recompute("toty").await, recompute("soty").await];
+    assert_eq!(
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT (SELECT COUNT(*) FROM core_toty),(SELECT COUNT(*) FROM core_soty)"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        (60, 60)
+    );
+    assert!(
+        large[0] <= small[0] + 1 && large[1] <= small[1] + 1,
+        "60 owners took {large:?} statements after {small:?} for two"
+    );
+}
+
 async fn rank_tied_awards_in_a_fixed_number_of_queries(statements: &AtomicUsize) {
     let (_directory, pool) = support::empty_sqlite().await;
     let state = AppState::new(pool.clone(), 2026);
@@ -736,6 +806,7 @@ async fn standings_directories_and_result_entry_keep_database_queries_bounded() 
     }
     import_results_within_the_query_budget(&statements).await;
     bulk_qualification_rebuild_handles_a_hundred_members_and_corrected_results(&statements).await;
+    recompute_awards_in_a_fixed_number_of_queries(&statements).await;
     rank_tied_awards_in_a_fixed_number_of_queries(&statements).await;
     doty_preview_is_read_only_and_keeps_the_same_query_count(&statements).await;
     denied_speaks_statistics_do_not_load_the_report(&pool, &statements).await;
