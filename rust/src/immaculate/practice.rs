@@ -52,8 +52,8 @@ fn seed() -> Result<u128, ring::error::Unspecified> {
     Ok(u128::from_be_bytes(bytes))
 }
 
-/// A prepared board can be this old, like one left open on a player's screen.
-const PREPARED_LIFETIME: Duration = Duration::from_secs(3600);
+/// A prepared board can be this old. Some staff edits do not announce a results change.
+const PREPARED_LIFETIME: Duration = Duration::from_secs(300);
 
 struct Prepared {
     day: NaiveDate,
