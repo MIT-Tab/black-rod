@@ -2,6 +2,7 @@
 import importlib.machinery
 import importlib.util
 import os
+import socket
 from pathlib import Path
 import subprocess
 import tempfile
@@ -21,6 +22,60 @@ def snapshot(sha='abc', status='COMPLETED', conclusion='SUCCESS'):
     return {'headRefOid': sha, 'statusCheckRollup': [
         {'__typename': 'CheckRun', 'name': 'Tests', 'status': status,
          'conclusion': conclusion}]}
+
+
+class PreviewTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.root = Path(directory.name).resolve()
+        subprocess.run(['git', 'init', '-q', self.root], check=True)
+        with socket.create_server(('127.0.0.1', 0)) as probe:
+            self.port = probe.getsockname()[1]
+        self.script('node_modules/.bin/webpack', 'true')
+        self.addCleanup(self.preview, 'stop')
+
+    def script(self, name, body):
+        path = self.root / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'#!/usr/bin/env bash\n{body}\n')
+        path.chmod(0o755)
+
+    def preview(self, *arguments):
+        return subprocess.run([SCRIPTS / 'preview', *arguments], cwd=self.root, check=False,
+                              capture_output=True, text=True, timeout=30,
+                              env={**os.environ, 'BR_PORT': str(self.port)})
+
+    def answers(self):
+        with socket.socket() as probe:
+            return probe.connect_ex(('127.0.0.1', self.port)) == 0
+
+    def test_detach_returns_when_ready_and_stop_ends_every_process(self):
+        # Like the real one, this server is a child of the script that starts it.
+        self.script('bin/dev-server', 'sleep 0.5; python3 -m http.server --bind 127.0.0.1 '
+                                      '"${BLACK_ROD_BIND#*:}"; true')
+        for _ in range(2):
+            result = self.preview('--detach')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertTrue(self.answers())
+        self.preview('stop')
+        deadline = time.monotonic() + 5
+        while self.answers() and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(self.answers())
+
+    def test_detach_reports_why_the_preview_could_not_start(self):
+        self.script('bin/dev-server', 'echo "error: does not compile"; exit 1')
+        result = self.preview('--detach')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('error: does not compile', result.stderr)
+
+    def test_detach_does_not_mistake_another_server_for_the_preview(self):
+        self.script('bin/dev-server', 'exit 0')
+        with socket.create_server(('127.0.0.1', self.port)):
+            result = self.preview('--detach')
+        self.assertEqual(result.returncode, 1)
+        self.assertIn('BR_PORT', result.stderr)
 
 
 class WatchTests(unittest.TestCase):
