@@ -47,6 +47,59 @@ fn team_awards_boundaries_and_ghost_places() {
 }
 
 #[test]
+fn oty_guide_team_table_matches_team_points() {
+    let mut rows = 0;
+    for line in crate::OTY_GUIDE
+        .lines()
+        .filter(|line| line.starts_with('|'))
+    {
+        let cells: Vec<&str> = line
+            .trim()
+            .trim_matches('|')
+            .split('|')
+            .map(str::trim)
+            .collect();
+        let Some((low, high)) = guide_team_range(cells[0]) else {
+            continue;
+        };
+        let values: Vec<f64> = cells[1..]
+            .iter()
+            .map(|cell| cell.parse().unwrap_or_else(|_| panic!("{line}")))
+            .collect();
+        assert_eq!(values.len(), 5, "{line}");
+        rows += 1;
+        for teams in low..=high {
+            for (places, expected) in [
+                (1..=1, values[0]),
+                (2..=2, values[1]),
+                (3..=4, values[2]),
+                (5..=8, values[3]),
+                (9..=16, values[4]),
+            ] {
+                for place in places {
+                    assert_eq!(
+                        team_points_for_size(teams, place, false),
+                        expected,
+                        "{teams} teams, place {place}: {line}"
+                    );
+                }
+            }
+            assert_eq!(team_points_for_size(teams, 17, false), 0.0, "{teams}");
+        }
+    }
+    assert_eq!(rows, 10);
+}
+
+fn guide_team_range(cell: &str) -> Option<(i64, i64)> {
+    if let Some(low) = cell.strip_suffix('+') {
+        let low = low.parse().ok()?;
+        return Some((low, low + 120));
+    }
+    let (low, high) = cell.split_once('–')?;
+    Some((low.parse().ok()?, high.parse().ok()?))
+}
+
+#[test]
 fn speaker_awards_preserve_place_arithmetic() {
     for (teams, place, expected) in [
         (6, 1, 0.0),

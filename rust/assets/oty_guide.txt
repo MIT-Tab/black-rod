@@ -12,12 +12,32 @@ All other placements and speaker awards scale off that base value.
 
 ## Team of the Year (TOTY)
 
-- Champion = 100% of the base
-- Finalist = base − 4
-- Semifinalist = base − 9 (implemented as `3 + 0.75 * floor((teams - 16) / 8)` from 16–71 teams)
-- Quarterfinalist = one quarter of the base
+Team placement points follow the varsity field size. Below 72 teams, with `step = floor((teams - 16) / 8)`:
 
-At the largest events the explicit tables are 19/15/8.25/3.5/0.75 (72–79 teams) and 20/16/9/4/1.5 (80+ teams). Only the five best tournament markers count toward a partnership’s season total. Hybrid teams (mixed schools) can win tournaments, but their points only flow into SOTY/COTY—not TOTY.
+- Champion = the base (`12 + step`)
+- Finalist = base − 4 (`8 + step`)
+- Semifinalist = `3 + 0.75 * step`
+- Quarterfinalist = `0.5 * step`
+- Octofinalist = no points
+
+At 72 teams and above the values are fixed, and octofinalists score too. The full table:
+
+| Teams | Champion | Finalist | Semifinalist | Quarterfinalist | Octofinalist |
+|-------|----------|----------|--------------|-----------------|--------------|
+| 8–15 | 8 | 4 | 0 | 0 | 0 |
+| 16–23 | 12 | 8 | 3 | 0 | 0 |
+| 24–31 | 13 | 9 | 3.75 | 0.5 | 0 |
+| 32–39 | 14 | 10 | 4.5 | 1 | 0 |
+| 40–47 | 15 | 11 | 5.25 | 1.5 | 0 |
+| 48–55 | 16 | 12 | 6 | 2 | 0 |
+| 56–63 | 17 | 13 | 6.75 | 2.5 | 0 |
+| 64–71 | 18 | 14 | 7.5 | 3 | 0 |
+| 72–79 | 19 | 15 | 8.25 | 3.5 | 0.75 |
+| 80+ | 20 | 16 | 9 | 4 | 1.5 |
+
+Places map to rounds as 1 = champion, 2 = finalist, 3–4 = semifinalist, 5–8 = quarterfinalist and 9–16 = octofinalist. A result marked as ghost points (shown as "Alternate") scores one round higher: place 5 scores as a semifinalist; at 16–71 teams, place 9 or beyond scores as a quarterfinalist; at 72 teams and above, place 9 scores as a quarterfinalist and place 10 or beyond as an octofinalist. Ghost points do not apply below 16 teams.
+
+Only the five best tournament markers count toward a partnership’s season total. Hybrid teams (mixed schools) can win tournaments, but their points only flow into SOTY/COTY—not TOTY.
 
 ## Speaker of the Year (SOTY)
 
