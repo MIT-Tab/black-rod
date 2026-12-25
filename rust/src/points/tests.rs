@@ -47,6 +47,21 @@ fn team_awards_boundaries_and_ghost_places() {
 }
 
 #[test]
+fn qualification_bar_uses_the_historical_table_and_defaults_to_twelve() {
+    for (season, expected) in [
+        ("2017", 19.5),
+        ("2017-18", 19.5),
+        ("2009", 14.0),
+        ("2025", 11.5),
+        ("2026", 12.0),
+        ("2020", 12.0),
+        ("", 12.0),
+    ] {
+        assert_eq!(qualification_bar(season), expected, "{season}");
+    }
+}
+
+#[test]
 fn speaker_awards_preserve_place_arithmetic() {
     for (teams, place, expected) in [
         (6, 1, 0.0),

@@ -11,8 +11,7 @@ pub(super) fn online_season(season: &str) -> bool {
 }
 
 pub(super) fn qual_bar(season: &str) -> f64 {
-    points::historical_qualification_bar(season.split('-').next().unwrap_or_default())
-        .unwrap_or(12.0)
+    points::qualification_bar(season)
 }
 
 #[derive(Clone, Copy)]

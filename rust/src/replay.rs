@@ -15,7 +15,7 @@ use sqlx::{AnyPool, AssertSqlSafe, Row, any::AnyRow};
 
 use crate::{
     ApiError, AppState, json_error, options,
-    points::{speaker_points_for_size, team_points_for_size},
+    points::{qualification_bar, speaker_points_for_size, team_points_for_size},
     schedule::{qualification_label, requested_season, season_display},
     standings::{
         Board, Boards, LITE_DEBATER, View, available_seasons, filter_boards, lite_debater,
@@ -274,6 +274,7 @@ async fn coty(
         .bind(season.to_string())
         .fetch_all(pool)
         .await?;
+    let bar = qualification_bar(&season.to_string());
     let mut qualifications: HashMap<i64, Qualifications> = HashMap::new();
     let mut by_school: HashMap<i64, (Value, Vec<Value>)> = HashMap::new();
     for row in rows {
@@ -333,7 +334,7 @@ async fn coty(
         }
         let autoqual = manual
             || (qual_type != 8 && place.is_some_and(|place| place > 0 && place <= autoqual_bar));
-        let points_qual = state.raw >= 12.0;
+        let points_qual = state.raw >= bar;
         let autoqual_awards_bonus = season < 2026 || !matches!(qual_type, 1 | 2 | 3 | 5 | 6 | 16);
         let new_bonus = !state.bonus && (points_qual || (autoqual && autoqual_awards_bonus));
         if new_bonus || (!state.qualified && (points_qual || autoqual)) {

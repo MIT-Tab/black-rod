@@ -707,3 +707,100 @@ async fn speaker_placements_are_distinct_from_autoquals_on_event_and_debater_pag
     assert!(notices[0].contains("Speaker Award"));
     assert_eq!(club_points(&pool, campus, "2025").await, 12.0);
 }
+
+#[tokio::test]
+async fn historical_seasons_use_their_own_points_qualification_bar() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let short = school(&pool, "Short Of The Bar College").await;
+    let over = school(&pool, "Over The Bar College").await;
+    let below = [
+        profile(&pool, "Alex Below", short, Some("2017")).await,
+        profile(&pool, "Blair Below", short, Some("2017")).await,
+    ];
+    let above = [
+        profile(&pool, "Casey Above", over, Some("2017")).await,
+        profile(&pool, "Drew Above", over, Some("2017")).await,
+    ];
+    sqlx::query(
+        "INSERT INTO core_team (id,name,short_name,synthetic)
+         VALUES (1,'Below Team','',FALSE),(2,'Above Team','',FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(1,$2),(2,$3),(2,$4)",
+    )
+    .bind(below[0])
+    .bind(below[1])
+    .bind(above[0])
+    .bind(above[1])
+    .execute(&pool)
+    .await
+    .unwrap();
+    // At 32 teams a champion earns 14 and a finalist 10. The 2017-18 bar is
+    // 19.5, so 14 points no longer qualifies, while 24 points still does.
+    for (date, name, placements) in [
+        ("2017-10-14", "Bar Open", vec![(1_i64, 1_i64), (2, 2)]),
+        ("2017-11-11", "Bar Invitational", vec![(2, 1)]),
+    ] {
+        let event = tournament(&pool, name, short).await;
+        sqlx::query("UPDATE core_tournament SET date=$1,season='2017',qual=TRUE WHERE id=$2")
+            .bind(date)
+            .bind(event)
+            .execute(&pool)
+            .await
+            .unwrap();
+        for (team, place) in placements {
+            sqlx::query(
+                "INSERT INTO core_teamresult
+                 (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points)
+                 VALUES ($1,$2,1,$3,TRUE,FALSE)",
+            )
+            .bind(event)
+            .bind(team)
+            .bind(place)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    }
+    let app = support::router(pool.clone());
+
+    let replay = get_json(&app, "/api/standings/replay/?season=2017").await;
+    let clubs = replay["standings"]["coty"].as_array().unwrap();
+    let bonuses = |campus: i64| {
+        let club = clubs
+            .iter()
+            .find(|club| club["school"]["id"] == campus)
+            .unwrap_or_else(|| panic!("{campus}: {clubs:?}"));
+        club["all_markers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|marker| marker["marker_type"] == "qual_bonus")
+            .count()
+    };
+    assert_eq!(bonuses(short), 0);
+    assert_eq!(bonuses(over), 2);
+
+    let (browser, _) = Browser::signin(&app, false, "/").await;
+    rebuild(&app, &browser, "2017", "coty").await;
+    let points_quals = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(debater_id AS BIGINT) FROM core_qual
+         WHERE season='2017' AND qual_type=0 ORDER BY debater_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(points_quals, above);
+    let coty = sqlx::query_as::<_, (i64, f64)>(
+        "SELECT CAST(school_id AS BIGINT),CAST(points AS DOUBLE PRECISION)
+         FROM core_coty WHERE season='2017' ORDER BY school_id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(coty, [(short, 28.0), (over, 60.0)]);
+}
