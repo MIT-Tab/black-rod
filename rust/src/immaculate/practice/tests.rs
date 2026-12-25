@@ -508,16 +508,25 @@ async fn a_new_board_leaves_the_next_one_ready() {
     let (_fixture, pool) = super::super::tests::archived_grid_database().await;
     let state = AppState::new(pool, 2026);
     let day = NaiveDate::from_ymd_opt(2026, 4, 25).unwrap();
-    let results = standings::generation(&state).await.unwrap();
     let first = generate(&state, day).await.unwrap().unwrap();
-    prepare(&state, day, results).await;
-    // The background build may have been the one that held the lock.
-    let _done = state.next_board.building.lock().await;
+
+    // A second player arrives before the next board is ready and waits for it.
+    assert!(state.next_board.preparing.try_lock().is_err());
+    let second = generate(&state, day).await.unwrap().unwrap();
+    assert_ne!(second.id, first.id);
+
+    let done = state.next_board.preparing.lock().await;
     let ready = state.next_board.slot().as_ref().unwrap().board.id;
-    assert_ne!(ready, first.id);
-    assert_eq!(
-        generate(&state, day).await.unwrap().unwrap().id,
-        ready,
-        "the prepared board is dealt instead of a new one"
-    );
+    drop(done);
+    assert_ne!(ready, second.id);
+    assert_eq!(generate(&state, day).await.unwrap().unwrap().id, ready);
+
+    // Nothing extra is built while a player is still building their own.
+    drop(state.next_board.preparing.lock().await);
+    state.next_board.slot().take();
+    let building = Building::start(&state.next_board.building);
+    generate(&state, day).await.unwrap().unwrap();
+    assert!(state.next_board.preparing.try_lock().is_ok());
+    assert!(state.next_board.slot().is_none());
+    drop(building);
 }

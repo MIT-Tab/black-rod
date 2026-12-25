@@ -1,5 +1,8 @@
 use std::{
-    sync::Mutex,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
     time::{Duration, Instant},
 };
 
@@ -64,7 +67,26 @@ struct Prepared {
 pub(crate) struct NextBoard {
     enabled: bool,
     slot: Mutex<Option<Prepared>>,
-    building: tokio::sync::Mutex<()>,
+    preparing: Arc<tokio::sync::Mutex<()>>,
+    /// Held by the one player who waits for the board being prepared.
+    waiting: tokio::sync::Mutex<()>,
+    /// Players building their own board.
+    building: AtomicUsize,
+}
+
+struct Building<'a>(&'a AtomicUsize);
+
+impl<'a> Building<'a> {
+    fn start(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::AcqRel);
+        Self(count)
+    }
+}
+
+impl Drop for Building<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
 }
 
 impl NextBoard {
@@ -72,7 +94,9 @@ impl NextBoard {
         Self {
             enabled,
             slot: Mutex::default(),
-            building: tokio::sync::Mutex::default(),
+            preparing: Arc::default(),
+            waiting: tokio::sync::Mutex::default(),
+            building: AtomicUsize::new(0),
         }
     }
 
@@ -107,34 +131,66 @@ pub(super) async fn generate(
     let Some(results) = results else {
         return build(state, day).await;
     };
-    let prepared = state.next_board.take(day, results);
-    let board = match prepared {
-        // Someone may have been hidden from the grid since it was built.
-        Some(board) if clues_visible(&state.pool, &board).await? => Some(board),
-        _ => build(state, day).await?,
+    let board = match prepared(state, day, results).await? {
+        Some(board) => Some(board),
+        None => {
+            let _building = Building::start(&state.next_board.building);
+            build(state, day).await?
+        }
     };
-    let state = state.clone();
-    tokio::spawn(async move { prepare(&state, day, results).await });
+    prepare(state, day, results);
     Ok(board)
 }
 
-async fn prepare(state: &AppState, day: NaiveDate, results: uuid::Uuid) {
-    let Ok(_building) = state.next_board.building.try_lock() else {
+async fn prepared(
+    state: &AppState,
+    day: NaiveDate,
+    results: uuid::Uuid,
+) -> Result<Option<Board>, crate::ApiError> {
+    let next = &state.next_board;
+    let mut board = next.take(day, results);
+    if board.is_none()
+        && next.preparing.try_lock().is_err()
+        && let Ok(_first) = next.waiting.try_lock()
+    {
+        drop(next.preparing.lock().await);
+        board = next.take(day, results);
+    }
+    // Someone may have been hidden from the grid since it was built.
+    if let Some(board) = board
+        && clues_visible(&state.pool, &board).await?
+    {
+        return Ok(Some(board));
+    }
+    Ok(None)
+}
+
+/// Builds the next board in the background. Skipped while players are building
+/// their own, so a rush never costs more builds than it has players.
+fn prepare(state: &AppState, day: NaiveDate, results: uuid::Uuid) {
+    if state.next_board.building.load(Ordering::Acquire) > 0 {
+        return;
+    }
+    let Ok(preparing) = state.next_board.preparing.clone().try_lock_owned() else {
         return;
     };
-    let since = Instant::now();
-    match build(state, day).await {
-        Ok(Some(board)) => {
-            *state.next_board.slot() = Some(Prepared {
-                day,
-                results,
-                since,
-                board,
-            });
+    let state = state.clone();
+    tokio::spawn(async move {
+        let since = Instant::now();
+        match build(&state, day).await {
+            Ok(Some(board)) => {
+                *state.next_board.slot() = Some(Prepared {
+                    day,
+                    results,
+                    since,
+                    board,
+                });
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("Could not prepare the next practice board: {error:?}"),
         }
-        Ok(None) => {}
-        Err(error) => eprintln!("Could not prepare the next practice board: {error:?}"),
-    }
+        drop(preparing);
+    });
 }
 
 async fn build(state: &AppState, day: NaiveDate) -> Result<Option<Board>, crate::ApiError> {
