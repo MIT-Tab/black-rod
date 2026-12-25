@@ -21,6 +21,8 @@ mod text;
 
 const FRESH: Duration = Duration::from_secs(600);
 const RETRY: Duration = Duration::from_secs(60);
+/// Lets a server that keeps crashing at startup restart without using up GitHub's hourly limit.
+const PRELOAD_DELAY: Duration = Duration::from_secs(10);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(15);
 const FETCHES_AT_ONCE: usize = 8;
 const PAGE_SIZE: usize = 100;
@@ -44,7 +46,8 @@ struct Loaded {
     checked: Instant,
     failed: bool,
     etag: Option<String>,
-    history: Arc<History>,
+    /// `None` until a load succeeds.
+    history: Option<Arc<History>>,
 }
 
 #[derive(Deserialize)]
@@ -121,31 +124,63 @@ impl Bylaws {
         )
     }
 
-    fn current(&self) -> Option<(Arc<History>, bool)> {
-        let loaded = self.loaded.read().ok()?;
-        let loaded = loaded.as_ref()?;
+    /// The loaded history, and whether the last attempt is too recent to try again.
+    fn current(&self) -> (Option<Arc<History>>, bool) {
+        let Ok(loaded) = self.loaded.read() else {
+            return (None, false);
+        };
+        let Some(loaded) = loaded.as_ref() else {
+            return (None, false);
+        };
         let wait = if loaded.failed { RETRY } else { FRESH };
-        Some((loaded.history.clone(), loaded.checked.elapsed() < wait))
+        (loaded.history.clone(), loaded.checked.elapsed() < wait)
+    }
+
+    /// Loads the history in the background shortly after the server starts.
+    pub(crate) fn preload(self: &Arc<Self>) {
+        self.preload_after(PRELOAD_DELAY);
+    }
+
+    fn preload_after(self: &Arc<Self>, delay: Duration) {
+        let bylaws = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(delay).await;
+            bylaws.history().await;
+        });
     }
 
     /// The latest history, refreshing in the background once it is a few minutes old.
+    /// Before the first success, visitors share one load and its failure.
     async fn history(self: &Arc<Self>) -> Option<Arc<History>> {
-        if let Some((history, fresh)) = self.current() {
-            if !fresh && let Ok(guard) = self.refreshing.clone().try_lock_owned() {
-                let bylaws = self.clone();
-                tokio::spawn(async move {
-                    let _guard = guard;
-                    bylaws.refresh().await;
-                });
+        let (history, recent) = self.current();
+        if recent {
+            return history;
+        }
+        if history.is_some() {
+            if let Ok(guard) = self.refreshing.clone().try_lock_owned() {
+                self.spawn_refresh(guard);
             }
-            return Some(history);
+            return history;
         }
-        let _guard = self.refreshing.lock().await;
-        if let Some((history, _)) = self.current() {
-            return Some(history);
+        let guard = self.refreshing.clone().lock_owned().await;
+        let (history, recent) = self.current();
+        if recent || history.is_some() {
+            return history;
         }
-        self.refresh().await;
-        self.current().map(|(history, _)| history)
+        // A separate task, so the load survives a visitor who leaves.
+        let _ = self.spawn_refresh(guard).await;
+        self.current().0
+    }
+
+    fn spawn_refresh(
+        self: &Arc<Self>,
+        guard: tokio::sync::OwnedMutexGuard<()>,
+    ) -> tokio::task::JoinHandle<()> {
+        let bylaws = self.clone();
+        tokio::spawn(async move {
+            let _guard = guard;
+            bylaws.refresh().await;
+        })
     }
 
     async fn refresh(&self) {
@@ -161,7 +196,7 @@ impl Bylaws {
                         checked: Instant::now(),
                         failed: false,
                         etag,
-                        history,
+                        history: Some(history),
                     });
                 }
             }
@@ -175,11 +210,16 @@ impl Bylaws {
             }
             Err(error) => {
                 eprintln!("Bylaws history refresh failed: {error}");
-                if let Ok(mut loaded) = self.loaded.write()
-                    && let Some(loaded) = loaded.as_mut()
-                {
-                    loaded.checked = Instant::now();
-                    loaded.failed = true;
+                if let Ok(mut loaded) = self.loaded.write() {
+                    let (etag, history) = loaded
+                        .take()
+                        .map_or((None, None), |loaded| (loaded.etag, loaded.history));
+                    *loaded = Some(Loaded {
+                        checked: Instant::now(),
+                        failed: true,
+                        etag,
+                        history,
+                    });
                 }
             }
         }

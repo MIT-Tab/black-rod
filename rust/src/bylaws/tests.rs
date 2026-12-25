@@ -1,6 +1,6 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicUsize, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use axum::{
@@ -16,6 +16,7 @@ use super::*;
 #[derive(Clone, Default)]
 struct Fake {
     listings: Arc<AtomicUsize>,
+    down: Arc<AtomicBool>,
 }
 
 const FIRST: &str =
@@ -25,6 +26,10 @@ const SECOND: &str =
 
 async fn commits(RouteState(fake): RouteState<Fake>, headers: HeaderMap) -> Response {
     fake.listings.fetch_add(1, Ordering::SeqCst);
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    if fake.down.load(Ordering::SeqCst) {
+        return StatusCode::FORBIDDEN.into_response();
+    }
     if headers
         .get(header::IF_NONE_MATCH)
         .is_some_and(|tag| tag == "\"v1\"")
@@ -114,4 +119,52 @@ async fn history_skips_unchanged_versions_and_compares_wording() {
         Arc::ptr_eq(&history, &again),
         "an unchanged listing keeps the built history"
     );
+}
+
+async fn visitors(bylaws: &Arc<Bylaws>, count: usize) -> Vec<Option<Arc<History>>> {
+    let mut tasks = tokio::task::JoinSet::new();
+    for _ in 0..count {
+        let bylaws = bylaws.clone();
+        tasks.spawn(async move { bylaws.history().await });
+    }
+    tasks.join_all().await
+}
+
+#[tokio::test]
+async fn visitors_join_the_startup_load() {
+    let (bylaws, fake) = source().await;
+    let bylaws = Arc::new(bylaws);
+    bylaws.preload_after(Duration::ZERO);
+    while fake.listings.load(Ordering::SeqCst) == 0 {
+        tokio::time::sleep(Duration::from_millis(1)).await;
+    }
+    assert!(visitors(&bylaws, 8).await.iter().all(Option::is_some));
+    assert_eq!(fake.listings.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn visitors_share_one_failure_until_the_retry_is_due() {
+    let (bylaws, fake) = source().await;
+    let bylaws = Arc::new(bylaws);
+    fake.down.store(true, Ordering::SeqCst);
+    assert!(visitors(&bylaws, 8).await.iter().all(Option::is_none));
+    fake.down.store(false, Ordering::SeqCst);
+    assert!(bylaws.history().await.is_none());
+    assert_eq!(fake.listings.load(Ordering::SeqCst), 1);
+
+    if let Some(loaded) = bylaws.loaded.write().expect("loaded").as_mut() {
+        loaded.checked = Instant::now().checked_sub(RETRY).expect("earlier");
+    }
+    assert!(visitors(&bylaws, 8).await.iter().all(Option::is_some));
+    assert_eq!(fake.listings.load(Ordering::SeqCst), 2);
+}
+
+#[tokio::test]
+async fn a_load_survives_the_visitor_who_started_it() {
+    let (bylaws, fake) = source().await;
+    let bylaws = Arc::new(bylaws);
+    let left = tokio::time::timeout(Duration::from_millis(30), bylaws.history()).await;
+    assert!(left.is_err());
+    assert!(bylaws.history().await.is_some());
+    assert_eq!(fake.listings.load(Ordering::SeqCst), 1);
 }
