@@ -1754,12 +1754,12 @@ async fn debater_forms_normalize_names_and_only_keep_regions_with_an_outreach_op
     assert_eq!(created["debater"]["name"], "Riley West");
     assert_eq!(created["debater"]["first_name"], "Riley");
     assert_eq!(created["debater"]["last_name"], "West");
-    assert_eq!(created["debater"]["status_code"], 1);
+    assert_eq!(created["debater"]["status_code"], 0);
     assert_eq!(created["debater"]["school"]["id"], campus);
     assert_eq!(public(fallback).await["debater"]["name"], "Removed Entry");
 
-    sqlx::query("UPDATE core_debater SET status=0 WHERE id=$1")
-        .bind(fallback)
+    sqlx::query("UPDATE core_debater SET status=1 WHERE id=$1")
+        .bind(profile)
         .execute(&pool)
         .await
         .unwrap();

@@ -162,7 +162,7 @@ async fn debater(
     } else {
         let sql=format!("INSERT INTO core_debater (first_name,last_name,school_id,alias_group_id,first_season,
             latest_season,status,dino_to_contact_opt_in,dino_judge_contact_opt_in,region,elo_manual_opt,temporary,synthetic)
-            VALUES ($1,$2,$3,$4,$5,$5,1,FALSE,FALSE,{empty_region},'',FALSE,FALSE) RETURNING CAST(id AS BIGINT)");
+            VALUES ($1,$2,$3,$4,$5,$5,0,FALSE,FALSE,{empty_region},'',FALSE,FALSE) RETURNING CAST(id AS BIGINT)");
         Some(
             sqlx::query_scalar::<_, i64>(AssertSqlSafe(sql))
                 .bind(first)
