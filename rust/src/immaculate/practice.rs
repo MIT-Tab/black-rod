@@ -1,3 +1,8 @@
+use std::{
+    sync::Mutex,
+    time::{Duration, Instant},
+};
+
 use axum::{
     extract::{OriginalUri, Path, Request, State},
     http::{HeaderMap, Method, StatusCode},
@@ -13,6 +18,7 @@ use tokio_stream::StreamExt;
 use crate::{
     AppState, flash, login,
     session::{self, StoredSession},
+    standings,
 };
 
 use super::{
@@ -43,10 +49,95 @@ fn seed() -> Result<u128, ring::error::Unspecified> {
     Ok(u128::from_be_bytes(bytes))
 }
 
+/// A prepared board can be this old, like one left open on a player's screen.
+const PREPARED_LIFETIME: Duration = Duration::from_secs(3600);
+
+struct Prepared {
+    day: NaiveDate,
+    results: uuid::Uuid,
+    since: Instant,
+    board: Board,
+}
+
+/// One unplayed board, built after the last one was handed out so the next
+/// player does not wait for it.
+pub(crate) struct NextBoard {
+    enabled: bool,
+    slot: Mutex<Option<Prepared>>,
+    building: tokio::sync::Mutex<()>,
+}
+
+impl NextBoard {
+    pub(crate) fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            slot: Mutex::default(),
+            building: tokio::sync::Mutex::default(),
+        }
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Prepared>> {
+        self.slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Removes the board, so no two players are given the same one.
+    fn take(&self, day: NaiveDate, results: uuid::Uuid) -> Option<Board> {
+        self.slot()
+            .take()
+            .filter(|next| {
+                next.day == day
+                    && next.results == results
+                    && next.since.elapsed() < PREPARED_LIFETIME
+            })
+            .map(|next| next.board)
+    }
+}
+
 pub(super) async fn generate(
     state: &AppState,
     day: NaiveDate,
 ) -> Result<Option<Board>, crate::ApiError> {
+    let results = if state.next_board.enabled {
+        standings::generation(state).await
+    } else {
+        None
+    };
+    let Some(results) = results else {
+        return build(state, day).await;
+    };
+    let prepared = state.next_board.take(day, results);
+    let board = match prepared {
+        // Someone may have been hidden from the grid since it was built.
+        Some(board) if clues_visible(&state.pool, &board).await? => Some(board),
+        _ => build(state, day).await?,
+    };
+    let state = state.clone();
+    tokio::spawn(async move { prepare(&state, day, results).await });
+    Ok(board)
+}
+
+async fn prepare(state: &AppState, day: NaiveDate, results: uuid::Uuid) {
+    let Ok(_building) = state.next_board.building.try_lock() else {
+        return;
+    };
+    let since = Instant::now();
+    match build(state, day).await {
+        Ok(Some(board)) => {
+            *state.next_board.slot() = Some(Prepared {
+                day,
+                results,
+                since,
+                board,
+            });
+        }
+        Ok(None) => {}
+        Err(error) => eprintln!("Could not prepare the next practice board: {error:?}"),
+    }
+}
+
+async fn build(state: &AppState, day: NaiveDate) -> Result<Option<Board>, crate::ApiError> {
     let id = seed().map_err(|_| crate::ApiError::Serialization)?;
     let mut conn = state.pool.acquire().await?;
     let catalog = catalog::load(&mut conn, day, &[]).await?;
