@@ -265,6 +265,7 @@ async fn run(root: Option<PathBuf>) -> Result<(), Box<dyn std::error::Error>> {
     }
     let listener = TcpListener::bind(address).await?;
     eprintln!("Black Rod listening on {}", listener.local_addr()?);
+    state.preload_bylaws();
     axum::serve(
         listener,
         app(state).into_make_service_with_connect_info::<SocketAddr>(),

@@ -421,6 +421,11 @@ impl AppState {
         self
     }
 
+    /// Starts loading the bylaws history in the background. Only the server should call this.
+    pub fn preload_bylaws(&self) {
+        self.bylaws.preload();
+    }
+
     pub fn with_live(mut self, live: Live) -> Self {
         self.live = Some(Arc::new(live));
         self
