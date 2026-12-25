@@ -30,8 +30,16 @@ jobs:
         run: |
           rustup toolchain install 1.94.0 --profile minimal
           # Only dependencies may come from the cache. The site itself is always compiled from this commit.
-          cargo +1.94.0 clean --manifest-path rust/Cargo.toml --locked --release -p black-rod
-          cargo +1.94.0 build --manifest-path rust/Cargo.toml --release --locked
+          build() {
+            cargo +1.94.0 clean --manifest-path rust/Cargo.toml --locked --release -p black-rod &&
+              cargo +1.94.0 build --manifest-path rust/Cargo.toml --release --locked
+          }
+          # A damaged cache must not block a deploy or a rollback.
+          build || {
+            echo '::warning::The build failed with cached dependencies. Compiling everything again without them.'
+            rm -rf rust/target ~/.cargo/registry
+            build
+          }
           npm ci
           npm run build
           printf '%s\n' "$GITHUB_SHA" > "$RUNNER_TEMP/standings-revision"
