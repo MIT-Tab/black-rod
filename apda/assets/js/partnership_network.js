@@ -7,6 +7,7 @@ import {
 import setupSelection from "./partnership_network_selection";
 import setupMotion from "./partnership_network_motion";
 import setupAxes from "./partnership_network_axes";
+import resizeInPlace from "./partnership_network_resize";
 
 async function initPartnershipNetwork() {
   const root = document.getElementById("partnership-network");
@@ -121,20 +122,29 @@ async function initPartnershipNetwork() {
     let axes = null;
     let freePositions = null;
     let worker = null;
-    const refreshSizes = () => {
+    const getSizes = () => {
       const scale = Math.max(0.02, network.getScale());
+      return {
+        font: { size: 12 / scale, strokeWidth: 1.4 / scale },
+        edge: { selectionWidth: 1 / scale, hoverWidth: 0.6 / scale },
+        nodeSize: (id) => radii.get(id) / scale,
+        edgeWidth: (edge) =>
+          Math.max(
+            partnershipWidth(edge.tournaments, maximumPartnerships),
+            selectionState?.isPathEdge(edge) ? 3.5 : 0,
+          ) / scale,
+      };
+    };
+    const refreshSizes = () => {
+      const sizes = getSizes();
       network.setOptions({
-        nodes: {
-          size: 4 / scale,
-          borderWidth: 0.7,
-          font: { size: 12 / scale, strokeWidth: 1.4 / scale },
-        },
-        edges: { selectionWidth: 1 / scale, hoverWidth: 0.6 / scale },
+        nodes: { borderWidth: 0.7, font: sizes.font },
+        edges: sizes.edge,
       });
       nodes.update(
         data.nodes.map((node) => ({
           id: node.id,
-          size: radii.get(node.id) / scale,
+          size: sizes.nodeSize(node.id),
           label:
             labels.checked &&
             (!selectionState?.visibleNames ||
@@ -151,27 +161,27 @@ async function initPartnershipNetwork() {
           if (highlighted) color = "#e86b16";
           return {
             id: index,
-            width:
-              Math.max(
-                partnershipWidth(edge.tournaments, maximumPartnerships),
-                highlighted ? 3.5 : 0,
-              ) / scale,
+            width: sizes.edgeWidth(edge),
             color: { color, highlight: color, hover: color, inherit: false },
           };
         }),
       );
     };
+    // Zooming changes sizes but never colors or labels.
+    const resize = () => {
+      if (!resizeInPlace(network, data, getSizes())) refreshSizes();
+    };
     root
       .querySelector("[data-network-zoom-in]")
       .addEventListener("click", () => {
         network.moveTo({ scale: network.getScale() * 1.5 });
-        refreshSizes();
+        resize();
       });
     root
       .querySelector("[data-network-zoom-out]")
       .addEventListener("click", () => {
         network.moveTo({ scale: network.getScale() / 1.5 });
-        refreshSizes();
+        resize();
       });
     const fit = (overridePositions = null) => {
       const base =
@@ -199,7 +209,7 @@ async function initPartnershipNetwork() {
         scale,
         animation: false,
       });
-      refreshSizes();
+      resize();
     };
     axes = setupAxes(
       network,
@@ -234,9 +244,9 @@ async function initPartnershipNetwork() {
       );
       refreshSizes();
     });
-    network.on("zoom", refreshSizes);
+    network.on("zoom", resize);
     selectionState = setupSelection(root, network, data, refreshSizes, radii);
-    motion = setupMotion(root, network, nodes, refreshSizes);
+    motion = setupMotion(root, network, nodes, resize);
     root
       .querySelector("[data-network-fit]")
       .addEventListener("click", () => fit());
