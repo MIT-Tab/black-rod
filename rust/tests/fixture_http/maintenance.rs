@@ -7,6 +7,90 @@ use sqlx::AnyPool;
 use crate::support::{self, Browser, profile, school, tournament};
 
 #[tokio::test]
+async fn short_name_audit_counts_each_award_once_and_keeps_schools_without_any() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    sqlx::raw_sql(
+        "INSERT INTO core_school (id,name,short_name,included_in_oty,temporary,synthetic)
+            VALUES (1,'Awarded College','',TRUE,FALSE,FALSE),
+                   (2,'Second College','second college',TRUE,FALSE,FALSE),
+                   (3,'Quiet College','',TRUE,FALSE,FALSE),
+                   (4,'Named College','Named',TRUE,FALSE,FALSE),
+                   (5,'Temporary College','',TRUE,TRUE,FALSE);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut people = Vec::new();
+    for (name, campus) in [
+        ("Ada One", 1),
+        ("Ben Two", 1),
+        ("Cal Three", 2),
+        ("Dee Four", 4),
+    ] {
+        people.push(profile(&pool, name, campus, None).await);
+    }
+    let team: i64 = sqlx::query_scalar(
+        "INSERT INTO core_team (name,short_name,synthetic) VALUES ('Pair','',FALSE)
+         RETURNING CAST(id AS BIGINT)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // Two members from one school share the team's award, so it counts once there.
+    for person in &people[..3] {
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+            .bind(team)
+            .bind(person)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let zero = "marker_one,marker_two,marker_three,marker_four,marker_five,marker_six,place,tied";
+    for (table, owner, id, season) in [
+        ("core_toty", "team_id", team, "2024"),
+        ("core_toty", "team_id", team, "2025"),
+        ("core_soty", "debater_id", people[0], "2025"),
+        ("core_soty", "debater_id", people[1], "2025"),
+        ("core_soty", "debater_id", people[3], "2025"),
+        ("core_noty", "debater_id", people[1], "2024"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO {table} (season,points,{owner},{zero}) VALUES ($1,5,$2,0,0,0,0,0,0,1,FALSE)"
+        )))
+        .bind(season)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let app = support::router(pool);
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let (status, _, html) = admin.get(&app, "/core/admin/school-short-names/").await;
+    assert_eq!(status, StatusCode::OK);
+    let page = scraper::Html::parse_document(&html);
+    let cell = scraper::Selector::parse("td.text-center").unwrap();
+    let counts: Vec<Vec<i64>> = page
+        .select(&scraper::Selector::parse("tbody tr").unwrap())
+        .map(|row| {
+            row.select(&cell)
+                .filter_map(|cell| cell.text().collect::<String>().trim().parse().ok())
+                .collect()
+        })
+        .filter(|counts: &Vec<i64>| !counts.is_empty())
+        .collect();
+    // TOTY, SOTY, NOTY, online quals, COTY, total. Most appearances first.
+    assert_eq!(
+        counts,
+        [
+            vec![2, 2, 1, 0, 0, 5],
+            vec![2, 0, 0, 0, 0, 2],
+            vec![0, 0, 0, 0, 0, 0],
+        ]
+    );
+}
+
+#[tokio::test]
 async fn canonical_export_selects_current_results_and_preserves_related_identities() {
     let (files, pool) = support::empty_sqlite().await;
     sqlx::raw_sql(
