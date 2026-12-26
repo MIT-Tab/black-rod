@@ -102,6 +102,20 @@ function initCreateDebaterWidget() {
   });
 }
 
+// The tag picker creates its own search input beside the labeled select.
+document.addEventListener("dal-element-initialized", ({ detail }) => {
+  const field = detail.element;
+  if (!field.matches(".directory select[multiple]")) return;
+  const input = field.nextElementSibling?.querySelector(
+    ".select2-search__field",
+  );
+  const label = field.labels[0];
+  if (input && label) {
+    input.id = `${field.id}-search`;
+    label.htmlFor = input.id;
+  }
+});
+
 function initPageModules() {
   initHoverPrefetch();
   const leaderboard = document.querySelector(".immaculate-leaderboard");

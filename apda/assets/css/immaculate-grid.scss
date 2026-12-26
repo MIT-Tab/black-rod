@@ -1,8 +1,8 @@
 .immaculate-grid {
-  --grid-ink: #1c2944;
-  --grid-muted: #52607b;
-  --grid-blue: #314d9b;
-  --duel-selected: #e9efff;
+  --grid-ink: var(--heading);
+  --grid-muted: var(--muted-ink);
+  --grid-blue: var(--link);
+  --duel-selected: var(--surface-hover);
   max-width: 820px;
   color: var(--grid-ink);
 }
@@ -16,7 +16,7 @@
 
 .immaculate-beta {
   padding: 0.25rem 0.55rem;
-  border-radius: 0.4rem;
+  border-radius: var(--ui-radius);
   color: #233670;
   background: #e9eefb;
   font-size: 0.8rem;
@@ -25,9 +25,8 @@
 }
 
 .immaculate-heading h1 {
-  font-weight: 750;
-  letter-spacing: -0.035em;
-  font-size: clamp(2rem, 6vw, 3.25rem);
+  font-weight: 600;
+  font-size: clamp(1.75rem, 5vw, 2.25rem);
 }
 
 .immaculate-date,
@@ -46,7 +45,7 @@
   grid-auto-columns: minmax(0, 1fr);
   padding: 0.7rem 0;
   border: 1px solid #d7deed;
-  border-radius: 0.65rem;
+  border-radius: var(--ui-radius);
   background: #f6f8fd;
   text-align: center;
 
@@ -85,7 +84,7 @@
 
   th {
     padding: 0.65rem 0.45rem;
-    border-radius: 0.45rem;
+    border-radius: var(--ui-radius);
     color: #233670;
     background: #e9eefb;
     text-align: center;
@@ -105,7 +104,7 @@
   gap: 0.25rem;
   padding: 0.35rem;
   border: 1px solid #d5deef;
-  border-radius: 0.5rem;
+  border-radius: var(--ui-radius);
   background: #fff;
   text-align: center;
   font-weight: 600;
@@ -182,7 +181,7 @@
 
   li {
     padding: 0.25rem 0.45rem;
-    border-radius: 0.3rem;
+    border-radius: var(--ui-radius);
     font-size: 0.77rem;
     font-weight: 600;
   }
@@ -308,7 +307,7 @@
   flex-shrink: 0;
   margin-left: 0.7rem;
   padding: 0.25rem 0.45rem;
-  border-radius: 0.3rem;
+  border-radius: var(--ui-radius);
   font-size: 0.8rem;
   font-weight: 600;
 }
@@ -344,7 +343,7 @@
   max-height: calc(100% - 2rem);
   padding: 0;
   border: 0;
-  border-radius: 0.55rem;
+  border-radius: var(--ui-radius);
   color: var(--grid-ink);
   box-shadow: 0 10px 40px rgba(29, 42, 70, 0.25);
 
@@ -398,8 +397,11 @@
     overflow-wrap: anywhere;
   }
 
-  tbody tr:not(.table-primary) > .immaculate-ranking-player {
+  th, td { border: 0; }
+  tbody tr:not(.table-primary) {
     background: var(--page-background);
+    &:nth-child(even) { background: var(--ui-stripe); }
+    > .immaculate-ranking-player { background: inherit; }
   }
 
   time {
@@ -455,7 +457,10 @@
 
       &[aria-current] {
         color: var(--grid-blue);
-        box-shadow: inset 0 -3px var(--grid-blue);
+        font-weight: 700;
+        text-decoration: underline;
+        text-underline-offset: 0.3em;
+        text-decoration-thickness: 1px;
       }
 
       &:focus-visible {
@@ -465,7 +470,6 @@
   }
 
   .ranking-modes {
-    border-bottom: 1px solid var(--line);
     font-size: 1.0625rem;
   }
 
@@ -474,9 +478,9 @@
     font-size: 0.9375rem;
 
     a[aria-current] {
-      border-radius: 0.35rem;
+      border-radius: var(--ui-radius);
       background: var(--duel-selected);
-      box-shadow: none;
+      text-decoration: none;
     }
   }
 
@@ -672,7 +676,7 @@
 
 .duel-badge {
   padding: 0.2em 0.45em;
-  border-radius: 0.4rem;
+  border-radius: var(--ui-radius);
   color: var(--grid-blue);
   background: var(--duel-selected);
   font-size: 0.56em;
@@ -684,7 +688,7 @@
 .duel-setup {
   padding: clamp(1rem, 4vw, 1.5rem);
   border: 1px solid var(--line);
-  border-radius: 0.8rem;
+  border-radius: var(--ui-radius);
   background: var(--surface-alt);
 }
 
@@ -701,7 +705,7 @@
     padding: 1rem;
     margin: 0;
     border: 1px solid var(--line);
-    border-radius: 0.6rem;
+    border-radius: var(--ui-radius);
     background: var(--surface);
     cursor: pointer;
     line-height: 1.35;

@@ -62,6 +62,10 @@ function initializeTabs() {
       if (!tab.id) tab.setAttribute("id", `${panel.id}-tab`);
       tab.setAttribute("aria-controls", panel.id);
       tab.setAttribute("role", "tab");
+      // Only the interactive tab belongs in the tablist's accessibility tree.
+      if (tab.parentElement.matches("li")) {
+        tab.parentElement.setAttribute("role", "presentation");
+      }
       panel.setAttribute("role", "tabpanel");
       panel.setAttribute("aria-labelledby", tab.id);
       tab.addEventListener("click", (event) => {

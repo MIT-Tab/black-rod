@@ -8,7 +8,7 @@
   min-width: 0;
   min-height: calc(1.5em + 0.75rem + 2px);
   padding: 0.375rem 0.65rem;
-  border: 1px solid var(--ui-border);
+  border: 1px solid var(--ui-control-border);
   border-radius: var(--ui-radius);
   background-color: var(--ui-surface);
   color: var(--ui-ink);
@@ -34,7 +34,7 @@ input[type="file"]::file-selector-button {
   margin-right: 0.6rem;
   background: var(--ui-subtle);
   color: var(--ui-ink);
-  border: 1px solid var(--ui-border);
+  border: 1px solid var(--ui-control-border);
   border-radius: var(--ui-radius);
   font: inherit;
   cursor: pointer;
@@ -112,7 +112,7 @@ input[type="file"]::file-selector-button {
   display: flex;
   align-items: center;
   padding: 0.375rem 0.65rem;
-  border: 1px solid var(--ui-border);
+  border: 1px solid var(--ui-control-border);
   border-radius: var(--ui-radius);
   background: var(--ui-subtle);
   white-space: nowrap;
