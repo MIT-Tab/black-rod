@@ -163,7 +163,7 @@ async fn nationals_qualification_clues_share_one_topic_but_count_different_seaso
 }
 
 #[tokio::test]
-async fn event_speaker_clues_use_open_awards_and_share_the_event_topic() {
+async fn event_speaker_clues_accept_either_division_once_per_tournament() {
     let pool = archived_clue_fixtures().await;
     sqlx::raw_sql(
         "UPDATE core_tournament SET qual_type=7 WHERE id=2;
@@ -174,15 +174,21 @@ async fn event_speaker_clues_use_open_awards_and_share_the_event_topic() {
          INSERT INTO core_speakerresult
             (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
          VALUES (1,4,1,11,TRUE,TRUE,FALSE),(1,5,1,12,FALSE,TRUE,FALSE),
-                (2,3,1,5,FALSE,TRUE,FALSE),(3,3,1,6,TRUE,TRUE,FALSE),
+                (1,5,0,11,TRUE,TRUE,FALSE),(1,1,0,12,FALSE,TRUE,FALSE),
+                (2,3,1,5,FALSE,TRUE,FALSE),(3,3,0,6,TRUE,TRUE,FALSE),
                 (2,4,0,2,FALSE,TRUE,FALSE),(2,4,1,6,FALSE,TRUE,FALSE),
+                (3,5,0,7,FALSE,TRUE,FALSE),(3,6,1,8,FALSE,TRUE,FALSE),
                 (7,5,1,1,FALSE,TRUE,FALSE);",
     )
     .execute(&pool)
     .await
     .unwrap();
     let mut conn = pool.acquire().await.unwrap();
-    let progress = ["speaker:Nationals".into(), "speaker:Pro-Am".into()];
+    let progress = [
+        "speaker:Nationals".into(),
+        "speaker:Pro-Am".into(),
+        "speaker:2".into(),
+    ];
     let catalog = load(&mut conn, "2026-12-25".parse().unwrap(), &progress)
         .await
         .unwrap();
@@ -190,13 +196,40 @@ async fn event_speaker_clues_use_open_awards_and_share_the_event_topic() {
     let pro_am = &catalog.clues["speaker:Pro-Am:5"];
     assert_eq!(nats.topic, catalog.clues["event:Nationals:1"].topic);
     assert_eq!(pro_am.topic, catalog.clues["event:Pro-Am:4"].topic);
-    assert_eq!(nats.people, HashSet::from(["d3".into(), "d4".into()]));
-    assert_eq!(pro_am.people, HashSet::from(["a1".into(), "d3".into()]));
+    assert_eq!(
+        nats.people,
+        HashSet::from(["d3".into(), "d4".into(), "a2".into()])
+    );
+    assert_eq!(
+        pro_am.people,
+        HashSet::from(["a1".into(), "d3".into(), "d4".into()])
+    );
+    assert_eq!(pro_am.frequency("a1"), 1.0);
+    assert_eq!(pro_am.weighted_matches["a1"], 0.75);
+    assert_eq!(nats.frequency("d3"), 1.0);
+    assert_eq!(nats.weighted_matches["d3"], 1.5);
     assert_eq!(pro_am.frequency("d3"), 2.0);
     assert_eq!(pro_am.weighted_matches["d3"], 1.5);
     assert_eq!(nats.weighted_matches["d4"], 1.5);
-    assert_eq!(catalog.progress["speaker:Nationals"]["a2"], -12);
-    assert_eq!(catalog.progress["speaker:Pro-Am"]["d4"], -6);
+    assert_eq!(catalog.progress["speaker:Nationals"]["a2"], -10);
+    assert_eq!(catalog.progress["speaker:Pro-Am"]["d4"], -2);
+    let hint =
+        |key, person| near_miss::explain(&catalog.progress, near_miss::threshold(key), person);
+    assert_eq!(hint("speaker:Pro-Am:5", "d4"), None);
+    assert_eq!(
+        hint("speaker:Nationals:10", "a1").as_deref(),
+        Some("Best speaker rank across both divisions: 12th")
+    );
+    assert_eq!(
+        hint("speaker:Pro-Am:5", "a2").as_deref(),
+        Some("Best speaker rank across both divisions: 7th")
+    );
+    // The host clue explicitly says varsity. The same second-place novice finish cannot count.
+    assert!(!catalog.clues["speaker:2:5"].people.contains("d4"));
+    assert_eq!(
+        hint("speaker:2:5", "d4").as_deref(),
+        Some("Best varsity speaker rank: 6th")
+    );
 }
 
 #[tokio::test]
