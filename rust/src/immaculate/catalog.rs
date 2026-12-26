@@ -943,15 +943,16 @@ async fn speaker_results(
                 }
             }
         }
-        if rank == 1 && matches!(event.division, 0 | 1) {
+        if !matches!(event.division, 0 | 1) {
+            continue;
+        }
+        if rank == 1 {
             career.winning_speaker_divisions.insert(event.division);
             career
                 .winning_speaker_tournaments
                 .insert(event.id * 2 + event.division);
         }
-        if event.division != 1 {
-            continue;
-        }
+        // Event clues without a division accept both novice and varsity awards.
         let event_award = match event.kind {
             NATIONALS => Some(("Nationals", "Nationals", 10)),
             PRO_AM | ONLINE_PRO_AM => Some(("Pro-Am", "a Pro-Am", 5)),
@@ -971,6 +972,9 @@ async fn speaker_results(
                     None,
                 );
             }
+        }
+        if event.division != 1 {
+            continue;
         }
         if let Some(season) = event.season {
             career.varsity_seasons.insert(i64::from(season));

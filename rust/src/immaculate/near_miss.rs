@@ -74,6 +74,9 @@ pub(super) fn explain(
                 5..=8 => "Reached quarterfinals".to_owned(),
                 _ => format!("Best finish: {} place", ordinal(rank)),
             },
+            "speaker" if matches!(topic, "speaker:Pro-Am" | "speaker:Nationals") => {
+                format!("Best speaker rank across both divisions: {}", ordinal(rank))
+            }
             "speaker" | "top_speaker" => format!("Best varsity speaker rank: {}", ordinal(rank)),
             NOVICE_SPEAKER => format!(
                 "Best novice speaker rank in the qualifying seasons: {}",
