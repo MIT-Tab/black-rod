@@ -1,5 +1,5 @@
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     sync::LazyLock,
 };
 
@@ -32,6 +32,8 @@ const TOP_CUTOFFS: [(i64, &str); 4] = [
     (8, "Quarters or better"),
 ];
 const NATIONALS: i64 = 8;
+const PRO_AM: i64 = 7;
+const ONLINE_PRO_AM: i64 = 13;
 const TOP_SPEAKER_TEAM_ROUNDS: [(i64, &str); 3] =
     [(4, "semifinals"), (8, "quarterfinals"), (16, "octofinals")];
 pub(super) const TOP_SPEAKER_TEAM_ROUND: &str = "top_speaker_team_round";
@@ -41,8 +43,8 @@ pub(super) const TOP_FIVE_NOVICE_SPEAKER: &str = "novice_speaker:5";
 pub(super) const TOURNAMENT_WIN: &str = "tournament_win";
 pub(super) const RECENT_TOP_SPEAKER: &str = "recent_top_speaker";
 const EVENT_TYPES: &[(i64, &str)] = &[
-    (7, "Pro-Am"),
-    (13, "Pro-Am"),
+    (PRO_AM, "Pro-Am"),
+    (ONLINE_PRO_AM, "Pro-Am"),
     (9, "Novice"),
     (15, "BIPOC"),
     (10, "Gender Minority"),
@@ -101,7 +103,7 @@ const TEAM_RESULTS_POSTGRES: &str = "
 const SPEAKER_RESULTS_SQLITE: &str = "
     SELECT COALESCE(json_group_array(json_array(
         CAST(r.debater_id AS BIGINT), CAST(r.place AS BIGINT), CAST(r.type_of_place AS BIGINT),
-        CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT),
+        CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT), CASE WHEN r.hidden_from_profile THEN 1 ELSE 0 END,
         CAST(t.id AS BIGINT), t.season, CAST(t.date AS TEXT), CAST(t.host_id AS BIGINT), CAST(t.qual_type AS BIGINT)
     )), '[]')
     FROM core_speakerresult r JOIN core_tournament t ON t.id = r.tournament_id
@@ -110,7 +112,7 @@ const SPEAKER_RESULTS_SQLITE: &str = "
 const SPEAKER_RESULTS_POSTGRES: &str = "
     SELECT CAST(COALESCE(json_agg(json_build_array(
         CAST(r.debater_id AS BIGINT), CAST(r.place AS BIGINT), CAST(r.type_of_place AS BIGINT),
-        CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT),
+        CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT), CASE WHEN r.hidden_from_profile THEN 1 ELSE 0 END,
         CAST(t.id AS BIGINT), t.season, CAST(t.date AS TEXT), CAST(t.host_id AS BIGINT), CAST(t.qual_type AS BIGINT)
     )), '[]'::json) AS TEXT)
     FROM core_speakerresult r JOIN core_tournament t ON t.id = r.tournament_id
@@ -853,10 +855,21 @@ async fn speaker_results(
 ) -> Result<(), ApiError> {
     let start_year = team_round_start.year();
     let cutoff_label = format!("{start_year}–{:02}", (start_year + 1) % 100);
-    type RawSpeakerResult = (i64, i64, i64, i64, i64, String, String, Option<i64>, i64);
+    type RawSpeakerResult = (
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        i64,
+        String,
+        String,
+        Option<i64>,
+        i64,
+    );
     let rows: Vec<RawSpeakerResult> =
         bulk::json_rows_1(conn, SPEAKER_RESULTS_SQLITE, SPEAKER_RESULTS_POSTGRES, date).await?;
-    for (id, place, division, tie, tournament, season, event_day, host, kind) in rows {
+    for (id, place, division, tie, hidden, tournament, season, event_day, host, kind) in rows {
         let Some(person) = catalog.aliases.get(&id).cloned() else {
             continue;
         };
@@ -939,6 +952,26 @@ async fn speaker_results(
         if event.division != 1 {
             continue;
         }
+        let event_award = match event.kind {
+            NATIONALS => Some(("Nationals", "Nationals", 10)),
+            PRO_AM | ONLINE_PRO_AM => Some(("Pro-Am", "a Pro-Am", 5)),
+            _ => None,
+        };
+        if hidden == 0
+            && let Some((name, label, cutoff)) = event_award
+        {
+            catalog.measure(&format!("speaker:{name}"), &person, -rank);
+            if rank <= cutoff {
+                catalog.add_lazy(
+                    &format!("speaker:{name}:{cutoff}"),
+                    || format!("Top-{cutoff} speaker at {label}"),
+                    Some(&format!("event:{name}")),
+                    &person,
+                    [event.id],
+                    None,
+                );
+            }
+        }
         if let Some(season) = event.season {
             career.varsity_seasons.insert(i64::from(season));
             career.speaker_seasons.insert(i64::from(season));
@@ -981,6 +1014,79 @@ async fn speaker_results(
     Ok(())
 }
 
+async fn nationals_qualifications(
+    conn: &mut AnyConnection,
+    end: i32,
+    catalog: &mut Catalog,
+) -> Result<(), ApiError> {
+    // One official qualification per person and season, across routes and linked profiles.
+    let rows: Vec<(i64, String)> = bulk::json_rows_1(
+        conn,
+        "SELECT json_group_array(json_array(debater_id, season)) FROM core_qual WHERE season <= $1",
+        "SELECT CAST(COALESCE(json_agg(json_build_array(debater_id, season)), '[]'::json) AS TEXT)
+         FROM core_qual WHERE season <= $1",
+        &end.to_string(),
+    )
+    .await?;
+    let mut qualified = HashMap::<String, BTreeSet<i32>>::new();
+    for (id, season) in rows {
+        if let (Some(person), Some(season)) = (catalog.aliases.get(&id), year(&season)) {
+            qualified.entry(person.clone()).or_default().insert(season);
+        }
+    }
+    for (person, seasons) in qualified {
+        catalog.measure("qualified", &person, seasons.len() as i64);
+        if seasons.len() >= 3 {
+            catalog.add_lazy(
+                "qualified:3",
+                || "Qualified for Nationals in 3+ seasons".into(),
+                Some("qualified"),
+                &person,
+                seasons.iter().copied().map(i64::from),
+                None,
+            );
+        }
+        // Distinct answer sets and progress, one board topic. Count each completed three-year window.
+        let mut streak = 0;
+        for &season in &seasons {
+            streak = if seasons.contains(&(season - 1)) {
+                streak + 1
+            } else {
+                1
+            };
+            catalog.measure("qualified_consecutive", &person, streak);
+            if streak >= 3 {
+                catalog.add_lazy(
+                    "qualified_consecutive:3",
+                    || "Qualified for Nationals in 3 consecutive seasons".into(),
+                    Some("qualified"),
+                    &person,
+                    [i64::from(season)],
+                    None,
+                );
+            }
+        }
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct QualLeader {
+    points: f64,
+    outright: Option<String>,
+}
+
+impl QualLeader {
+    fn consider(&mut self, person: &str, points: f64) {
+        if points > self.points {
+            self.points = points;
+            self.outright = Some(person.to_owned());
+        } else if points == self.points && self.outright.as_deref() != Some(person) {
+            self.outright = None;
+        }
+    }
+}
+
 async fn standings(
     conn: &mut AnyConnection,
     end: i32,
@@ -988,6 +1094,8 @@ async fn standings(
     history: &mut History,
 ) -> Result<(), ApiError> {
     let last = end.to_string();
+    let mut leaders = HashMap::<(i64, i32), QualLeader>::new();
+    let mut soty_ranks = HashMap::<String, HashMap<i32, i64>>::new();
     for (table, kind, field) in [
         ("core_qualpoints", "QUAL", "debater_id"),
         ("core_soty", "SOTY", "debater_id"),
@@ -1031,7 +1139,40 @@ async fn standings(
                     career.points(kind, &season, points);
                 }
                 if kind == "QUAL" {
+                    let Some(season) = year(&season) else {
+                        continue;
+                    };
+                    // The progress store uses integers. Qualification points come in quarters.
+                    catalog.measure("qual_points", &person, (points * 4.0).round() as i64);
+                    if points >= 60.0 {
+                        catalog.add_lazy(
+                            "qual_points:60",
+                            || "Earned 60+ qual points in one season".into(),
+                            None,
+                            &person,
+                            [i64::from(season)],
+                            None,
+                        );
+                    }
+                    if season < end
+                        && let Some(&school) = history.affiliations.get(member)
+                    {
+                        leaders
+                            .entry((school, season))
+                            .or_default()
+                            .consider(&person, points);
+                    }
                     continue;
+                }
+                if kind == "SOTY"
+                    && let Some(season) = year(&season).filter(|&y| y < end)
+                {
+                    let best = soty_ranks
+                        .entry(person.clone())
+                        .or_default()
+                        .entry(season)
+                        .or_insert(place);
+                    *best = (*best).min(place);
                 }
                 career.top_ten |= place <= 10;
                 catalog.measure(kind, &person, -place);
@@ -1046,6 +1187,37 @@ async fn standings(
                         None,
                     );
                 }
+            }
+        }
+    }
+    for ((_, season), leader) in leaders {
+        if let Some(person) = leader.outright {
+            catalog.add_lazy(
+                "school_qual_leader",
+                || "Led their school outright in qual points at season’s end".into(),
+                None,
+                &person,
+                [i64::from(season)],
+                None,
+            );
+        }
+    }
+    for (person, ranks) in soty_ranks {
+        for (&season, &place) in &ranks {
+            let Some(previous) = ranks.get(&(season - 1)) else {
+                continue;
+            };
+            let improvement = previous - place;
+            catalog.measure("soty_climb", &person, improvement);
+            if improvement >= 10 {
+                catalog.add_lazy(
+                    "soty_climb:10",
+                    || "Improved their final SOTY rank by 10+ places in one year".into(),
+                    Some("SOTY"),
+                    &person,
+                    [i64::from(season)],
+                    None,
+                );
             }
         }
     }
@@ -1330,6 +1502,7 @@ pub(super) async fn load(
         &mut history,
     )
     .await?;
+    nationals_qualifications(conn, end, &mut catalog).await?;
     standings(conn, end, &mut catalog, &mut history).await?;
     let raw_tournaments: Vec<(i64, String, i64, i64)> = bulk::json_rows_1(
         conn,

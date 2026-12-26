@@ -218,6 +218,24 @@ fn board_allows_two_partnerships_and_a_repeated_type() {
 }
 
 #[test]
+fn shared_topics_block_a_whole_board_even_if_the_clues_would_be_on_the_same_axis() {
+    let date = "2026-12-25".parse().unwrap();
+    let mut keys = CLUES;
+    keys[0] = "qualified:3";
+    keys[1] = "qualified_consecutive:3";
+    // All six are individually viable, so failing to find a board requires the shared topic.
+    for seed in [None, Some(1)] {
+        let make = || catalog(keys, 15, 15, [35., 30.]);
+        assert!(build(date, make(), &[], seed).is_some());
+        let mut gated = make();
+        for key in &keys[..2] {
+            gated.clues.get_mut(*key).unwrap().topic = "qualified".into();
+        }
+        assert!(build(date, gated, &[], seed).is_none());
+    }
+}
+
+#[test]
 fn partner_intersections_need_five_answers_and_three_recent_debaters() {
     let day = "2026-11-18".parse().unwrap();
     let fixture = |size: usize, recent: bool| {

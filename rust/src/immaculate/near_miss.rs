@@ -21,6 +21,9 @@ const RANKS: &[&str] = &[
 
 fn count_labels(category: &str) -> Option<(&'static str, &'static str, &'static str)> {
     Some(match category {
+        "qualified" => ("Qualified for Nationals in", "season", ""),
+        "qualified_consecutive" => ("Longest Nationals qualification streak was", "season", ""),
+        "soty_climb" => ("Climbed", "place", " in SOTY between consecutive seasons"),
         "speaks_seasons" => ("Varsity speaker awards in", "season", ""),
         "varsity_seasons" => ("Varsity placements in", "season", ""),
         "multiple_finals" => ("Varsity team finals in", "season", ""),
@@ -40,7 +43,7 @@ pub(super) fn threshold(key: &str) -> Option<(&str, i64)> {
     }
     let (topic, cutoff) = key.rsplit_once(':')?;
     let category = topic.split(':').next()?;
-    if RANKS.contains(&category) || count_labels(category).is_some() {
+    if RANKS.contains(&category) || count_labels(category).is_some() || category == "qual_points" {
         Some((topic, cutoff.parse().ok()?))
     } else {
         None
@@ -92,6 +95,11 @@ pub(super) fn explain(
             }
             _ => format!("Best {category} rank: {}", ordinal(rank)),
         });
+    }
+    if category == "qual_points" {
+        let points = value as f64 / 4.0;
+        return (points > 0.0 && points < cutoff as f64)
+            .then(|| format!("Earned at most {points} qual points in one season"));
     }
     let (prefix, unit, suffix) = count_labels(category)?;
     let plural = if value == 1 { "" } else { "s" };

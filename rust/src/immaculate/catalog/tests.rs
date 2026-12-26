@@ -1,4 +1,5 @@
 use super::*;
+use crate::immaculate::near_miss;
 
 async fn archived_clue_fixtures() -> sqlx::AnyPool {
     sqlx::any::install_default_drivers();
@@ -114,6 +115,159 @@ async fn linked_careers_keep_private_awards_and_count_distinct_qualifying_events
     ] {
         assert!(catalog.clues[key].weighted_matches.is_empty(), "{key}");
     }
+}
+
+#[tokio::test]
+async fn nationals_qualification_clues_share_one_topic_but_count_different_seasons() {
+    let pool = archived_clue_fixtures().await;
+    sqlx::query(
+        "INSERT INTO core_qual (season,debater_id,qual_type,points,place,tied) VALUES
+            ('2023',1,0,0,0,FALSE),('2023',2,1,0,0,FALSE),('2024',2,0,0,0,FALSE),
+            ('2025',1,0,0,0,FALSE),('2026',2,0,0,0,FALSE),
+            ('2022',3,0,0,0,FALSE),('2024',3,1,0,0,FALSE),('2025',3,0,0,0,FALSE),
+            ('2024',4,0,0,0,FALSE),('2024',4,1,0,0,FALSE),('2025',4,0,0,0,FALSE),
+            ('2027',4,0,0,0,FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let progress = ["qualified".to_owned(), "qualified_consecutive".to_owned()];
+    let catalog = load(&mut conn, "2026-12-25".parse().unwrap(), &progress)
+        .await
+        .unwrap();
+
+    let any = &catalog.clues["qualified:3"];
+    let consecutive = &catalog.clues["qualified_consecutive:3"];
+    assert_eq!(any.topic, consecutive.topic);
+    assert_eq!(any.people, HashSet::from(["a1".into(), "d3".into()]));
+    assert_eq!(consecutive.people, HashSet::from(["a1".into()]));
+    assert_eq!(any.frequency("a1"), 4.0);
+    assert_eq!(consecutive.frequency("a1"), 2.0);
+    let hint = |clue: &Category, person| {
+        near_miss::explain(
+            &catalog.progress,
+            near_miss::threshold(&clue.display.key),
+            person,
+        )
+    };
+    assert_eq!(
+        hint(any, "d4").as_deref(),
+        Some("Qualified for Nationals in 2 seasons")
+    );
+    assert_eq!(
+        hint(consecutive, "d3").as_deref(),
+        Some("Longest Nationals qualification streak was 2 seasons")
+    );
+    assert_eq!(hint(any, "d3"), None);
+}
+
+#[tokio::test]
+async fn event_speaker_clues_use_open_awards_and_share_the_event_topic() {
+    let pool = archived_clue_fixtures().await;
+    sqlx::raw_sql(
+        "UPDATE core_tournament SET qual_type=7 WHERE id=2;
+         UPDATE core_tournament SET qual_type=13 WHERE id=3;
+         UPDATE core_tournament SET qual_type=8 WHERE id=6;
+         UPDATE core_speakerresult SET debater_id=5 WHERE tournament_id=6;
+         UPDATE core_tournament SET qual_type=3 WHERE id=7;
+         INSERT INTO core_speakerresult
+            (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+         VALUES (1,4,1,11,TRUE,TRUE,FALSE),(1,5,1,12,FALSE,TRUE,FALSE),
+                (2,3,1,5,FALSE,TRUE,FALSE),(3,3,1,6,TRUE,TRUE,FALSE),
+                (2,4,0,2,FALSE,TRUE,FALSE),(2,4,1,6,FALSE,TRUE,FALSE),
+                (7,5,1,1,FALSE,TRUE,FALSE);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let progress = ["speaker:Nationals".into(), "speaker:Pro-Am".into()];
+    let catalog = load(&mut conn, "2026-12-25".parse().unwrap(), &progress)
+        .await
+        .unwrap();
+    let nats = &catalog.clues["speaker:Nationals:10"];
+    let pro_am = &catalog.clues["speaker:Pro-Am:5"];
+    assert_eq!(nats.topic, catalog.clues["event:Nationals:1"].topic);
+    assert_eq!(pro_am.topic, catalog.clues["event:Pro-Am:4"].topic);
+    assert_eq!(nats.people, HashSet::from(["d3".into(), "d4".into()]));
+    assert_eq!(pro_am.people, HashSet::from(["a1".into(), "d3".into()]));
+    assert_eq!(pro_am.frequency("d3"), 2.0);
+    assert_eq!(pro_am.weighted_matches["d3"], 1.5);
+    assert_eq!(nats.weighted_matches["d4"], 1.5);
+    assert_eq!(catalog.progress["speaker:Nationals"]["a2"], -12);
+    assert_eq!(catalog.progress["speaker:Pro-Am"]["d4"], -6);
+}
+
+#[tokio::test]
+async fn qual_points_distinguish_reaching_sixty_from_outright_school_leadership() {
+    let pool = archived_clue_fixtures().await;
+    sqlx::raw_sql(
+        "UPDATE core_debater SET school_id=1 WHERE id IN (3,4);
+         INSERT INTO core_qualpoints (season,debater_id,points) VALUES
+            ('2021',1,60),('2021',2,60),('2021',3,59.75),
+            ('2022',1,60.25),('2022',3,60.25),('2022',4,59.75),
+            ('2023',1,30),('2023',2,31),('2023',4,40),
+            ('2024',4,1),('2025',5,110),('2026',3,61),('2027',4,75);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let catalog = load(
+        &mut conn,
+        "2026-12-25".parse().unwrap(),
+        &["qual_points".into()],
+    )
+    .await
+    .unwrap();
+    let leaders = &catalog.clues["school_qual_leader"];
+    let sixty = &catalog.clues["qual_points:60"];
+    assert_eq!(leaders.people, HashSet::from(["a1".into(), "d4".into()]));
+    assert_eq!(leaders.frequency("a1"), 1.0);
+    assert_eq!(leaders.frequency("d4"), 2.0);
+    assert_eq!(
+        sixty.people,
+        HashSet::from(["a1".into(), "d3".into(), "a2".into()])
+    );
+    assert_eq!(sixty.frequency("a1"), 2.0);
+    assert_eq!(sixty.frequency("d3"), 2.0);
+    let threshold = near_miss::threshold(&sixty.display.key);
+    assert_eq!(
+        near_miss::explain(&catalog.progress, threshold, "d4").as_deref(),
+        Some("Earned at most 59.75 qual points in one season")
+    );
+    assert_eq!(near_miss::explain(&catalog.progress, threshold, "d3"), None);
+}
+
+#[tokio::test]
+async fn soty_climb_compares_best_linked_ranks_only_in_adjacent_completed_seasons() {
+    let pool = archived_clue_fixtures().await;
+    sqlx::query(
+        "INSERT INTO core_soty (season,debater_id,place,points,marker_one,marker_two,marker_three,
+            marker_four,marker_five,marker_six,tied)
+         VALUES ('2024',1,15,20,0,0,0,0,0,0,FALSE),
+                ('2023',3,25,1,0,0,0,0,0,0,FALSE),('2025',3,15,50,0,0,0,0,0,0,FALSE),
+                ('2026',3,1,72,0,0,0,0,0,0,FALSE),
+                ('2024',5,30,1,0,0,0,0,0,0,FALSE),('2024',6,14,2,0,0,0,0,0,0,FALSE),
+                ('2025',6,5,25,0,0,0,0,0,0,FALSE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut conn = pool.acquire().await.unwrap();
+    let catalog = load(
+        &mut conn,
+        "2026-12-25".parse().unwrap(),
+        &["soty_climb".into()],
+    )
+    .await
+    .unwrap();
+    let climb = &catalog.clues["soty_climb:10"];
+    assert_eq!(climb.topic, catalog.clues["SOTY:10"].topic);
+    assert_eq!(climb.people, HashSet::from(["a1".into()]));
+    assert_eq!(catalog.progress["soty_climb"]["a2"], 9);
+    assert!(!catalog.progress["soty_climb"].contains_key("d3"));
 }
 
 #[tokio::test]
@@ -416,11 +570,11 @@ async fn tournament_award_clues_use_recent_results_and_match_speaks_by_tournamen
         "CREATE TABLE core_tournament (id BIGINT, season TEXT, date TEXT, host_id BIGINT, qual_type BIGINT)",
         "CREATE TABLE core_team (id BIGINT, synthetic BOOLEAN)",
         "CREATE TABLE core_teamresult (team_id BIGINT, place BIGINT, type_of_place BIGINT, tournament_id BIGINT)",
-        "CREATE TABLE core_speakerresult (debater_id BIGINT, place BIGINT, type_of_place BIGINT, tie BOOLEAN, tournament_id BIGINT)",
+        "CREATE TABLE core_speakerresult (debater_id BIGINT, place BIGINT, type_of_place BIGINT, tie BOOLEAN, tournament_id BIGINT, hidden_from_profile BOOLEAN DEFAULT FALSE)",
         "INSERT INTO core_tournament VALUES (1, '2026', '2026-09-11', NULL, 0), (2, '2026', '2026-10-09', NULL, 0), (3, '2022', '2023-04-14', NULL, 0)",
         "INSERT INTO core_team VALUES (1, FALSE), (2, FALSE), (3, FALSE), (4, FALSE), (6, FALSE)",
         "INSERT INTO core_teamresult VALUES (1, 2, 1, 1), (1, 8, 1, 1), (2, 6, 1, 1), (3, 9, 1, 2), (3, 1, 1, 3), (4, -1, 1, 1), (6, 1, 0, 2)",
-        "INSERT INTO core_speakerresult VALUES (5, 11, 0, TRUE, 1), (2, 2, 0, TRUE, 2), (3, 10, 1, FALSE, 2), (3, 1, 1, FALSE, 3), (3, 4, 0, FALSE, 3), (4, 1, 1, FALSE, 1), (4, 6, 0, FALSE, 1), (6, 6, 0, TRUE, 2)",
+        "INSERT INTO core_speakerresult (debater_id,place,type_of_place,tie,tournament_id) VALUES (5, 11, 0, TRUE, 1), (2, 2, 0, TRUE, 2), (3, 10, 1, FALSE, 2), (3, 1, 1, FALSE, 3), (3, 4, 0, FALSE, 3), (4, 1, 1, FALSE, 1), (4, 6, 0, FALSE, 1), (6, 6, 0, TRUE, 2)",
     ] {
         sqlx::query(sql).execute(&mut conn).await.unwrap();
     }
