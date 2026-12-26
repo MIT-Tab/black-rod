@@ -234,7 +234,7 @@ class SchedulingBrowserRunner {
     return Math.max(
       1,
       Math.min(
-        64,
+        65536,
         Math.ceil(
           this.workspace.summary.scenario_count / Math.max(1, workerCount * 8),
         ),
@@ -290,13 +290,17 @@ class SchedulingBrowserRunner {
     if (message.type === "batchComplete") {
       currentWorker.busy = false;
       this.runState.completed += message.payload.completedSeeds;
+      const { bestResult } = message.payload;
+      const current = this.runState.bestResult;
+      // Equal scores go to the first scenario, whichever worker finishes first.
       if (
-        message.payload.bestResult &&
-        (!this.runState.bestResult ||
-          message.payload.bestResult.best_penalty >
-            this.runState.bestResult.best_penalty)
+        bestResult &&
+        (!current ||
+          bestResult.best_penalty > current.best_penalty ||
+          (bestResult.best_penalty === current.best_penalty &&
+            bestResult.best_seed < current.best_seed))
       ) {
-        this.runState.bestResult = message.payload.bestResult;
+        this.runState.bestResult = bestResult;
         this.bestPenaltyNode.textContent =
           this.runState.bestResult.best_penalty;
         this.renderBestResult(this.runState.bestResult);
