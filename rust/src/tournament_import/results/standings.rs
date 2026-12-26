@@ -69,11 +69,13 @@ pub(super) async fn rank(
         .bind(season)
         .execute(&mut *conn)
         .await?;
-    let statement=format!("WITH ranking AS (
-        SELECT id,RANK() OVER (ORDER BY points DESC) AS new_place,COUNT(*) OVER(PARTITION BY points)>1 AS new_tied
-        FROM {table} WHERE season=$1
-    ) UPDATE {table} SET place=(SELECT new_place FROM ranking WHERE ranking.id={table}.id),
-    tied=(SELECT new_tied FROM ranking WHERE ranking.id={table}.id) WHERE id IN (SELECT id FROM ranking)");
+    let statement = format!(
+        "UPDATE {table} SET place=ranking.new_place,tied=ranking.new_tied FROM (
+            SELECT id,RANK() OVER (ORDER BY points DESC) AS new_place,COUNT(*) OVER(PARTITION BY points)>1 AS new_tied
+            FROM {table} WHERE season=$1
+        ) ranking WHERE ranking.id={table}.id
+        AND ({table}.place<>ranking.new_place OR {table}.tied<>ranking.new_tied)"
+    );
     sqlx::query(AssertSqlSafe(statement))
         .bind(season)
         .execute(conn)
@@ -319,13 +321,12 @@ pub(crate) async fn recompute_rankings(
         return qualifications::recompute(conn, selected, selected == current.to_string()).await;
     }
     // Someone known only from standings that are never recalculated still belongs here.
-    let (kind, orphan_query, all_query, entity) = if ranking == "toty" {
+    let (kind, orphan_query, entity) = if ranking == "toty" {
         (
             Award::Team,
             "SELECT CAST(id AS BIGINT) FROM core_team t WHERE NOT EXISTS (
                 SELECT 1 FROM core_teamresult r WHERE r.team_id=t.id)
             AND NOT EXISTS (SELECT 1 FROM core_toty o WHERE o.team_id=t.id AND o.season<'2005')",
-            "SELECT CAST(id AS BIGINT) FROM core_team ORDER BY id",
             "core_team",
         )
     } else {
@@ -347,7 +348,6 @@ pub(crate) async fn recompute_rankings(
             )
             AND NOT EXISTS (SELECT 1 FROM core_soty o WHERE o.debater_id=d.id AND o.season<'2005')
             AND NOT EXISTS (SELECT 1 FROM core_noty o WHERE o.debater_id=d.id AND o.season<'2005')",
-            "SELECT CAST(id AS BIGINT) FROM core_debater WHERE NOT (temporary OR synthetic) ORDER BY id",
             "core_debater")
     };
     if matches!(kind, Award::Novice) && year(selected).is_none_or(|value| value > 2020) {
@@ -389,17 +389,12 @@ pub(crate) async fn recompute_rankings(
             Err(delete_relations::DeleteError::Database(error)) => return Err(error.into()),
         }
     }
-    let ids = sqlx::query_scalar::<_, i64>(all_query)
-        .fetch_all(&mut *conn)
-        .await?
-        .into_iter()
-        .collect();
     let season = if matches!(kind, Award::Team) {
         selected
     } else {
         selected.split('-').next().unwrap_or(selected)
     };
-    write_awards(conn, season, kind, &ids).await?;
+    write_awards(conn, season, kind, None).await?;
     if !matches!(kind, Award::Novice) {
         rank(conn, kind.binding().1, selected).await?;
     }
@@ -432,17 +427,46 @@ pub(super) async fn awards(
                 .await?
                 .into_iter()
                 .collect();
-            write_awards(conn, season, kind, &active).await?;
+            write_awards(conn, season, kind, Some(&active)).await?;
         }
     }
     rank(conn, table, season).await
 }
 
+struct Standing {
+    /// None until the row is stored.
+    id: Option<i64>,
+    fields: Fields,
+    changed: bool,
+}
+
+#[derive(Default)]
+struct Roster {
+    included: bool,
+    /// The school of the first member who is neither synthetic nor temporary.
+    school: Option<i64>,
+    /// The schools of the members who are neither synthetic nor temporary.
+    schools: BTreeSet<Option<i64>>,
+    /// The schools of every member.
+    all_schools: BTreeSet<Option<i64>>,
+}
+
+fn id_list<'a>(ids: impl IntoIterator<Item = &'a i64>) -> String {
+    let ids = ids.into_iter().map(i64::to_string).collect::<Vec<_>>();
+    if ids.is_empty() {
+        "NULL".to_owned()
+    } else {
+        ids.join(",")
+    }
+}
+
+/// Loads the season once, then applies the rules to one owner at a time in id order.
+/// Without `ids` it covers every team, or every debater who is neither synthetic nor temporary.
 async fn write_awards(
     conn: &mut AnyConnection,
     season: &str,
     kind: Award,
-    ids: &BTreeSet<i64>,
+    ids: Option<&BTreeSet<i64>>,
 ) -> Result<(), ApiError> {
     let (label, table, owner, source) = kind.binding();
     let team = matches!(kind, Award::Team);
@@ -463,153 +487,229 @@ async fn write_awards(
         Award::Novice => "FALSE",
     };
     let statement = format!(
-        "SELECT CAST(t.id AS BIGINT) AS id,CAST(t.num_teams AS BIGINT) AS teams,
+        "SELECT CAST(r.id AS BIGINT) AS result,CAST(r.{owner} AS BIGINT) AS owner,
+        CAST(t.id AS BIGINT) AS id,CAST(t.num_teams AS BIGINT) AS teams,
         CAST(t.num_novice_debaters AS BIGINT) AS novices,CAST(r.place AS BIGINT) AS place,
         CAST(CASE WHEN {extra} THEN 1 ELSE 0 END AS BIGINT) AS detail
-        FROM {source} r JOIN core_tournament t ON t.id=r.tournament_id WHERE t.season=$1
-        AND (r.{owner}=$2 OR r.{owner}=$3) AND {filters} ORDER BY r.id"
+        FROM {source} r JOIN core_tournament t ON t.id=r.tournament_id WHERE t.season=$1 AND {filters}"
     );
-    for &id in ids {
-        let (included, school) = if team {
-            let roster=sqlx::query("SELECT CAST(d.school_id AS BIGINT) AS school_id,
-                CAST(CASE WHEN s.included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS included
-                FROM core_team_debaters m JOIN core_debater d ON d.id=m.debater_id LEFT JOIN core_school s ON s.id=d.school_id
-                WHERE m.team_id=$1 AND NOT(d.synthetic OR d.temporary) ORDER BY d.id")
-                .bind(id).fetch_all(&mut *conn).await?;
-            let Some(first) = roster.first() else {
-                continue;
-            };
-            let school = first.try_get::<Option<i64>, _>("school_id")?;
-            let schools = roster
-                .iter()
-                .map(|row| row.try_get::<Option<i64>, _>("school_id"))
-                .collect::<Result<BTreeSet<_>, _>>()?;
-            if schools.len() == 2 {
-                continue;
+    // Each result is its id, its points and its tournament.
+    let mut results = BTreeMap::<i64, Vec<(i64, f64, i64)>>::new();
+    for row in sqlx::query(AssertSqlSafe(statement))
+        .bind(season)
+        .fetch_all(&mut *conn)
+        .await?
+    {
+        let detail = row.try_get::<i64, _>("detail")?;
+        let place = row.try_get::<i64, _>("place")?;
+        let value = match kind {
+            Award::Team => points::team_points_for_size(row.try_get("teams")?, place, detail != 0),
+            Award::Speaker => {
+                points::speaker_points_for_size(row.try_get("teams")?, place - detail)
             }
-            (first.try_get::<i64, _>("included")? != 0, school)
-        } else {
-            let row = sqlx::query(
-                "SELECT CAST(d.school_id AS BIGINT) AS school_id,
-                CAST(CASE WHEN s.included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS included
-                FROM core_debater d LEFT JOIN core_school s ON s.id=d.school_id WHERE d.id=$1",
-            )
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await?;
-            let Some(row) = row else { continue };
-            (
-                row.try_get::<i64, _>("included")? != 0,
-                row.try_get("school_id")?,
-            )
+            Award::Novice => points::novice_points_for_size(row.try_get("novices")?, place),
         };
-        let outgoing =
-            format!("SELECT CAST(id AS BIGINT) FROM {reaff} WHERE season=$1 AND {old}=$2 LIMIT 1");
-        let reassigned = !novice
-            && sqlx::query_scalar::<_, i64>(AssertSqlSafe(outgoing))
-                .bind(season)
-                .bind(id)
-                .fetch_optional(&mut *conn)
-                .await?
-                .is_some();
-        if team && reassigned {
-            sqlx::query("DELETE FROM core_toty WHERE season=$1 AND team_id=$2")
-                .bind(season)
-                .bind(id)
-                .execute(&mut *conn)
-                .await?;
+        results.entry(row.try_get("owner")?).or_default().push((
+            row.try_get("result")?,
+            value,
+            row.try_get("id")?,
+        ));
+    }
+    let mut outgoing = BTreeSet::new();
+    let mut incoming = BTreeMap::new();
+    if !novice {
+        let statement = format!(
+            "SELECT CAST({old} AS BIGINT),CAST({new} AS BIGINT) FROM {reaff} WHERE season=$1 ORDER BY id"
+        );
+        for (old, new) in sqlx::query_as::<_, (i64, i64)>(AssertSqlSafe(statement))
+            .bind(season)
+            .fetch_all(&mut *conn)
+            .await?
+        {
+            outgoing.insert(old);
+            incoming.entry(new).or_insert(old);
+        }
+    }
+    let columns = LABELS
+        .map(|name| {
+            format!("marker_{name},CAST(tournament_{name}_id AS BIGINT) AS tournament_{name}_id")
+        })
+        .join(",");
+    let statement = format!(
+        "SELECT CAST(id AS BIGINT) AS id,CAST({owner} AS BIGINT) AS owner,points,{columns}
+        FROM {table} WHERE season=$1 ORDER BY place,id"
+    );
+    let mut standings = BTreeMap::<i64, Vec<Standing>>::new();
+    for row in sqlx::query(AssertSqlSafe(statement))
+        .bind(season)
+        .fetch_all(&mut *conn)
+        .await?
+    {
+        let mut fields =
+            Fields::from_iter([("points".to_owned(), json!(row.try_get::<f64, _>("points")?))]);
+        for name in LABELS {
+            let (marker, event) = (format!("marker_{name}"), format!("tournament_{name}_id"));
+            let value = json!(row.try_get::<f64, _>(marker.as_str())?);
+            fields.insert(marker, value);
+            let value = json!(row.try_get::<Option<i64>, _>(event.as_str())?);
+            fields.insert(event, value);
+        }
+        standings
+            .entry(row.try_get("owner")?)
+            .or_default()
+            .push(Standing {
+                id: Some(row.try_get("id")?),
+                fields,
+                changed: false,
+            });
+    }
+
+    let statement = if team {
+        // Clearing an excluded school also reaches teams outside `ids`.
+        let scope = ids.map_or_else(String::new, |ids| {
+            format!(
+                "WHERE m.team_id IN ({})",
+                id_list(ids.iter().chain(standings.keys()))
+            )
+        });
+        format!(
+            "SELECT CAST(m.team_id AS BIGINT) AS id,CAST(d.school_id AS BIGINT) AS school_id,
+            CAST(CASE WHEN s.included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS included,
+            CAST(CASE WHEN d.synthetic OR d.temporary THEN 0 ELSE 1 END AS BIGINT) AS counted
+            FROM core_team_debaters m JOIN core_debater d ON d.id=m.debater_id
+            LEFT JOIN core_school s ON s.id=d.school_id {scope} ORDER BY m.team_id,d.id"
+        )
+    } else {
+        // Nobody else has a row to write or remove.
+        let involved = results
+            .keys()
+            .chain(standings.keys())
+            .chain(incoming.keys());
+        let scope = match ids {
+            Some(ids) => id_list(involved.filter(|id| ids.contains(id))),
+            None => format!("{}) AND NOT (d.temporary OR d.synthetic", id_list(involved)),
+        };
+        format!(
+            "SELECT CAST(d.id AS BIGINT) AS id,CAST(d.school_id AS BIGINT) AS school_id,
+            CAST(CASE WHEN s.included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS included,
+            CAST(1 AS BIGINT) AS counted
+            FROM core_debater d LEFT JOIN core_school s ON s.id=d.school_id WHERE d.id IN ({scope})"
+        )
+    };
+    let mut rosters = BTreeMap::<i64, Roster>::new();
+    for row in sqlx::query(AssertSqlSafe(statement))
+        .fetch_all(&mut *conn)
+        .await?
+    {
+        let school = row.try_get("school_id")?;
+        let roster = rosters.entry(row.try_get("id")?).or_default();
+        roster.all_schools.insert(school);
+        if row.try_get::<i64, _>("counted")? != 0 {
+            if roster.schools.is_empty() {
+                roster.school = school;
+                roster.included = row.try_get::<i64, _>("included")? != 0;
+            }
+            roster.schools.insert(school);
+        }
+    }
+    let mut ranked_teams = BTreeMap::<Option<i64>, BTreeSet<i64>>::new();
+    if team {
+        for id in standings.keys() {
+            for &school in rosters
+                .get(id)
+                .iter()
+                .flat_map(|roster| &roster.all_schools)
+            {
+                ranked_teams.entry(school).or_default().insert(*id);
+            }
+        }
+    }
+
+    let mut removed = Vec::new();
+    for (&id, roster) in &rosters {
+        if ids.is_some_and(|ids| !ids.contains(&id))
+            || roster.schools.is_empty()
+            || (team && roster.schools.len() == 2)
+        {
             continue;
         }
-        if team && !included {
-            sqlx::query(
-                "DELETE FROM core_toty WHERE season=$1 AND team_id IN (
-                SELECT m.team_id FROM core_team_debaters m JOIN core_debater d ON d.id=m.debater_id
-                WHERE d.school_id=$2 OR (d.school_id IS NULL AND CAST($2 AS BIGINT) IS NULL)
-            )",
-            )
-            .bind(season)
-            .bind(school)
+        let reassigned = outgoing.contains(&id);
+        if team && (reassigned || !roster.included) {
+            let cleared = if reassigned {
+                BTreeSet::from([id])
+            } else {
+                ranked_teams.remove(&roster.school).unwrap_or_default()
+            };
+            for team in cleared {
+                let rows = standings.remove(&team).into_iter().flatten();
+                removed.extend(rows.filter_map(|row| row.id));
+            }
+            continue;
+        }
+        let mut markers = Vec::<&(i64, f64, i64)>::new();
+        if roster.included && !reassigned {
+            markers.extend(results.get(&id).into_iter().flatten());
+            if let Some(alternate) = incoming.get(&id).filter(|&&old| old != id) {
+                markers.extend(results.get(alternate).into_iter().flatten());
+            }
+        }
+        let rows = standings.entry(id).or_default();
+        if markers.is_empty() {
+            if !rows.is_empty() {
+                removed.extend(rows.remove(0).id);
+            }
+            continue;
+        }
+        // Results worth the same points stay in the order they were entered.
+        markers.sort_by(|left, right| right.1.total_cmp(&left.1).then(left.0.cmp(&right.0)));
+        let slots = if team || novice { 5 } else { 6 };
+        markers.truncate(slots);
+        let points = markers.iter().map(|(_, value, _)| value).sum::<f64>();
+        if rows.is_empty() {
+            let mut fields = ranked(season, owner, id, points);
+            for name in LABELS {
+                fields.insert(format!("marker_{name}"), json!(0.0));
+                fields.insert(format!("tournament_{name}_id"), Value::Null);
+            }
+            rows.push(Standing {
+                id: None,
+                fields,
+                changed: true,
+            });
+            for &school in &roster.all_schools {
+                ranked_teams.entry(school).or_default().insert(id);
+            }
+        }
+        // An existing row keeps whatever its unused slots already hold.
+        let mut values = Fields::from_iter([("points".to_owned(), json!(points))]);
+        for (name, (_, score, event)) in LABELS.iter().zip(&markers) {
+            values.insert(format!("marker_{name}"), json!(score));
+            values.insert(format!("tournament_{name}_id"), json!(event));
+        }
+        for (name, value) in values {
+            if rows[0].fields.get(&name) != Some(&value) {
+                rows[0].fields.insert(name, value);
+                rows[0].changed = true;
+            }
+        }
+    }
+
+    if !removed.is_empty() {
+        let delete = format!("DELETE FROM {table} WHERE id IN ({})", id_list(&removed));
+        sqlx::query(AssertSqlSafe(delete))
             .execute(&mut *conn)
             .await?;
-            continue;
-        }
-        let incoming = format!(
-            "SELECT CAST({old} AS BIGINT) FROM {reaff} WHERE season=$1 AND {new}=$2 ORDER BY id LIMIT 1"
-        );
-        let alternate = if novice {
-            None
-        } else {
-            sqlx::query_scalar::<_, i64>(AssertSqlSafe(incoming))
-                .bind(season)
-                .bind(id)
-                .fetch_optional(&mut *conn)
-                .await?
-        };
-        let mut markers = Vec::new();
-        if included && !reassigned {
-            for row in sqlx::query(AssertSqlSafe(statement.clone()))
-                .bind(season)
-                .bind(id)
-                .bind(alternate)
-                .fetch_all(&mut *conn)
-                .await?
-            {
-                let detail = row.try_get::<i64, _>("detail")?;
-                let place = row.try_get::<i64, _>("place")?;
-                let value = match kind {
-                    Award::Team => {
-                        points::team_points_for_size(row.try_get("teams")?, place, detail != 0)
-                    }
-                    Award::Speaker => {
-                        points::speaker_points_for_size(row.try_get("teams")?, place - detail)
-                    }
-                    Award::Novice => points::novice_points_for_size(row.try_get("novices")?, place),
-                };
-                markers.push((value, row.try_get::<i64, _>("id")?));
-            }
-        }
-        let existing = format!(
-            "SELECT CAST(id AS BIGINT) FROM {table} WHERE season=$1 AND {owner}=$2 ORDER BY place,id LIMIT 1"
-        );
-        let existing = sqlx::query_scalar::<_, i64>(AssertSqlSafe(existing))
-            .bind(season)
-            .bind(id)
-            .fetch_optional(&mut *conn)
-            .await?;
-        if markers.is_empty() {
-            if let Some(id) = existing {
-                let delete = format!("DELETE FROM {table} WHERE id=$1");
-                sqlx::query(AssertSqlSafe(delete))
-                    .bind(id)
-                    .execute(&mut *conn)
-                    .await?;
-            }
-            continue;
-        }
-        markers.sort_by(|left, right| right.0.total_cmp(&left.0));
-        let slots = if team || novice { 5 } else { 6 };
-        let points = markers
-            .iter()
-            .take(slots)
-            .map(|(value, _)| value)
-            .sum::<f64>();
-        let mut values = if existing.is_none() {
-            ranked(season, owner, id, points)
-        } else {
-            Fields::from_iter([("points".to_owned(), json!(points))])
-        };
-        for (index, name) in LABELS.iter().enumerate() {
-            if let Some((score, event)) = markers.get(index).filter(|_| index < slots) {
-                values.insert(format!("marker_{name}"), json!(score));
-                values.insert(format!("tournament_{name}_id"), json!(event));
-            } else if existing.is_none() {
-                values.insert(format!("marker_{name}"), json!(0.0));
-                values.insert(format!("tournament_{name}_id"), Value::Null);
-            }
-        }
-        TABLES[label].write(conn, &values, existing).await?;
     }
-    Ok(())
+    let mut updated = Vec::new();
+    let mut inserted = Vec::new();
+    for row in standings.into_values().flatten().filter(|row| row.changed) {
+        match row.id {
+            Some(id) => updated.push((id, row.fields)),
+            None => inserted.push(row.fields),
+        }
+    }
+    TABLES[label].update_many(conn, &updated).await?;
+    TABLES[label].insert_many(conn, &inserted).await
 }
 
 pub(crate) async fn refresh_current_awards(
