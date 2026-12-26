@@ -55,7 +55,7 @@
     "edmonds-blossom": "^1.0.0",
     "jquery": "^3.7.1",
     "jquery-ui": "^1.14.2",
-    "papaparse": "^5.7.0",
+    "papaparse": "^5.7.1",
     "select2": "4.0.13",
     "vis-network": "10.1.5"
   },
