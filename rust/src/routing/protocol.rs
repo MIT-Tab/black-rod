@@ -551,6 +551,13 @@ fn cacheable_public_html_path(path: &str) -> bool {
     false
 }
 
+/// Signing in or out and playing the grid write sessions, sign-in times and
+/// grid scores. No cached public page shows any of them.
+fn changes_only_the_player(path: &str) -> bool {
+    matches!(path, "/auth/login/" | "/auth/logout/" | "/admin/logout/")
+        || path.starts_with("/immaculate-grid/")
+}
+
 fn compressible_content_type(headers: &HeaderMap) -> bool {
     headers
         .get(header::CONTENT_TYPE)
@@ -620,8 +627,10 @@ pub(super) async fn public_page_cache(
         method,
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     ) {
+        let private = changes_only_the_player(request.uri().path());
         let response = next.run(request).await;
-        if !response.status().is_client_error() && !response.status().is_server_error() {
+        if !private && !response.status().is_client_error() && !response.status().is_server_error()
+        {
             state.invalidate_page_html();
         }
         return response;
