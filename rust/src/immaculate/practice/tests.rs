@@ -475,3 +475,58 @@ async fn completed_games_survive_sessions_and_share_only_public_results() {
     assert!(!html.contains("Private incorrect guess"));
     assert!(!html.contains("data-review-cell"));
 }
+
+#[tokio::test]
+async fn a_prepared_board_is_dealt_once_and_only_while_it_is_current() {
+    let next = NextBoard::new(true);
+    let day: NaiveDate = "2026-11-18".parse().unwrap();
+    let results = uuid::Uuid::from_u128(1);
+    let put = |since| {
+        *next.slot() = Some(Prepared {
+            day,
+            results,
+            since,
+            board: fixture_board(7),
+        });
+    };
+    let now = Instant::now();
+    put(now);
+    assert_eq!(next.take(day, results).unwrap().id, 7);
+    assert!(next.take(day, results).is_none());
+    put(now);
+    assert!(next.take(day.succ_opt().unwrap(), results).is_none());
+    put(now);
+    assert!(next.take(day, uuid::Uuid::from_u128(2)).is_none());
+    if let Some(stale) = now.checked_sub(PREPARED_LIFETIME) {
+        put(stale);
+        assert!(next.take(day, results).is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_new_board_leaves_the_next_one_ready() {
+    let (_fixture, pool) = super::super::tests::archived_grid_database().await;
+    let state = AppState::new(pool, 2026);
+    let day = NaiveDate::from_ymd_opt(2026, 4, 25).unwrap();
+    let first = generate(&state, day).await.unwrap().unwrap();
+
+    // A second player arrives before the next board is ready and waits for it.
+    assert!(state.next_board.preparing.try_lock().is_err());
+    let second = generate(&state, day).await.unwrap().unwrap();
+    assert_ne!(second.id, first.id);
+
+    let done = state.next_board.preparing.lock().await;
+    let ready = state.next_board.slot().as_ref().unwrap().board.id;
+    drop(done);
+    assert_ne!(ready, second.id);
+    assert_eq!(generate(&state, day).await.unwrap().unwrap().id, ready);
+
+    // Nothing extra is built while a player is still building their own.
+    drop(state.next_board.preparing.lock().await);
+    state.next_board.slot().take();
+    let building = Building::start(&state.next_board.building);
+    generate(&state, day).await.unwrap().unwrap();
+    assert!(state.next_board.preparing.try_lock().is_ok());
+    assert!(state.next_board.slot().is_none());
+    drop(building);
+}

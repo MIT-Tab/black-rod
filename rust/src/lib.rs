@@ -268,6 +268,7 @@ pub struct AppState {
     home_html: Cache<HomeHtmlKey, Arc<CachedHtml>>,
     page_html: Cache<PageHtmlKey, Arc<CachedHtml>>,
     page_html_generation: Arc<AtomicU64>,
+    next_board: Arc<immaculate::practice::NextBoard>,
     stats: Cache<(), Arc<stats::CachedStats>>,
     recent_results: Cache<bool, Arc<String>>,
     search_marker: Option<Arc<str>>,
@@ -346,6 +347,7 @@ impl AppState {
                 .max_capacity(32 * 1024 * 1024)
                 .build(),
             page_html_generation: Arc::new(AtomicU64::new(1)),
+            next_board: Arc::new(immaculate::practice::NextBoard::new(!lifetime.is_zero())),
             replay: Cache::builder()
                 .time_to_live(lifetime)
                 .max_capacity(12)
