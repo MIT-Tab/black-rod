@@ -18,7 +18,7 @@ use crate::{
     session::{self, User},
     standings::tournament_place,
     team_profile::{
-        SCHOOL_COLUMNS, Team, cards, members, read_transaction, school, tournament_card,
+        SCHOOL_COLUMNS, ScoreColumns, Team, hybrid, read_transaction, school, tournament_cards,
     },
 };
 
@@ -44,12 +44,6 @@ const SPEAKERS: &str = "
     LEFT JOIN core_school s ON s.id = d.school_id
     WHERE r.tournament_id = $1 AND r.type_of_place IN (0,1)
     ORDER BY r.type_of_place DESC, r.place
-";
-const TEAMS_WITH_ROUNDS: &str = "
-    SELECT CAST(t.id AS BIGINT) AS id, t.name
-    FROM core_team t WHERE EXISTS (SELECT 1 FROM core_round r
-        WHERE r.tournament_id = $1 AND (r.gov_id = t.id OR r.opp_id = t.id))
-    ORDER BY t.id
 ";
 const VIDEO_COLUMNS: &str = "
     CAST(v.id AS BIGINT) AS id, CAST(v.round AS BIGINT) AS round,
@@ -217,15 +211,6 @@ fn division_label(division: i64) -> &'static str {
     if division == 1 { "Varsity" } else { "Novice" }
 }
 
-fn hybrid(people: &[Value]) -> bool {
-    people
-        .iter()
-        .map(|person| person["school_id"].as_i64())
-        .collect::<HashSet<_>>()
-        .len()
-        == 2
-}
-
 /// Varsity awards, novice awards, and the novice places left out because the
 /// team is already listed in varsity.
 async fn team_awards(
@@ -361,29 +346,10 @@ async fn load(
         != 0;
     let mut team_tab_cards = Vec::new();
     if has_rounds && user.is_authenticated {
-        let teams = sqlx::query(TEAMS_WITH_ROUNDS)
-            .bind(id)
-            .fetch_all(&mut *tx)
-            .await?;
-        for row in teams {
-            let team_id: i64 = row.try_get("id")?;
-            let name: &str = row.try_get("name")?;
-            let people = members(&mut tx, team_id, origin).await?;
-            let team = Team::new(team_id, name, hybrid(&people), &people, origin);
-            let mut team_cards = cards(
-                &mut tx,
-                team_id,
-                &people,
-                origin,
-                Some(id),
-                crate::team_profile::ScoreColumns::Recorded,
-            )
-            .await?;
-            let card = team_cards
-                .remove(&id)
-                .map(|card| card.rounds)
-                .unwrap_or_default();
-            team_tab_cards.push(json!({"team": team, "tab_card": card}));
+        for card in tournament_cards(&mut tx, id, origin, ScoreColumns::Recorded).await? {
+            let people = &card.people;
+            let team = Team::new(card.id, &card.name, hybrid(people), people, origin);
+            team_tab_cards.push(json!({"team": team, "tab_card": card.rounds}));
         }
     }
     let videos = videos(&mut tx, &tournament, origin, user, None).await?;
@@ -553,15 +519,8 @@ async fn html(
     let tab_cards_search_enabled = state.tournament_tab_card_search || forum_linked;
     let mut teams = Vec::new();
     if tab_cards_search_enabled && user.is_authenticated && editing.is_none() {
-        for row in sqlx::query(TEAMS_WITH_ROUNDS)
-            .bind(id)
-            .fetch_all(&mut *tx)
-            .await?
-        {
-            let team_id: i64 = row.try_get("id")?;
-            let people = members(&mut tx, team_id, "").await?;
-            let rounds = tournament_card(&mut tx, team_id, &people, id).await?;
-            teams.push(json!([{"id":team_id,"name":row.try_get::<&str,_>("name")?}, rounds]));
+        for card in tournament_cards(&mut tx, id, "", ScoreColumns::BothSpeakers).await? {
+            teams.push(json!([{"id": card.id, "name": card.name}, card.rounds]));
         }
     }
     tx.commit().await?;
