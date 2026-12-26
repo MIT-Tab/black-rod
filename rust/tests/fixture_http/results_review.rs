@@ -778,6 +778,17 @@ async fn result_review_resolves_historical_school_aliases_and_discards_only_sele
     .fetch_one(&pool)
     .await
     .unwrap();
+    // Matched from the tab file or typed in by hand, a person this import creates starts as a novice.
+    let created: Vec<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT CAST(id AS BIGINT),CAST(first_season=latest_season AS BIGINT),CAST(status AS BIGINT)
+         FROM core_debater WHERE id IN ($1,$2) ORDER BY id",
+    )
+    .bind(*partner)
+    .bind(typed)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(created, [(*partner, 1, 0), (typed, 1, 0)]);
     let people: Vec<(i64, i64)> = sqlx::query_as(
         "SELECT CAST(id AS BIGINT),CAST(temporary AS BIGINT) FROM core_debater ORDER BY id",
     )
