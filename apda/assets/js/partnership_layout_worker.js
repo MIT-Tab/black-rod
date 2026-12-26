@@ -1,13 +1,6 @@
 import { packEnclose, packSiblings } from "d3-hierarchy";
 
-import {
-  forceCollide,
-  forceLink,
-  forceManyBody,
-  forceSimulation,
-  forceX,
-  forceY,
-} from "d3-force";
+import settle from "./partnership_layout_forces";
 
 function components(nodes, edges) {
   const neighbors = new Map(nodes.map((node) => [node.id, []]));
@@ -48,7 +41,7 @@ function arrange(members, edges, seed) {
       ];
     }),
   );
-  const nodes = members.map((node, index) => {
+  const start = members.map((node, index) => {
     const center = centers.get(node.school_id);
     const angle = index * 2.39996 + seed;
     const spread = Math.sqrt(index % 60) * 8;
@@ -59,42 +52,12 @@ function arrange(members, edges, seed) {
       y: center.y + Math.sin(angle) * spread,
     };
   });
-  const links = edges.map((edge) => ({
-    source: edge.from,
-    target: edge.to,
-    tournaments: edge.tournaments,
-  }));
-  const simulation = forceSimulation(nodes)
-    .force("charge", forceManyBody().strength(-70).distanceMax(180))
-    .force("collision", forceCollide(14).iterations(2))
-    .force(
-      "link",
-      forceLink(links)
-        .id((node) => node.id)
-        .distance((edge) => 70 / Math.sqrt(Math.max(1, edge.tournaments)))
-        .strength((edge) => Math.min(0.65, 0.12 + edge.tournaments * 0.035)),
-    )
-    .force(
-      "schoolX",
-      forceX((node) => centers.get(node.school_id).x).strength(0.035),
-    )
-    .force(
-      "schoolY",
-      forceY((node) => centers.get(node.school_id).y).strength(0.035),
-    )
-    .velocityDecay(0.65)
-    .stop();
-  const frames = [];
-  simulation.tick(20);
-  for (let step = 0; step < 24; step += 1) {
-    simulation.tick(10);
-    frames.push(nodes.map((node) => ({ id: node.id, x: node.x, y: node.y })));
-  }
+  const nodes = settle(start, edges, centers, 260);
   const left = Math.min(...nodes.map((node) => node.x)) - 8;
   const top = Math.min(...nodes.map((node) => node.y)) - 8;
   const width = Math.max(...nodes.map((node) => node.x)) - left + 8;
   const height = Math.max(...nodes.map((node) => node.y)) - top + 8;
-  return { nodes, frames, left, top, width, height };
+  return { nodes, left, top, width, height };
 }
 
 // eslint-disable-next-line no-restricted-globals
@@ -129,20 +92,14 @@ workerScope.onmessage = ({ data }) => {
   });
   packSiblings(circles);
   const center = packEnclose(circles);
-  const frames = Array.from({ length: 24 }, () => []);
+  const positions = [];
   circles.forEach((circle) => {
     const { layout } = circle;
     const offsetX = circle.x - center.x - layout.left - layout.width / 2;
     const offsetY = circle.y - center.y - layout.top - layout.height / 2;
-    layout.frames.forEach((frame, index) => {
-      frame.forEach((node) =>
-        frames[index].push({
-          id: node.id,
-          x: node.x + offsetX,
-          y: node.y + offsetY,
-        }),
-      );
-    });
+    layout.nodes.forEach((node) =>
+      positions.push({ id: node.id, x: node.x + offsetX, y: node.y + offsetY }),
+    );
   });
-  workerScope.postMessage({ frames });
+  workerScope.postMessage({ positions });
 };
