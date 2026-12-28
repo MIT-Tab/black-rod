@@ -531,6 +531,18 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/link_race/lobby.html"),
     ),
     (
+        "link_race/nav.html",
+        include_str!("../templates/link_race/nav.html"),
+    ),
+    (
+        "link_race/leaderboard.html",
+        include_str!("../templates/link_race/leaderboard.html"),
+    ),
+    (
+        "link_race/table.html",
+        include_str!("../templates/link_race/table.html"),
+    ),
+    (
         "link_race/room.html",
         include_str!("../templates/link_race/room.html"),
     ),

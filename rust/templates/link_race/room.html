@@ -6,7 +6,8 @@
 {% endblock %}
 {% block title %}APDA Link Race{% endblock %}
 {% block content %}
-    {% macro clicks(n) %}{{ n }} click{% if n != 1 %}s{% endif %}{% endmacro %}
+    {% macro clicks(n) %}{{ n }} {% if ranked %}link{% else %}click{% endif %}{% if n != 1 %}s{% endif %}{% endmacro %}
+    {% macro rules() %}{% if mode == "links" %}Both players finish. The shorter route wins. Time breaks ties.{% else %}First to the target wins.{% endif %}{% endmacro %}
     {% macro trail(pages, review=false) %}
         <ol class="race-trail">
             {% for page in pages %}
@@ -33,17 +34,17 @@
         </form>
     {% endmacro %}
     <main class="link-race{% if member and live.phase == 'playing' %} race-playing{% endif %}" data-link-race
-          {% if member %}data-room="{{ url }}" data-version="{{ live.version }}" data-phase="{{ live.phase }}"
+          {% if member and not archived %}data-room="{{ url }}" data-version="{{ live.version }}" data-phase="{{ live.phase }}" data-unit="{% if ranked %}link{% else %}click{% endif %}"
           data-now="{{ live.now }}" data-start="{{ live.starts or 0 }}" {% if solo %}data-solo{% endif %}{% endif %}>
         <div class="race-top race-row">
-            <a href="/games/link-race/">← APDA Link Race</a>
-            {% if member and not solo and live.round %}<span>1v1 · Round {{ live.round }}</span>{% endif %}
+            <a href="/games/link-race/{% if not daily %}{{ category }}/?mode={{ mode }}{% endif %}">← {% if daily %}Link Race{% elif solo %}Infinite{% else %}1v1{% endif %}</a>
+            <span>{% if daily %}Daily · {{ date }}{% elif not ranked and solo %}Practice{% else %}{{ mode_label }}{% if member and not solo and live.round %} · Round {{ live.round }}{% endif %}{% endif %}</span>
         </div>
         {% for message in messages %}<p class="alert alert-warning" role="alert">{{ message }}</p>{% endfor %}
         <p class="race-error" data-error hidden role="status"></p>
         {% if not member %}
             <h1>{{ opponent }} invited you to race</h1>
-            <p>Get from one debater to another by following links through APDA results. You’ll both see the same pair after the countdown. First to reach the target wins.</p>
+            <p>Get from one debater to another by following links through APDA results. You’ll both see the same pair after the countdown. {{ rules() }}</p>
             <form method="post">
                 {% csrf_token %}
                 <button class="btn btn-primary" name="action" value="join">Join and get ready</button>
@@ -51,7 +52,7 @@
         {% elif live.phase == "waiting" %}
             {% if not opponent %}
                 <h1>Race a friend</h1>
-                <p>Send this link to one person. Once they join, you can start the countdown.</p>
+                <p>Send this link to one person. {{ rules() }}</p>
                 <div class="race-copy">
                     <input class="form-control" aria-label="1v1 invitation" value="{{ invite }}" readonly>
                     <button class="btn btn-primary" type="button" data-copy>Copy link</button>
@@ -61,7 +62,7 @@
                 <p>Waiting for your opponent to join…</p>
             {% else %}
                 <h1>You vs. {{ opponent }}</h1>
-                <p>Follow links to reach the target first. The pair appears when the countdown ends.</p>
+                <p>{{ rules() }} The pair appears when the countdown ends.</p>
                 {{ ready() }}
             {% endif %}
         {% elif live.phase == "countdown" %}
@@ -71,16 +72,50 @@
                 <strong data-clock role="timer">…</strong>
                 <noscript><a href="{{ url }}">Refresh to start</a></noscript>
             </div>
+        {% elif live.phase == "waiting_finish" %}
+            <h1 tabindex="-1">You found {{ goal.name }}</h1>
+            <p class="race-result"><strong>{{ clicks(live.clicks) }}</strong> · {{ mine }}</p>
+            <p>Waiting for {{ opponent }} · <span data-other>{{ clicks(live.other_clicks) }}</span> so far. A shorter route still wins.</p>
+            <h2>Your route</h2>
+            {{ trail(path) }}
+            <noscript><a href="{{ url }}">Refresh for results</a></noscript>
         {% elif live.phase == "finished" %}
             <h1 tabindex="-1">{% if solo %}{% if won %}You found {{ goal.name }}{% else %}You gave up{% endif %}{% elif won %}You won!{% else %}{{ opponent }} won{% endif %}</h1>
-            <p class="race-result">
-                {% if conceded and not solo %}{% if won %}{{ opponent }} conceded.{% else %}You conceded.{% endif %}{% endif %}
-                <strong>{{ elapsed }}</strong> · {% if solo %}{{ clicks(live.clicks) }}{% else %}Series {{ score }}{% endif %}
-                {% if optimal %} · Shortest possible route{% endif %}
-            </p>
-            {% if solo %}
+            {% if daily %}
+                {% if won %}
+                    <div class="race-finish">
+                        <strong>{{ elapsed }}</strong>
+                        <a href="/games/link-race/leaderboard/?day={{ daily }}">#{{ time.rank }} of {{ time.total }} by time</a>
+                    </div>
+                    <p class="race-result">{{ clicks(live.clicks) }} · <a href="/games/link-race/leaderboard/?mode=links&amp;day={{ daily }}">#{{ links.rank }} on Fewest links</a>{% if optimal %} · Shortest possible route{% endif %}</p>
+                {% else %}
+                    <p>This attempt won’t count on either leaderboard. A new Daily opens at midnight EST.</p>
+                {% endif %}
+                <div class="race-actions">
+                    {% if won %}
+                        <button type="button" class="btn btn-primary" data-copy data-result="{{ share_result }}">Copy result</button>
+                        <button type="button" class="btn btn-outline-primary" data-share hidden>Share</button>
+                    {% endif %}
+                    <a href="/games/link-race/infinite/">Play Infinite →</a>
+                </div>
+                <p role="status" data-copied></p>
+            {% else %}
+                <p class="race-result">
+                    {% if conceded and not solo %}{% if won %}{{ opponent }} conceded.{% else %}You conceded.{% endif %}{% endif %}
+                    {% if not solo and not conceded and mode == "links" and live.clicks == live.other_clicks %}Same number of links. Faster time wins. {% endif %}
+                    {% if mode == "links" %}<strong>{% if won or solo %}{{ clicks(live.clicks) }}{% else %}{{ clicks(live.other_clicks) }}{% endif %}</strong> · {{ elapsed }}
+                    {% else %}<strong>{{ elapsed }}</strong>{% if solo %} · {{ clicks(live.clicks) }}{% endif %}{% endif %}
+                    {% if not solo %} · Series {{ score }}{% endif %}
+                    {% if optimal %} · Shortest possible route{% endif %}
+                </p>
+                {% if ranked %}<a href="/games/link-race/leaderboard/?category={{ category }}&amp;mode={{ mode }}">{{ mode_label }} leaderboard →</a>{% endif %}
+            {% endif %}
+            {% if archived %}
+                <div class="race-actions"><a href="{{ url }}">Back to current room →</a></div>
+            {% elif solo and not daily %}
                 <form method="post" action="/games/link-race/" class="race-actions">
                     {% csrf_token %}
+                    <input type="hidden" name="mode" value="{{ mode }}">
                     <button class="btn btn-primary" name="action" value="random">New race</button>
                     {% if challenge %}
                         <button type="button" class="btn btn-outline-primary" data-copy
@@ -88,14 +123,14 @@
                     {% endif %}
                 </form>
                 <p role="status" data-copied></p>
-            {% else %}
+            {% elif not solo %}
                 {{ ready() }}
             {% endif %}
             <section class="race-review">
-                <h2>Your route · {{ clicks(live.clicks) }}</h2>
+                <h2>Your route · {{ clicks(live.clicks) }}{% if not solo and mine %} · {{ mine }}{% endif %}</h2>
                 {{ trail(path, true) }}
                 {% if not solo %}
-                    <h2>{{ opponent }}’s route · {{ clicks(live.other_clicks) }}</h2>
+                    <h2>{{ opponent }}’s route · {{ clicks(live.other_clicks) }}{% if opponent_time %} · {{ opponent_time }}{% endif %}</h2>
                     {{ trail(other_path, true) }}
                 {% endif %}
                 {% if shortest %}
@@ -115,21 +150,26 @@
                             <span>{{ goal.detail }}</span>
                         </div>
                         <div class="race-time">
-                            <strong data-clock role="timer">0:00</strong>
-                            <span>{{ clicks(live.clicks) }}</span>
+                            {% if mode == "links" %}
+                                <strong>{{ clicks(live.clicks) }}</strong>
+                                <span data-clock role="timer">0:00</span>
+                            {% else %}
+                                <strong data-clock role="timer">0:00</strong>
+                                <span>{{ clicks(live.clicks) }}</span>
+                            {% endif %}
                         </div>
                     </div>
-                    {% if not solo %}<div class="race-opponent">{{ opponent }} · <span data-other>{{ clicks(live.other_clicks) }}</span></div>{% endif %}
+                    {% if not solo %}<div class="race-opponent">{{ opponent }} · <span data-other>{{ clicks(live.other_clicks) }}</span><span data-other-finished{% if not live.other_finished %} hidden{% endif %}> · Finished</span></div>{% endif %}
                 </header>
                 <div class="race-tools">
-                    {% if back %}<button type="submit" name="go" value="{{ back.key }}" title="Back to {{ back.name }} (one click)" class="race-back">← Back</button>{% endif %}
+                    {% if back %}<button type="submit" name="go" value="{{ back.key }}" title="Back to {{ back.name }} (costs one link)" class="race-back">← Back{% if ranked %} (+1){% endif %}</button>{% endif %}
                     <details>
                         <summary>Your route</summary>
                         {{ trail(path) }}
                     </details>
                     <details class="race-concede">
                         <summary>{% if solo %}Give up{% else %}Concede{% endif %}</summary>
-                        <button class="btn btn-outline-danger" name="action" value="concede">{% if solo %}End race and show route{% else %}Concede to {{ opponent }}{% endif %}</button>
+                        <button class="btn btn-outline-danger" name="action" value="concede">{% if daily %}Give up today’s only attempt{% elif solo %}End race and show route{% else %}Concede to {{ opponent }}{% endif %}</button>
                     </details>
                 </div>
                 {% if unavailable %}

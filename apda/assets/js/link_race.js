@@ -3,22 +3,29 @@ function sharing(root) {
   if (!copy) return;
   const input = root.querySelector(".race-copy input");
   const status = root.querySelector("[data-copied]");
-  const url = copy.dataset.challenge || input.value;
+  const { result } = copy.dataset;
+  const content = result || copy.dataset.challenge || input.value;
   copy.addEventListener("click", async () => {
     try {
-      await navigator.clipboard.writeText(url);
-      status.textContent = input
-        ? "Invite link copied."
-        : "Challenge copied. Your route stays private.";
+      await navigator.clipboard.writeText(content);
+      if (result) status.textContent = "Result copied without the route.";
+      else if (input) status.textContent = "Invite link copied.";
+      else status.textContent = "Challenge copied. Your route stays private.";
     } catch {
-      const fallback = input || document.createElement("input");
+      const fallback =
+        input || document.createElement(result ? "textarea" : "input");
       if (!input) {
         fallback.className = "form-control";
         fallback.readOnly = true;
-        fallback.setAttribute("aria-label", "Challenge link");
-        fallback.value = url;
+        fallback.setAttribute(
+          "aria-label",
+          result ? "Daily result" : "Challenge link",
+        );
+        fallback.value = content;
       }
-      status.textContent = "Copy the selected link.";
+      status.textContent = result
+        ? "Copy the selected result."
+        : "Copy the selected link.";
       if (!input) status.append(fallback);
       fallback.focus();
       fallback.select();
@@ -29,10 +36,16 @@ function sharing(root) {
     share.hidden = false;
     share.addEventListener("click", async () => {
       try {
-        await navigator.share({ title: "APDA Link Race", url });
+        await navigator.share(
+          result
+            ? { text: content }
+            : { title: "APDA Link Race", url: content },
+        );
       } catch (error) {
         if (error.name !== "AbortError") {
-          status.textContent = "Use Copy link to share the invitation.";
+          status.textContent = result
+            ? "Use Copy result to share."
+            : "Use Copy link to share the invitation.";
         }
       }
     });
@@ -127,7 +140,9 @@ function play(root) {
       const other = race.querySelector("[data-other]");
       if (other) {
         const n = state.other_clicks;
-        other.textContent = `${n} click${n === 1 ? "" : "s"}`;
+        other.textContent = `${n} ${race.dataset.unit}${n === 1 ? "" : "s"}`;
+        const finished = race.querySelector("[data-other-finished]");
+        if (finished) finished.hidden = !state.other_finished;
       }
     } catch {
       if (!submitting && current === race) message("Reconnecting…");

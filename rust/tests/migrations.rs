@@ -47,7 +47,9 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
     let pool = sqlite().await;
     migrate(&pool).await.unwrap();
     sqlx::raw_sql(
-        "DROP TABLE core_linkrace;
+        "DROP TABLE core_linkraceresult;
+         DROP TABLE core_linkrace;
+         DROP TABLE core_linkracedaily;
          DROP TABLE core_immaculategridduelplay;
          DROP TABLE core_immaculategridduelgame;
          DROP TABLE core_immaculategridduelseries;
@@ -130,7 +132,7 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
             .fetch_one(&pool)
             .await
             .unwrap(),
-        8
+        9
     );
     let qualification_totals = sqlx::query_as::<_, (String, i64, f64, f64)>(
         "SELECT q.season,CAST(q.qual_type AS BIGINT),CAST(p.points AS DOUBLE PRECISION),

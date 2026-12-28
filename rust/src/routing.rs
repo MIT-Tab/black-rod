@@ -289,6 +289,12 @@ pub fn app(state: AppState) -> Router {
             "/games/link-race/",
             get(link_race::lobby).post(link_race::lobby),
         )
+        .route("/games/link-race/infinite/", get(link_race::lobby))
+        .route("/games/link-race/1v1/", get(link_race::lobby))
+        .route(
+            link_race::LEADERS,
+            get(link_race::lobby).post(immaculate::incognito),
+        )
         .route(
             "/games/link-race/{code}/",
             get(link_race::room).post(link_race::room),

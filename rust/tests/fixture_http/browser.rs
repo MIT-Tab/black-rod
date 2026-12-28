@@ -607,6 +607,9 @@ const PUBLIC: &[(&str, &str)] = &[
 
 const STAFF: &[(&str, &str)] = &[
     ("/games/link-race/", ".race-course"),
+    ("/games/link-race/infinite/", ".race-choices"),
+    ("/games/link-race/1v1/", ".race-choices"),
+    ("/games/link-race/leaderboard/", ".race-metrics"),
     ("/immaculate-grid/", ".immaculate-grid"),
     (
         "/immaculate-grid/leaderboard/",

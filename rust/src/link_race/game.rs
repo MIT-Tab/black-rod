@@ -11,16 +11,53 @@ const CHANGED: &str = "The race has moved on. You’re back at your current page
 const COUNTDOWN_MS: i64 = 4_000;
 pub(super) const UNAVAILABLE: &str = "That course is no longer available. Try a new pair.";
 
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Mode {
+    #[default]
+    Time,
+    Links,
+}
+
+impl Mode {
+    pub fn parse(fields: &Fields) -> Option<Self> {
+        match fields.get("mode").map(String::as_str) {
+            Some("time") | None => Some(Self::Time),
+            Some("links") => Some(Self::Links),
+            _ => None,
+        }
+    }
+
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Time => "time",
+            Self::Links => "links",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Time => "Fastest time",
+            Self::Links => "Fewest links",
+        }
+    }
+}
+
 pub(super) struct Room {
     pub host: i64,
     pub guest: Option<i64>,
     pub game: Game,
+    pub daily_day: Option<String>,
 }
 
 // Seat 0 is the host or solo player. Seat 1 is the invited player.
 #[derive(Serialize, Deserialize, Default)]
 pub(super) struct Game {
     pub solo: bool,
+    #[serde(default)]
+    pub mode: Mode,
+    #[serde(default)]
+    pub ranked: bool,
     pub round: usize,
     pub ready: Option<usize>,
     pub wins: [usize; 2],
@@ -32,6 +69,8 @@ pub(super) struct Run {
     pub course: Course,
     pub start_ms: i64,
     pub paths: [Vec<Page>; 2],
+    #[serde(default)]
+    pub arrivals: [Option<i64>; 2],
     pub finish: Option<Finish>,
 }
 
@@ -50,6 +89,7 @@ impl Game {
             course,
             start_ms,
             paths: [vec![Debater(course.start)], vec![Debater(course.start)]],
+            arrivals: [None; 2],
             finish: None,
         });
     }
@@ -66,9 +106,25 @@ impl Game {
     pub fn clicks(&self, seat: usize) -> usize {
         self.run.as_ref().map_or(0, |run| run.paths[seat].len() - 1)
     }
+
+    pub fn arrived(&self, seat: usize) -> bool {
+        self.run
+            .as_ref()
+            .is_some_and(|run| run.arrivals[seat].is_some())
+    }
 }
 
 impl Room {
+    pub fn category(&self) -> &'static str {
+        if self.daily_day.is_some() {
+            "daily"
+        } else if self.game.solo {
+            "infinite"
+        } else {
+            "1v1"
+        }
+    }
+
     pub fn seat(&self, user: i64) -> Option<usize> {
         if self.host == user {
             Some(0)
@@ -87,7 +143,10 @@ impl Room {
     // racing. Their clicks update in place without disrupting our own page.
     pub fn snapshot(&self, seat: usize, now: i64) -> Value {
         let game = &self.game;
-        let phase = game.phase(now);
+        let mut phase = game.phase(now);
+        if phase == "playing" && game.arrived(seat) {
+            phase = "waiting_finish";
+        }
         let clicks = game.clicks(seat);
         let version = format!(
             "{}-{phase}-{:?}-{clicks}-{}",
@@ -99,6 +158,7 @@ impl Room {
             "version":version, "now":now, "phase":phase, "round":game.round,
             "starts":game.run.as_ref().map(|run| run.start_ms),
             "clicks":clicks, "other_clicks":game.clicks(1-seat),
+            "other_finished":game.arrived(1-seat), "mode":game.mode,
             "ready":game.ready == Some(seat), "other_ready":game.ready == Some(1-seat)
         })
     }
@@ -137,12 +197,14 @@ impl Room {
             }
             return Ok(());
         }
-        if phase != "playing" || number("clicks") != Some(game.clicks(seat)) {
+        if phase != "playing" || game.arrived(seat) || number("clicks") != Some(game.clicks(seat)) {
             return Err(CHANGED);
         }
         let run = game.run.as_mut().ok_or(CHANGED)?;
         let conceded = action == Some("concede");
-        if !conceded {
+        let winner = if conceded {
+            1 - seat
+        } else {
             if graph.links(Debater(run.course.goal)).is_empty() {
                 return Err(UNAVAILABLE);
             }
@@ -158,8 +220,22 @@ impl Room {
             if *next != Debater(run.course.goal) {
                 return Ok(());
             }
-        }
-        let winner = if conceded { 1 - seat } else { seat };
+            run.arrivals[seat] = Some(now);
+            if !game.solo && game.mode == Mode::Links {
+                // The first route is locked. Equal lengths go to the player
+                // whose finish was accepted first, even in the same millisecond.
+                if run.arrivals[1 - seat].is_none() {
+                    return Ok(());
+                }
+                if run.paths[seat].len() < run.paths[1 - seat].len() {
+                    seat
+                } else {
+                    1 - seat
+                }
+            } else {
+                seat
+            }
+        };
         run.finish = Some(Finish {
             at_ms: now,
             winner,
@@ -173,6 +249,18 @@ impl Room {
 }
 
 impl Run {
+    pub fn elapsed(&self, seat: usize) -> Option<i64> {
+        let finish = self.finish.as_ref();
+        // Older rooms recorded just the winning timestamp.
+        self.arrivals[seat]
+            .or_else(|| {
+                finish
+                    .filter(|end| !end.conceded && end.winner == seat)
+                    .map(|end| end.at_ms)
+            })
+            .map(|end| (end - self.start_ms).max(0))
+    }
+
     // Retracing a link still costs a click. Collapse immediate reversals only
     // to determine the next Back button, never in the recorded route.
     pub fn back(&self, seat: usize) -> Option<Page> {

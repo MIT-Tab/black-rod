@@ -35,6 +35,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/sqlite/0008_link_race.sql"),
         include_str!("../migrations/postgres/0008_link_race.sql"),
     ),
+    (
+        include_str!("../migrations/sqlite/0009_link_race_scores.sql"),
+        include_str!("../migrations/postgres/0009_link_race_scores.sql"),
+    ),
 ];
 
 const LEDGER: &str = "CREATE TABLE black_rod_schema_migrations (version BIGINT PRIMARY KEY)";
