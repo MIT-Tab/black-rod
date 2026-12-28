@@ -20,7 +20,8 @@
         (table) =>
           table.tHead?.rows.length === 1 &&
           !table.closest(
-            ".standings-scroll, .marker-standings, .formset-table, .speaks-statistics-table, .infinite-rankings",
+            `.standings-scroll, .marker-standings, .team-places, .speaker-places,
+             .formset-table, .speaks-statistics-table, .infinite-rankings`,
           ),
       );
     const schedule = document.getElementById("scheduling-latest-schedule-body");

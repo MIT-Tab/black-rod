@@ -224,10 +224,14 @@
     gap: 1rem var(--column-gap);
     > :not(.team-places, .speaker-places), > :only-child { grid-column: 1 / -1; }
   }
-  :is(.team-places, .speaker-places) .table:not(.stacked-table) > tbody td:first-child {
-    color: var(--heading);
-    font-weight: 600;
-    white-space: nowrap;
+  :is(.team-places, .speaker-places) .table {
+    td:first-child {
+      color: var(--heading);
+      font-weight: 600;
+      font-variant-numeric: tabular-nums;
+      white-space: nowrap;
+    }
+    tr > :not(:first-child) { overflow-wrap: anywhere; }
   }
   .event-facts {
     display: flex;
@@ -269,7 +273,23 @@
     .card-title, .section-heading h2 { font-size: 1.425rem; }
     .card-title { gap: 0.125rem 0.5rem; }
   }
-  .tournament-record .event-facts { gap: 0.3rem 1rem; margin: 0; font-size: 0.9375rem; }
+  .tournament-record {
+    .event-facts { gap: 0.3rem 1rem; margin: 0; font-size: 0.9375rem; }
+    // Keep the same three columns when the record has only a few known places.
+    :is(.team-places, .speaker-places) .table {
+      tr > :first-child { width: 1%; }
+      @media (max-width: 359.98px) { font-size: 0.875rem; }
+    }
+    .team-places {
+      // Let "Quarter-Finalist" wrap at the hyphen before splitting a surname.
+      @media (max-width: 575.98px) {
+        .table td:first-child { white-space: normal; }
+      }
+      tr > :nth-child(2) { width: 34%; }
+      td:last-child a { display: block; }
+      .partner-separator { display: none; }
+    }
+  }
   .directory-search {
     display: grid;
     grid-template-columns: 1fr auto;

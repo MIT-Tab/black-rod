@@ -390,6 +390,32 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         "{standings}"
     );
     mobile.audit(&base, &axe, MOBILE).await;
+    // Wesleyan has all four lists. Long names and round labels used to stack only some.
+    mobile.visit(&format!("{base}/core/tournaments/189")).await;
+    let results = mobile
+        .evaluate(
+            r##"return (async () => {
+                await document.fonts.ready;
+                const lists = {};
+                for (const id of ['varsity', 'novice', 'varsity_speakers', 'novice_speakers']) {
+                    document.querySelector(`a[data-ui-tab][href="#${id}"]`).click();
+                    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+                    const table = document.getElementById(id).querySelector('table');
+                    lists[id] = table.tHead.offsetHeight > 0 && table.tBodies[0].rows.length > 0 &&
+                        table.scrollWidth <= table.parentElement.clientWidth + 1 &&
+                        [...table.tBodies[0].rows].every(row =>
+                            row.cells.length === 3 && getComputedStyle(row).display === 'table-row' &&
+                            [...row.cells].every(cell => cell.scrollWidth <= cell.clientWidth + 1));
+                }
+                return lists;
+            })();"##,
+            json!([]),
+        )
+        .await;
+    assert_eq!(
+        results,
+        json!({"varsity":true, "novice":true, "varsity_speakers":true, "novice_speakers":true})
+    );
     mobile
         .visit(&format!("{base}/?season=2021&default=online_quals"))
         .await;
