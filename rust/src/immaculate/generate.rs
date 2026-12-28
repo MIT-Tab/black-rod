@@ -287,18 +287,31 @@ fn groups(clue: &Category) -> u32 {
 struct ClueFrequency {
     matches: usize,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    minimum_matches: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     weighted_matches: Option<f64>,
     discount: f64,
+}
+
+fn clue_discount(clue: &Category, frequency: f64) -> f64 {
+    let minimum = clue.minimum_matches.max(1) as f64;
+    let ratio = (frequency / minimum).max(1.0);
+    if ratio > 1.0 {
+        (if partner(clue) { 8.0 } else { 2.0 }) * ratio.log2()
+    } else {
+        0.0
+    }
 }
 
 fn clue_frequency(clue: &Category, person: &str) -> ClueFrequency {
     let matches = clue.frequency(person);
     let weighted_matches = clue.weighted_matches.get(person).copied();
-    let frequency = weighted_matches.unwrap_or(matches).max(1.0);
+    let frequency = weighted_matches.unwrap_or(matches);
     ClueFrequency {
         matches: matches as usize,
+        minimum_matches: (clue.minimum_matches > 1).then_some(clue.minimum_matches),
         weighted_matches,
-        discount: (if partner(clue) { 8.0 } else { 2.0 }) * frequency.log2(),
+        discount: clue_discount(clue, frequency),
     }
 }
 
@@ -760,7 +773,6 @@ pub(super) fn build(
         .map(|clue| {
             let key = clue.display.key.as_str();
             let is_partner = partner(clue);
-            let scale = if is_partner { 8.0 } else { 2.0 };
             let mut bits = vec![0_u64; words];
             let mut discounts = HashMap::new();
             for person in &clue.people {
@@ -770,10 +782,10 @@ pub(super) fn build(
                     .weighted_matches
                     .get(person)
                     .copied()
-                    .unwrap_or_else(|| clue.frequency(person))
-                    .max(1.0);
-                if frequency > 1.0 {
-                    discounts.insert(pid, scale * frequency.log2());
+                    .unwrap_or_else(|| clue.frequency(person));
+                let discount = clue_discount(clue, frequency);
+                if discount > 0.0 {
+                    discounts.insert(pid, discount);
                 }
             }
             let partner_subject_pid = key

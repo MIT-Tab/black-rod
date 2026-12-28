@@ -213,6 +213,7 @@ pub(super) struct Category {
     pub(super) people: HashSet<String>,
     pub(super) occurrences: HashMap<String, Occurrences>,
     pub(super) weighted_matches: HashMap<String, f64>,
+    pub(super) minimum_matches: usize,
     latest_host_result: Option<NaiveDate>,
 }
 
@@ -256,6 +257,7 @@ impl Catalog {
                 people: HashSet::new(),
                 occurrences: HashMap::new(),
                 weighted_matches: HashMap::new(),
+                minimum_matches: 1,
                 latest_host_result: None,
             })
         };
@@ -304,6 +306,7 @@ impl Catalog {
                     people: HashSet::new(),
                     occurrences: HashMap::new(),
                     weighted_matches: HashMap::new(),
+                    minimum_matches: 1,
                     latest_host_result: None,
                 })
         };
@@ -324,6 +327,12 @@ impl Catalog {
             }
         }
         category.latest_host_result = category.latest_host_result.max(date);
+    }
+
+    fn set_minimum(&mut self, key: &str, minimum: usize) {
+        if let Some(category) = self.clues.get_mut(key) {
+            category.minimum_matches = minimum.max(1);
+        }
     }
 
     #[cfg(test)]
@@ -1130,6 +1139,7 @@ async fn nationals_qualifications(
                 seasons.iter().copied().map(i64::from),
                 None,
             );
+            catalog.set_minimum("qualified:3", 3);
         }
         // Distinct answer sets and progress, one board topic. Count each completed three-year window.
         let mut streak = 0;
@@ -1315,14 +1325,16 @@ async fn standings(
             let topic = format!("{OTY_AWARDS}:{name}:{cutoff}");
             catalog.measure(&topic, person, count);
             if count >= minimum {
+                let key = format!("{topic}:{minimum}");
                 catalog.add_lazy(
-                    &format!("{topic}:{minimum}"),
+                    &key,
                     || format!("Earned {minimum}+ top-{cutoff} {name} awards"),
                     Some(OTY_AWARDS),
                     person,
                     0..count,
                     None,
                 );
+                catalog.set_minimum(&key, minimum as usize);
             }
         }
     }
@@ -1490,6 +1502,7 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
             career.winning_speaker_tournaments.iter().copied(),
             None,
         );
+        catalog.set_minimum("both_divisions", 2);
     }
     let max_hosts = career
         .semifinal_hosts_by_season
@@ -1528,6 +1541,7 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
             career.finalist_seasons.iter().copied(),
             None,
         );
+        catalog.set_minimum("multiple_finals", 2);
     }
     // Distinct partners only need counting.
     let count = |people: usize| (0..people as i64).collect::<HashSet<_>>();
@@ -1623,14 +1637,16 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
             _ => kind,
         };
         for cutoff in cutoffs.iter().filter(|cutoff| **cutoff <= records.len()) {
+            let key = format!("{kind}:{cutoff}");
             catalog.add_lazy(
-                &format!("{kind}:{cutoff}"),
+                &key,
                 || label.replace("{}", &cutoff.to_string()),
                 Some(topic),
                 person,
                 records.iter().copied(),
                 None,
             );
+            catalog.set_minimum(&key, *cutoff);
         }
     }
 }
