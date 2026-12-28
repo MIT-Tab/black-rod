@@ -8,12 +8,92 @@ use ring::digest::{SHA512, digest};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    catalog::{CareerRarity, Catalog, Category, TOP_SPEAKER_TEAM_FINALS},
+    catalog::{
+        AWARD_WITHOUT_BREAK, CareerRarity, Catalog, Category, OTY_AWARDS, RECENT_TOP_SPEAKER,
+        TOP_FIVE_NOVICE_SPEAKER, TOP_SPEAKER_TEAM_FINALS, TOURNAMENT_WIN, WIN_WITHOUT_AWARD,
+        WON_FINAL,
+    },
     scoring::{Board, Clue, WIDTH},
 };
 
 const CATEGORY_COOLDOWN: i64 = 21;
 const PAIR_COOLDOWN: i64 = 100;
+// Tournament hosts are the most common clues by far. Leave room for other kinds.
+const MAX_HOSTS: usize = 3;
+// Two clues that nearly always go together make a square with one real clue.
+const MAX_SHARED_PERCENT: usize = 80;
+/// All-time clues worth asking although more than 500 people fit them.
+const BROAD: &[&str] = &[
+    TOP_SPEAKER_TEAM_FINALS,
+    "speaker:Pro-Am:5",
+    AWARD_WITHOUT_BREAK,
+    WIN_WITHOUT_AWARD,
+    "novice_breaks:4",
+    "winning_seasons:2",
+];
+/// A board has room for one clue from each group. Entries are clue kinds, topics or keys, and a
+/// clue can be in several groups. Clues that say "Won" form one more group.
+const ONE_PER_BOARD: &[&[&str]] = &[
+    // Tied to particular years.
+    &[
+        "first",
+        "latest",
+        "affiliated",
+        TOURNAMENT_WIN,
+        RECENT_TOP_SPEAKER,
+        TOP_FIVE_NOVICE_SPEAKER,
+        "top_speaker_team_round:4",
+        "top_speaker_team_round:8",
+        "top_speaker_team_round:16",
+        WON_FINAL,
+    ],
+    // Top speaker.
+    &[
+        "top_speaker",
+        RECENT_TOP_SPEAKER,
+        "both_divisions",
+        "top_speaks",
+    ],
+    // Novice results.
+    &[
+        TOP_FIVE_NOVICE_SPEAKER,
+        "novice_awards",
+        "novice_breaks",
+        "event:Novice",
+    ],
+    // SOTY and TOTY.
+    &["SOTY", "TOTY", "soty_climb", OTY_AWARDS],
+    // Number of partners or of their schools.
+    &[
+        "placed_partners",
+        "partner_schools",
+        "partnered_schools",
+        "partner_count",
+        "winning_partners",
+    ],
+    // Attendance.
+    &[
+        "attendance_semester",
+        "attendance_year",
+        "attendance_career",
+    ],
+    // Results in several seasons.
+    &[
+        "speaks_seasons",
+        "varsity_seasons",
+        "multiple_finals",
+        "winning_seasons",
+    ],
+    // Nationals qualification.
+    &[
+        "qualified",
+        "qualified_consecutive",
+        "qual_points",
+        "school_qual_leader",
+    ],
+    // Names.
+    &["first_initial", "last_initial", "matching_initials"],
+];
 const POINT_CURVE: &[(f64, f64)] = &[
     (0.0, 0.0),
     (25.0, 30.0),
@@ -178,12 +258,29 @@ fn cooldowns(day: NaiveDate, history: &[HistoryBoard]) -> (HashSet<&str>, HashSe
     (clues, pairs)
 }
 
-fn minimums(partner: bool) -> (usize, usize) {
-    if partner { (5, 3) } else { (15, 10) }
+fn minimums(scarce: bool) -> (usize, usize) {
+    if scarce { (5, 3) } else { (15, 10) }
 }
 
 fn partner(clue: &Category) -> bool {
     matches!(clue.kind().0, "partner" | "partner_school")
+}
+
+/// Few people fit these however well known they are, so a square needs fewer answers.
+fn scarce(clue: &Category) -> bool {
+    partner(clue) || clue.display.key == WON_FINAL
+}
+
+/// Whether an entry of the lists above means this clue.
+fn named(clue: &Category, name: &str) -> bool {
+    [clue.kind().0, &clue.topic, &clue.display.key].contains(&name)
+}
+
+fn groups(clue: &Category) -> u32 {
+    let won = u32::from(clue.display.label.starts_with("Won "));
+    ONE_PER_BOARD.iter().fold(won, |groups, members| {
+        groups << 1 | u32::from(members.iter().any(|name| named(clue, name)))
+    })
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -294,12 +391,34 @@ pub(super) fn answer_explanations(
 
 type Triple<'a> = [&'a str; WIDTH];
 
+/// What a clue uses up on a board. No two clues can share a topic or a group.
+#[derive(Clone, Copy)]
+struct Slot {
+    topic: u32,
+    groups: u32,
+}
+
+impl Slot {
+    fn new<'a>(clue: &'a Category, topics: &mut HashMap<&'a str, u32>) -> Self {
+        let next = topics.len() as u32;
+        Self {
+            topic: *topics.entry(clue.topic.as_str()).or_insert(next),
+            groups: groups(clue),
+        }
+    }
+
+    fn clashes(self, other: Self) -> bool {
+        self.topic == other.topic || self.groups & other.groups != 0
+    }
+}
+
 struct ChooseItem<'a> {
     key: &'a str,
-    topic_id: u32,
+    slot: Slot,
     kind_id: u32,
     is_partner: bool,
     is_placement: bool,
+    is_host: bool,
 }
 
 fn distinct_kinds(kinds: [u32; 6]) -> usize {
@@ -321,9 +440,9 @@ fn columns_fast(
     scratch_primary: &mut Vec<usize>,
     scratch_secondary: &mut Vec<usize>,
 ) -> Option<[usize; WIDTH]> {
-    let rt0 = items[rows[0]].topic_id;
-    let rt1 = items[rows[1]].topic_id;
-    let rt2 = items[rows[2]].topic_id;
+    let row_slots = rows.map(|row| items[row].slot);
+    let hosts = |clues: &[usize]| clues.iter().filter(|clue| items[**clue].is_host).count();
+    let host_room = MAX_HOSTS.saturating_sub(hosts(&rows));
     let rk0 = items[rows[0]].kind_id;
     let rk1 = items[rows[1]].kind_id;
     let rk2 = items[rows[2]].kind_id;
@@ -339,7 +458,7 @@ fn columns_fast(
             w &= w - 1;
             let idx = (word_idx << 6) | bit;
             let item = &items[idx];
-            if item.topic_id == rt0 || item.topic_id == rt1 || item.topic_id == rt2 {
+            if row_slots.iter().any(|row| row.clashes(item.slot)) {
                 continue;
             }
             if item.kind_id == rk0 || item.kind_id == rk1 || item.kind_id == rk2 {
@@ -358,7 +477,7 @@ fn columns_fast(
         let a = &items[first];
         for (j, &second) in candidates.iter().enumerate().skip(i + 1) {
             let b = &items[second];
-            if a.topic_id == b.topic_id || (a.is_partner && b.is_partner) {
+            if a.slot.clashes(b.slot) || (a.is_partner && b.is_partner) {
                 continue;
             }
             let ab_partner = a.is_partner || b.is_partner;
@@ -366,14 +485,15 @@ fn columns_fast(
             let ab_non_placement = row_has_non_placement || !a.is_placement || !b.is_placement;
             for &third in candidates.iter().skip(j + 1) {
                 let c = &items[third];
-                if c.topic_id == a.topic_id
-                    || c.topic_id == b.topic_id
+                if c.slot.clashes(a.slot)
+                    || c.slot.clashes(b.slot)
                     || (c.is_partner && ab_partner)
                     || (ab_same_kind && a.kind_id == c.kind_id)
                 {
                     continue;
                 }
                 if (ab_non_placement || !c.is_placement)
+                    && hosts(&[first, second, third]) <= host_room
                     && distinct_kinds([rk0, rk1, rk2, a.kind_id, b.kind_id, c.kind_id]) >= 4
                 {
                     return Some([first, second, third]);
@@ -402,23 +522,22 @@ fn choose<'a>(
         .enumerate()
         .map(|(index, &key)| (key, index))
         .collect();
-    let mut topic_ids: HashMap<&str, u32> = HashMap::new();
+    let mut topics = HashMap::new();
     let mut kind_ids: HashMap<(&str, &str), u32> = HashMap::new();
     let items: Vec<ChooseItem<'a>> = keys
         .iter()
         .map(|&key| {
             let clue = &catalog.clues[key];
-            let next_topic = topic_ids.len() as u32;
-            let topic_id = *topic_ids.entry(clue.topic.as_str()).or_insert(next_topic);
             let kind = clue.kind();
             let next_kind = kind_ids.len() as u32;
             let kind_id = *kind_ids.entry(kind).or_insert(next_kind);
             ChooseItem {
                 key,
-                topic_id,
+                slot: Slot::new(clue, &mut topics),
                 kind_id,
                 is_partner: partner(clue),
                 is_placement: kind.0 == "placement",
+                is_host: clue.topic.starts_with("host:"),
             }
         })
         .collect();
@@ -452,7 +571,7 @@ fn choose<'a>(
         let a_bits = &adj_bits[first];
         for (index, &second) in others.iter().enumerate() {
             let b = &items[second];
-            if a.topic_id == b.topic_id {
+            if a.slot.clashes(b.slot) {
                 continue;
             }
             let b_bits = &adj_bits[second];
@@ -467,7 +586,7 @@ fn choose<'a>(
             }
             for &third in &others[index + 1..] {
                 let c = &items[third];
-                if c.topic_id == a.topic_id || c.topic_id == b.topic_id || c.kind_id == a.kind_id {
+                if c.slot.clashes(a.slot) || c.slot.clashes(b.slot) || c.kind_id == a.kind_id {
                     continue;
                 }
                 let c_bits = &adj_bits[third];
@@ -503,8 +622,9 @@ fn choose<'a>(
 
 struct FastCandidate<'a> {
     key: &'a str,
-    topic_id: u32,
+    slot: Slot,
     is_partner: bool,
+    is_scarce: bool,
     people_count: usize,
     bits: Vec<u64>,
     partner_subject_pid: Option<usize>,
@@ -518,7 +638,7 @@ fn fast_compatible(
     recent_bits: &[u64],
     career_total: &[f64],
 ) -> bool {
-    if first.topic_id == second.topic_id {
+    if first.slot.clashes(second.slot) {
         return false;
     }
     if let (Some(pid), Some(school_bits)) = (first.partner_subject_pid, &second.partner_school_bits)
@@ -532,7 +652,7 @@ fn fast_compatible(
         return false;
     }
     let partnered = first.is_partner || second.is_partner;
-    let (minimum, recent) = minimums(partnered);
+    let (minimum, recent) = minimums(first.is_scarce || second.is_scarce);
     let mut overlap = 0_usize;
     let mut recent_count = 0_usize;
     for ((&a, &b), &r) in first.bits.iter().zip(&second.bits).zip(recent_bits) {
@@ -547,7 +667,8 @@ fn fast_compatible(
     }
     if overlap < minimum
         || recent_count < recent
-        || (!partnered && (overlap == first.people_count || overlap == second.people_count))
+        || (!partnered
+            && overlap * 100 > MAX_SHARED_PERCENT * first.people_count.min(second.people_count))
     {
         return false;
     }
@@ -595,12 +716,11 @@ pub(super) fn build(
         .clues
         .values()
         .filter(|clue| {
-            let (minimum, recent) = minimums(partner(clue));
+            let (minimum, recent) = minimums(scarce(clue));
             !blocked_clues.contains(clue.display.key.as_str())
                 && clue.people.len() >= minimum
-                // These all-time clues can be broad. The 100-answer cap still applies per square.
-                && (clue.people.len() <= 500
-                    || matches!(clue.display.key.as_str(), TOP_SPEAKER_TEAM_FINALS | "speaker:Pro-Am:5"))
+                // The 100-answer cap still applies per square.
+                && (clue.people.len() <= 500 || BROAD.contains(&clue.display.key.as_str()))
                 && clue
                     .people
                     .intersection(&catalog.recent)
@@ -634,7 +754,7 @@ pub(super) fn build(
             recent_bits[pid >> 6] |= 1_u64 << (pid & 63);
         }
     }
-    let mut topic_map: HashMap<&str, u32> = HashMap::new();
+    let mut topics = HashMap::new();
     let fast: Vec<FastCandidate<'_>> = candidates
         .iter()
         .map(|clue| {
@@ -656,8 +776,6 @@ pub(super) fn build(
                     discounts.insert(pid, scale * frequency.log2());
                 }
             }
-            let next_topic = topic_map.len() as u32;
-            let topic_id = *topic_map.entry(clue.topic.as_str()).or_insert(next_topic);
             let partner_subject_pid = key
                 .strip_prefix("partner:")
                 .and_then(|person| person_ids.get(person).copied());
@@ -675,8 +793,9 @@ pub(super) fn build(
                 });
             FastCandidate {
                 key,
-                topic_id,
+                slot: Slot::new(clue, &mut topics),
                 is_partner,
+                is_scarce: scarce(clue),
                 people_count: clue.people.len(),
                 bits,
                 partner_subject_pid,

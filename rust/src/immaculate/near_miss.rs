@@ -1,10 +1,11 @@
 use std::collections::HashMap;
 
 use super::catalog::{
-    NOVICE_SPEAKER, RECENT_TOP_SPEAKER, TOP_SPEAKER_TEAM_FINALS, TOP_SPEAKER_TEAM_ROUND,
-    TOURNAMENT_WIN,
+    AWARD_WITHOUT_BREAK, EVERY_TIME, NOVICE_SPEAKER, OTY_AWARDS, RECENT_TOP_SPEAKER,
+    STILL_COMPETING, TOP_SPEAKER_TEAM_FINALS, TOP_SPEAKER_TEAM_ROUND, TOURNAMENT_WIN, UNPLACED,
+    UNRECORDED, WIN_WITHOUT_AWARD, WON_FINAL,
 };
-use crate::standings::ordinal;
+use crate::standings::{ordinal, place_display};
 
 const RANKS: &[&str] = &[
     "host",
@@ -31,19 +32,31 @@ fn count_labels(category: &str) -> Option<(&'static str, &'static str, &'static 
         "placed_partners" => ("Placed with", "partner", ""),
         "partner_schools" => ("Placed with partners from", "school", ""),
         "partnered_schools" => ("Partnered with debaters from", "school", ""),
+        "partner_count" => ("Had", "different partner", ""),
+        "winning_partners" => ("Won tournaments with", "partner", ""),
+        "winning_seasons" => ("Won tournaments in", "season", ""),
+        "wins" => ("Won", "tournament", ""),
+        "top_speaks" => ("Won top speaker at", "tournament", ""),
+        "lost_finals" => ("Lost in finals", "time", ""),
+        "novice_awards" => ("Earned", "novice speaker award", ""),
+        "novice_breaks" => ("Broke novice", "time", ""),
         _ => return None,
     })
 }
 
 pub(super) fn threshold(key: &str) -> Option<(&str, i64)> {
     match key {
-        "top_speaker" | RECENT_TOP_SPEAKER | TOURNAMENT_WIN => return Some((key, 1)),
+        "top_speaker" | RECENT_TOP_SPEAKER | TOURNAMENT_WIN | AWARD_WITHOUT_BREAK
+        | WIN_WITHOUT_AWARD | WON_FINAL => return Some((key, 1)),
         "multiple_finals" | TOP_SPEAKER_TEAM_FINALS => return Some((key, 2)),
         _ => (),
     }
     let (topic, cutoff) = key.rsplit_once(':')?;
     let category = topic.split(':').next()?;
-    if RANKS.contains(&category) || count_labels(category).is_some() || category == "qual_points" {
+    if RANKS.contains(&category)
+        || count_labels(category).is_some()
+        || matches!(category, "qual_points" | OTY_AWARDS)
+    {
         Some((topic, cutoff.parse().ok()?))
     } else {
         None
@@ -84,11 +97,11 @@ pub(super) fn explain(
             ),
             TOP_SPEAKER_TEAM_ROUND => format!(
                 "Best team finish with a top-10 speaker award: {}",
-                crate::standings::place_display(rank)
+                place_display(rank)
             ),
             TOURNAMENT_WIN => format!(
                 "Best team finish in the last three years: {}",
-                crate::standings::place_display(rank)
+                place_display(rank)
             ),
             RECENT_TOP_SPEAKER => {
                 format!(
@@ -104,7 +117,31 @@ pub(super) fn explain(
         return (points > 0.0 && points < cutoff as f64)
             .then(|| format!("Earned at most {points} qual points in one season"));
     }
-    let (prefix, unit, suffix) = count_labels(category)?;
+    let note = match (topic, value) {
+        (AWARD_WITHOUT_BREAK, EVERY_TIME) => Some("Broke every time they earned one"),
+        (WIN_WITHOUT_AWARD, EVERY_TIME) => Some("Earned a speaker award at every win"),
+        (AWARD_WITHOUT_BREAK | WIN_WITHOUT_AWARD, UNRECORDED) => {
+            Some("Full results are not on file")
+        }
+        (WON_FINAL, STILL_COMPETING) => Some("Competed in the last 12 months"),
+        (WON_FINAL, UNPLACED) => Some("Did not place at their final tournament"),
+        _ => None,
+    };
+    if let Some(note) = note {
+        return Some(note.to_owned());
+    }
+    if topic == WON_FINAL && value < -1 {
+        let place = place_display(-value);
+        return Some(format!("Finish at their final tournament: {place}"));
+    }
+    let award;
+    let (prefix, unit, suffix) = if category == OTY_AWARDS {
+        let (name, top) = topic.split_once(':')?.1.split_once(':')?;
+        award = format!("top-{top} {name} award");
+        ("Earned", award.as_str(), "")
+    } else {
+        count_labels(category)?
+    };
     let plural = if value == 1 { "" } else { "s" };
     (0 < value && value < cutoff).then(|| format!("{prefix} {value} {unit}{plural}{suffix}"))
 }

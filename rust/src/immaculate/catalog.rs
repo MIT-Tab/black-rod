@@ -42,6 +42,26 @@ pub(super) const NOVICE_SPEAKER: &str = "novice_speaker";
 pub(super) const TOP_FIVE_NOVICE_SPEAKER: &str = "novice_speaker:5";
 pub(super) const TOURNAMENT_WIN: &str = "tournament_win";
 pub(super) const RECENT_TOP_SPEAKER: &str = "recent_top_speaker";
+pub(super) const OTY_AWARDS: &str = "oty_awards";
+pub(super) const AWARD_WITHOUT_BREAK: &str = "award_without_break";
+pub(super) const WIN_WITHOUT_AWARD: &str = "win_without_award";
+pub(super) const WON_FINAL: &str = "won_final";
+// Progress on the clues about what did not happen, for the near-miss hints.
+pub(super) const EVERY_TIME: i64 = 1;
+pub(super) const UNRECORDED: i64 = 2;
+pub(super) const STILL_COMPETING: i64 = 1;
+pub(super) const UNPLACED: i64 = 2;
+// Rounds are on file from this season. Before it, only results show who attended a tournament.
+const FIRST_ROUNDS: i32 = 2017;
+/// Standings, top cutoff and number of awards.
+const OTY_AWARD_COUNTS: [(&str, i64, i64); 6] = [
+    ("SOTY", 10, 2),
+    ("SOTY", 20, 2),
+    ("TOTY", 10, 2),
+    ("TOTY", 20, 3),
+    ("SOTY or TOTY", 10, 3),
+    ("SOTY or TOTY", 20, 5),
+];
 const EVENT_TYPES: &[(i64, &str)] = &[
     (PRO_AM, "Pro-Am"),
     (ONLINE_PRO_AM, "Pro-Am"),
@@ -73,14 +93,16 @@ const CO_HOSTS: &str = "
     FROM core_tournament_co_hosts
 ";
 const TEAMS_SQLITE: &str = "
-    SELECT COALESCE(group_concat(m.team_id || ',' || m.debater_id, ';'), '')
+    SELECT COALESCE(group_concat(
+        m.team_id || ',' || m.debater_id || ',' || CASE WHEN t.synthetic THEN 1 ELSE 0 END, ';'), '')
     FROM core_team_debaters m JOIN core_team t ON t.id = m.team_id JOIN core_debater d ON d.id = m.debater_id
-    WHERE NOT t.synthetic AND NOT d.synthetic AND NOT d.temporary
+    WHERE NOT d.synthetic AND NOT d.temporary
 ";
 const TEAMS_POSTGRES: &str = "
-    SELECT COALESCE(string_agg(CAST(m.team_id AS TEXT) || ',' || CAST(m.debater_id AS TEXT), ';'), '')
+    SELECT COALESCE(string_agg(CAST(m.team_id AS TEXT) || ',' || CAST(m.debater_id AS TEXT) || ','
+        || CASE WHEN t.synthetic THEN '1' ELSE '0' END, ';'), '')
     FROM core_team_debaters m JOIN core_team t ON t.id = m.team_id JOIN core_debater d ON d.id = m.debater_id
-    WHERE NOT t.synthetic AND NOT d.synthetic AND NOT d.temporary
+    WHERE NOT d.synthetic AND NOT d.temporary
 ";
 const TEAM_RESULTS_SQLITE: &str = "
     SELECT COALESCE(json_group_array(json_array(
@@ -358,6 +380,14 @@ struct Career {
     placed_partners: HashSet<String>,
     partner_schools: HashSet<i64>,
     partnered_schools: HashSet<i64>,
+    wins: HashMap<i64, i64>, // Tournament to division.
+    winning_seasons: HashSet<i64>,
+    winning_partners: HashSet<String>,
+    lost_finals: HashSet<i64>,
+    novice_breaks: HashSet<i64>,
+    novice_awards: HashSet<i64>,
+    varsity_awards: HashMap<i64, Option<i32>>, // Tournament to season.
+    last_attended: Option<NaiveDate>,
 }
 
 impl Career {
@@ -375,6 +405,7 @@ impl Career {
         self.season(event.season, event.season, school.is_some());
         self.latest_tournament = self.latest_tournament.max(Some(event.day));
         self.attended.insert(event.id, event.day);
+        self.last_attended = self.last_attended.max(Some(event.day));
         if let Some(school) = school {
             self.school_tournaments
                 .entry(school)
@@ -396,7 +427,19 @@ struct History {
     careers: HashMap<String, Career>,
     affiliations: HashMap<i64, i64>,
     teams: HashMap<i64, Vec<i64>>,
+    // Round imports create their own teams. They show who attended and nothing else.
+    imported_teams: HashMap<i64, Vec<i64>>,
     partners: HashMap<String, HashMap<String, HashSet<i64>>>,
+    // Every place on file by tournament and division.
+    breaks: HashMap<(i64, i64), HashSet<i64>>,
+    speakers: HashMap<(i64, i64), HashSet<i64>>,
+}
+
+/// Whether the top places are all on file. Only then does a missing name mean "did not place".
+fn recorded(places: Option<&HashSet<i64>>, minimum: usize) -> bool {
+    places.is_some_and(|places| {
+        places.len() >= minimum && places.iter().all(|place| *place <= places.len() as i64)
+    })
 }
 
 fn year(season: &str) -> Option<i32> {
@@ -617,9 +660,19 @@ async fn profiles(
             affiliated,
         );
     }
-    bulk::int_pairs(conn, TEAMS_SQLITE, TEAMS_POSTGRES, |team, debater| {
-        history.teams.entry(team).or_default().push(debater);
-    })
+    bulk::int_triples(
+        conn,
+        TEAMS_SQLITE,
+        TEAMS_POSTGRES,
+        |team, debater, imported| {
+            let teams = if imported == 0 {
+                &mut history.teams
+            } else {
+                &mut history.imported_teams
+            };
+            teams.entry(team).or_default().push(debater);
+        },
+    )
     .await?;
     Ok(())
 }
@@ -707,6 +760,14 @@ async fn team_results(
         let event =
             Event::from_parts(tournament, &season, &event_day, host, kind, place, division)?;
         let placing = event.place > 0;
+        // A team with one known debater could be hiding anyone's break.
+        if placing && members.len() > 1 {
+            history
+                .breaks
+                .entry((event.id, event.division))
+                .or_default()
+                .insert(event.place);
+        }
         let hosts = hosts(&event, &history.schools, &history.co_hosts);
         for (index, left) in members.iter().enumerate() {
             for right in &members[index + 1..] {
@@ -759,6 +820,9 @@ async fn team_results(
                         if !career.placed_partners.contains(partner.as_str()) {
                             career.placed_partners.insert(partner.clone());
                         }
+                        if event.place == 1 && !career.winning_partners.contains(partner.as_str()) {
+                            career.winning_partners.insert(partner.clone());
+                        }
                         career
                             .partner_schools
                             .extend(history.affiliations.get(profile).copied());
@@ -798,6 +862,16 @@ async fn team_results(
                 .entry(event.id)
                 .and_modify(|place| *place = (*place).min(event.place))
                 .or_insert(event.place);
+            if event.place == 1 {
+                career.wins.insert(event.id, event.division);
+                career.winning_seasons.extend(event.season.map(i64::from));
+            }
+            if event.place == 2 {
+                career.lost_finals.insert(event.id);
+            }
+            if event.division == 0 {
+                career.novice_breaks.insert(event.id);
+            }
             if event.day >= recent_results_start {
                 catalog.measure(TOURNAMENT_WIN, &person, -event.place);
                 if event.place == 1 {
@@ -870,6 +944,11 @@ async fn speaker_results(
     let rows: Vec<RawSpeakerResult> =
         bulk::json_rows_1(conn, SPEAKER_RESULTS_SQLITE, SPEAKER_RESULTS_POSTGRES, date).await?;
     for (id, place, division, tie, hidden, tournament, season, event_day, host, kind) in rows {
+        history
+            .speakers
+            .entry((tournament, division))
+            .or_default()
+            .insert(place);
         let Some(person) = catalog.aliases.get(&id).cloned() else {
             continue;
         };
@@ -974,8 +1053,10 @@ async fn speaker_results(
             }
         }
         if event.division != 1 {
+            career.novice_awards.insert(event.id);
             continue;
         }
+        career.varsity_awards.insert(event.id, event.season);
         if let Some(season) = event.season {
             career.varsity_seasons.insert(i64::from(season));
             career.speaker_seasons.insert(i64::from(season));
@@ -1100,6 +1181,7 @@ async fn standings(
     let last = end.to_string();
     let mut leaders = HashMap::<(i64, i32), QualLeader>::new();
     let mut soty_ranks = HashMap::<String, HashMap<i32, i64>>::new();
+    let mut toty_places = HashMap::<String, Vec<i64>>::new();
     for (table, kind, field) in [
         ("core_qualpoints", "QUAL", "debater_id"),
         ("core_soty", "SOTY", "debater_id"),
@@ -1168,15 +1250,18 @@ async fn standings(
                     }
                     continue;
                 }
-                if kind == "SOTY"
-                    && let Some(season) = year(&season).filter(|&y| y < end)
-                {
-                    let best = soty_ranks
-                        .entry(person.clone())
-                        .or_default()
-                        .entry(season)
-                        .or_insert(place);
-                    *best = (*best).min(place);
+                // Standings become awards once the season is over.
+                if let Some(season) = year(&season).filter(|&y| y < end) {
+                    if kind == "SOTY" {
+                        let best = soty_ranks
+                            .entry(person.clone())
+                            .or_default()
+                            .entry(season)
+                            .or_insert(place);
+                        *best = (*best).min(place);
+                    } else {
+                        toty_places.entry(person.clone()).or_default().push(place);
+                    }
                 }
                 career.top_ten |= place <= 10;
                 catalog.measure(kind, &person, -place);
@@ -1204,6 +1289,41 @@ async fn standings(
                 [i64::from(season)],
                 None,
             );
+        }
+    }
+    for person in soty_ranks
+        .keys()
+        .chain(toty_places.keys())
+        .collect::<HashSet<_>>()
+    {
+        let soty = soty_ranks.get(person).into_iter().flat_map(HashMap::values);
+        let places: Vec<_> = soty
+            .map(|place| ("SOTY", *place))
+            .chain(
+                toty_places
+                    .get(person)
+                    .into_iter()
+                    .flatten()
+                    .map(|place| ("TOTY", *place)),
+            )
+            .collect();
+        for (name, cutoff, minimum) in OTY_AWARD_COUNTS {
+            let count = places
+                .iter()
+                .filter(|(kind, place)| name.contains(kind) && *place <= cutoff)
+                .count() as i64;
+            let topic = format!("{OTY_AWARDS}:{name}:{cutoff}");
+            catalog.measure(&topic, person, count);
+            if count >= minimum {
+                catalog.add_lazy(
+                    &format!("{topic}:{minimum}"),
+                    || format!("Earned {minimum}+ top-{cutoff} {name} awards"),
+                    Some(OTY_AWARDS),
+                    person,
+                    0..count,
+                    None,
+                );
+            }
         }
     }
     for (person, ranks) in soty_ranks {
@@ -1317,15 +1437,10 @@ fn attendance_clues(catalog: &mut Catalog, person: &str, attended: &HashMap<i64,
     }
 }
 
-fn career_clues(
-    catalog: &mut Catalog,
-    schools: &HashMap<i64, String>,
-    person: &str,
-    career: &Career,
-) {
+fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: &Career) {
     for school in &career.schools {
         let full_key = format!("school:{school}");
-        let school_name = &schools[school];
+        let school_name = &history.schools[school];
         catalog.add_lazy(
             &full_key,
             || format!("Debated for {school_name}"),
@@ -1414,60 +1529,102 @@ fn career_clues(
             None,
         );
     }
-    let partner_keys = 0..career.placed_partners.len() as i64;
-    let partners: HashSet<_> = partner_keys.collect();
-    for (kind, count, records, min, max, label) in [
+    // Distinct partners only need counting.
+    let count = |people: usize| (0..people as i64).collect::<HashSet<_>>();
+    let placed_partners = count(career.placed_partners.len());
+    let winning_partners = count(career.winning_partners.len());
+    let partners = count(history.partners.get(person).map_or(0, HashMap::len));
+    let wins = career.wins.keys().copied().collect();
+    let top_speaks = career
+        .winning_speaker_tournaments
+        .iter()
+        .map(|id| id.div_euclid(2))
+        .collect();
+    // Numbers are spread out so that two clues of a kind ask for noticeably different careers.
+    for (kind, records, cutoffs, label) in [
         (
             "speaks_seasons",
-            career.speaker_seasons.len(),
             &career.speaker_seasons,
-            2,
-            4,
+            &[2, 3, 4][..],
             "Varsity speaker awards in {}+ seasons",
         ),
         (
             "varsity_seasons",
-            career.varsity_seasons.len(),
             &career.varsity_seasons,
-            2,
-            4,
+            &[2, 3, 4],
             "Varsity placements in {}+ seasons",
         ),
         (
             "placed_partners",
-            career.placed_partners.len(),
-            &partners,
-            3,
-            6,
+            &placed_partners,
+            &[3, 4, 5, 6],
             "Placed with {}+ different partners",
         ),
         (
             "partner_schools",
-            career.partner_schools.len(),
             &career.partner_schools,
-            2,
-            4,
+            &[2, 3, 4],
             "Placed with partners from {}+ schools",
         ),
         (
             "partnered_schools",
-            career.partnered_schools.len(),
             &career.partnered_schools,
-            3,
-            5,
+            &[3, 4, 5],
             "Partnered with debaters from {}+ different schools",
         ),
+        (
+            "partner_count",
+            &partners,
+            &[10, 15, 20],
+            "Partnered with {}+ different people",
+        ),
+        (
+            "winning_partners",
+            &winning_partners,
+            &[3, 4, 5],
+            "Won tournaments with {}+ different people",
+        ),
+        (
+            "winning_seasons",
+            &career.winning_seasons,
+            &[2, 3, 4],
+            "Won tournaments in {}+ different seasons",
+        ),
+        ("wins", &wins, &[3, 5, 10], "Won {}+ tournaments"),
+        (
+            "top_speaks",
+            &top_speaks,
+            &[2, 3, 5, 8],
+            "Won top speaker at {}+ tournaments",
+        ),
+        (
+            "lost_finals",
+            &career.lost_finals,
+            &[3, 5, 8],
+            "Lost in finals {}+ times",
+        ),
+        (
+            "novice_awards",
+            &career.novice_awards,
+            &[6, 8, 10],
+            "Earned {}+ novice speaker awards",
+        ),
+        (
+            "novice_breaks",
+            &career.novice_breaks,
+            &[4, 5, 6],
+            "Broke novice {}+ times",
+        ),
     ] {
-        catalog.measure(kind, person, count as i64);
+        catalog.measure(kind, person, records.len() as i64);
         // Track placements separately for near misses, but allow only one partner-school count.
         let topic = match kind {
             "partner_schools" => "partnered_schools",
             _ => kind,
         };
-        for cutoff in min..=max.min(count) {
-            let full_key = format!("{kind}:{cutoff}");
+        for cutoff in cutoffs.iter().filter(|cutoff| **cutoff <= records.len()) {
             catalog.add_lazy(
-                &full_key,
+                &format!("{kind}:{cutoff}"),
                 || label.replace("{}", &cutoff.to_string()),
                 Some(topic),
                 person,
@@ -1475,6 +1632,81 @@ fn career_clues(
                 None,
             );
         }
+    }
+}
+
+/// Clues about what did not happen need records that would have shown it.
+fn absence_clues(
+    catalog: &mut Catalog,
+    history: &History,
+    person: &str,
+    career: &Career,
+    date: NaiveDate,
+) {
+    let broke = |id: &i64| career.team_places.contains_key(id);
+    let without_break = career.varsity_awards.iter().filter(|(id, season)| {
+        !broke(id)
+            && recorded(history.breaks.get(&(**id, 1)), 4)
+            // A first-year may have broken novice instead.
+            && (career.first_season < **season || recorded(history.breaks.get(&(**id, 0)), 2))
+    });
+    let awarded =
+        |id: &i64| career.novice_awards.contains(id) || career.varsity_awards.contains_key(id);
+    let without_award = career.wins.iter().filter(|(id, division)| {
+        !awarded(id) && recorded(history.speakers.get(&(**id, **division)), 5)
+    });
+    let mut final_win = None;
+    if let Some(last) = career.last_attended {
+        let finish = career
+            .attended
+            .iter()
+            .filter(|(_, day)| **day == last)
+            .filter_map(|(id, _)| Some((*career.team_places.get(id)?, *id)))
+            .min();
+        // Of the debaters who won and then sat out a year, about 1 in 14 came back.
+        if last >= date.checked_sub_months(Months::new(12)).unwrap_or(date) {
+            catalog.measure(WON_FINAL, person, STILL_COMPETING);
+        } else if last >= NaiveDate::from_ymd_opt(FIRST_ROUNDS, 8, 1).unwrap_or(date) {
+            catalog.measure(
+                WON_FINAL,
+                person,
+                finish.map_or(UNPLACED, |(place, _)| -place),
+            );
+            final_win = finish.filter(|(place, _)| *place == 1).map(|(_, id)| id);
+        }
+    }
+    for (key, label, tournaments) in [
+        (
+            AWARD_WITHOUT_BREAK,
+            "Earned a varsity speaker award without breaking".to_owned(),
+            without_break.map(|(id, _)| *id).collect::<Vec<_>>(),
+        ),
+        (
+            WIN_WITHOUT_AWARD,
+            "Won a tournament without a speaker award".to_owned(),
+            without_award.map(|(id, _)| *id).collect(),
+        ),
+        (
+            WON_FINAL,
+            format!(
+                "Won their final tournament since {FIRST_ROUNDS}–{:02}",
+                (FIRST_ROUNDS + 1) % 100
+            ),
+            final_win.into_iter().collect(),
+        ),
+    ] {
+        if !tournaments.is_empty() {
+            catalog.add_lazy(key, || label, None, person, tournaments, None);
+        }
+    }
+    let progress = |every| if every { EVERY_TIME } else { UNRECORDED };
+    if !career.varsity_awards.is_empty() {
+        let every = career.varsity_awards.keys().all(broke);
+        catalog.measure(AWARD_WITHOUT_BREAK, person, progress(every));
+    }
+    if !career.wins.is_empty() {
+        let every = career.wins.keys().all(awarded);
+        catalog.measure(WIN_WITHOUT_AWARD, person, progress(every));
     }
 }
 
@@ -1529,9 +1761,17 @@ pub(super) async fn load(
         |tournament, gov, opp| {
             if let Some(&event_date) = tournament_dates.get(&tournament) {
                 for team in [gov, opp] {
-                    for id in history.teams.get(&team).into_iter().flatten() {
-                        if let Some(career) = history.careers.get_mut(&catalog.aliases[id]) {
-                            career.attended.insert(tournament, event_date);
+                    for (members, imported) in [
+                        (history.teams.get(&team), false),
+                        (history.imported_teams.get(&team), true),
+                    ] {
+                        for id in members.into_iter().flatten() {
+                            if let Some(career) = history.careers.get_mut(&catalog.aliases[id]) {
+                                career.last_attended = career.last_attended.max(Some(event_date));
+                                if !imported {
+                                    career.attended.insert(tournament, event_date);
+                                }
+                            }
                         }
                     }
                 }
@@ -1547,7 +1787,8 @@ pub(super) async fn load(
         .collect::<Result<HashSet<_>, sqlx::Error>>()?;
     let recent = date.checked_sub_months(Months::new(48)).unwrap_or(date);
     for (person, career) in &history.careers {
-        career_clues(&mut catalog, &history.schools, person, career);
+        career_clues(&mut catalog, &history, person, career);
+        absence_clues(&mut catalog, &history, person, career, date);
         attendance_clues(&mut catalog, person, &career.attended);
         let latest = career.latest_season.unwrap_or(end);
         let span = latest - career.first_season.unwrap_or(end);
@@ -1599,7 +1840,15 @@ pub(super) async fn load(
             | TOURNAMENT_WIN
             | RECENT_TOP_SPEAKER
             | NOVICE_SPEAKER
-            | TOP_SPEAKER_TEAM_ROUND => Some(false),
+            | TOP_SPEAKER_TEAM_ROUND
+            | "wins"
+            | "top_speaks"
+            | "lost_finals"
+            | "novice_awards"
+            | "novice_breaks"
+            | AWARD_WITHOUT_BREAK
+            | WIN_WITHOUT_AWARD
+            | WON_FINAL => Some(false),
             "both_divisions" => Some(true),
             _ => None,
         };

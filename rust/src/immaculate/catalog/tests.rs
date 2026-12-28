@@ -356,6 +356,441 @@ async fn partnered_schools_counts_every_partnership_not_just_placements() {
     assert_eq!(catalog.progress["partnered_schools"][hybrid], 3);
 }
 
+/// Debaters 1 to 9 with one-person profiles, except that 8 and 9 are the same person.
+/// `results` rows are tournament, team, division and place. Team N is debater N with partner N+20.
+async fn small_circuit(tournaments: &[(i64, &str)], sql: &str) -> sqlx::AnyPool {
+    sqlx::any::install_default_drivers();
+    let pool = sqlx::any::AnyPoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    crate::migrations::migrate(&pool).await.unwrap();
+    let mut setup = "INSERT INTO core_debateraliasgroup (id,label) VALUES (1,'Linked');".to_owned();
+    for id in (1..=9).chain(21..=29) {
+        let group = if id == 8 || id == 9 { "1" } else { "NULL" };
+        setup += &format!(
+            "INSERT INTO core_debater (id,first_name,last_name,status,alias_group_id,
+                dino_judge_contact_opt_in,dino_to_contact_opt_in,region,temporary,elo_manual_opt,synthetic)
+             VALUES ({id},'Debater','{id}',1,{group},FALSE,FALSE,'[]',FALSE,'',FALSE);"
+        );
+    }
+    for id in 1..=9 {
+        setup += &format!(
+            "INSERT INTO core_team (id,name,short_name,synthetic) VALUES ({id},'Team {id}','',FALSE);
+             INSERT INTO core_team_debaters (team_id,debater_id) VALUES ({id},{id}),({id},{});",
+            id + 20
+        );
+    }
+    for (id, date) in tournaments {
+        let day: NaiveDate = date.parse().unwrap();
+        let season = day.year() - i32::from(day.month() < 8);
+        setup += &format!(
+            "INSERT INTO core_tournament (id,name,short_name,manual_name,season,date,num_rounds,num_teams,
+                num_novice_teams,num_debaters,num_novice_debaters,qual,noty,soty,toty,qual_type,autoqual_bar,name_suffix,online_qual_points)
+             VALUES ({id},'Open {id}','','Open {id}','{season}','{date}',5,32,0,64,0,FALSE,FALSE,TRUE,TRUE,0,0,0,FALSE);"
+        );
+    }
+    sqlx::raw_sql(sqlx::AssertSqlSafe(setup + sql))
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool
+}
+
+fn placed(tournament: i64, division: i64, teams: &[i64]) -> String {
+    (1..)
+        .zip(teams)
+        .map(|(place, team)| {
+            format!(
+                "INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+                 VALUES ({team},{tournament},{division},{place},FALSE,TRUE);"
+            )
+        })
+        .collect()
+}
+
+fn spoke(tournament: i64, division: i64, debaters: &[i64]) -> String {
+    (1..)
+        .zip(debaters)
+        .map(|(place, debater)| {
+            format!(
+                "INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+                 VALUES ({tournament},{debater},{division},{place},FALSE,TRUE,FALSE);"
+            )
+        })
+        .collect()
+}
+
+fn people(catalog: &Catalog, key: &str) -> BTreeSet<String> {
+    catalog
+        .clues
+        .get(key)
+        .into_iter()
+        .flat_map(|clue| clue.people.iter().cloned())
+        .collect()
+}
+
+fn hint(catalog: &Catalog, key: &str, person: &str) -> Option<String> {
+    near_miss::explain(&catalog.progress, near_miss::threshold(key), person)
+}
+
+fn progress(keys: &[&str]) -> Vec<String> {
+    keys.iter()
+        .map(|key| near_miss::threshold(key).unwrap().0.to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn career_counts_accept_either_division_and_combine_linked_profiles() {
+    let tournaments: Vec<_> = (1..=6)
+        .zip([
+            "2022-10-01",
+            "2022-10-08",
+            "2023-10-07",
+            "2023-10-14",
+            "2024-10-05",
+            "2024-10-12",
+        ])
+        .collect();
+    // The linked person (8 and 9) wins five times, twice as a novice, over three seasons.
+    // Debater 1 loses four finals and wins once. Debater 2 breaks novice at all six.
+    let sql = [
+        placed(1, 0, &[8, 1, 2]),
+        placed(2, 0, &[9, 1, 2]),
+        placed(3, 1, &[8, 1]),
+        placed(4, 1, &[8, 1]),
+        placed(5, 1, &[9, 3]),
+        placed(6, 1, &[1, 8]),
+        placed(3, 0, &[6, 7, 2]),
+        placed(4, 0, &[6, 7, 2]),
+        placed(5, 0, &[7, 6, 2]),
+        placed(6, 0, &[7, 6, 2]),
+        // One tournament's novice and varsity awards count as one top speak.
+        spoke(1, 0, &[8, 2]),
+        spoke(1, 1, &[9]),
+        spoke(2, 0, &[2]),
+        spoke(3, 1, &[1]),
+        [3, 4, 5, 6].map(|id| spoke(id, 0, &[2])).concat(),
+        // Two more winning partners and an entry that did not place.
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (10,'Third','',FALSE),(11,'Fourth','',FALSE);
+         INSERT INTO core_team_debaters (team_id,debater_id) VALUES (10,8),(10,3),(11,9),(11,4);
+         UPDATE core_teamresult SET team_id=10 WHERE tournament_id=4 AND place=1;
+         INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+         VALUES (11,2,1,-1,FALSE,FALSE);"
+            .to_owned(),
+    ]
+    .concat();
+    let pool = small_circuit(&tournaments, &sql).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let hints = progress(&[
+        "wins:3",
+        "top_speaks:2",
+        "lost_finals:3",
+        "novice_awards:6",
+        "novice_breaks:5",
+        "partner_count:10",
+        "winning_partners:3",
+        "winning_seasons:3",
+    ]);
+    let catalog = load(&mut conn, "2026-10-16".parse().unwrap(), &hints)
+        .await
+        .unwrap();
+    let one = |person: &str| BTreeSet::from([person.to_owned()]);
+
+    assert_eq!(people(&catalog, "wins:3"), one("a1"));
+    assert_eq!(people(&catalog, "wins:5"), one("a1"));
+    assert!(!catalog.clues.contains_key("wins:10"));
+    assert_eq!(catalog.clues["wins:3"].display.label, "Won 3+ tournaments");
+    assert_eq!(catalog.clues["wins:5"].frequency("a1"), 5.0);
+    assert_eq!(catalog.clues["wins:5"].weighted_matches["a1"], 5.0);
+    assert_eq!(hint(&catalog, "wins:3", "d1").unwrap(), "Won 1 tournament");
+
+    assert_eq!(people(&catalog, "winning_seasons:3"), one("a1"));
+    assert_eq!(people(&catalog, "winning_partners:3"), one("a1"));
+    assert!(
+        catalog.clues["winning_partners:3"]
+            .weighted_matches
+            .is_empty()
+    );
+    assert_eq!(catalog.progress["partner_count"]["a1"], 4);
+    assert_eq!(
+        hint(&catalog, "partner_count:10", "a1").unwrap(),
+        "Had 4 different partners"
+    );
+
+    assert_eq!(
+        people(&catalog, "lost_finals:3"),
+        one("d1").union(&one("d21")).cloned().collect()
+    );
+    assert_eq!(
+        hint(&catalog, "lost_finals:3", "a1").unwrap(),
+        "Lost in finals 1 time"
+    );
+    assert_eq!(people(&catalog, "novice_awards:6"), one("d2"));
+    assert!(people(&catalog, "novice_breaks:6").contains("d2"));
+    assert_eq!(
+        hint(&catalog, "novice_breaks:5", "d1").unwrap(),
+        "Broke novice 2 times"
+    );
+
+    assert_eq!(people(&catalog, "top_speaks:3"), one("d2"));
+    assert_eq!(
+        hint(&catalog, "top_speaks:2", "a1").unwrap(),
+        "Won top speaker at 1 tournament"
+    );
+    let label = |key: &str| catalog.clues[key].display.label.as_str();
+    assert_eq!(label("top_speaks:3"), "Won top speaker at 3+ tournaments");
+    assert_eq!(label("lost_finals:3"), "Lost in finals 3+ times");
+    assert_eq!(label("novice_breaks:5"), "Broke novice 5+ times");
+    assert_eq!(label("novice_awards:6"), "Earned 6+ novice speaker awards");
+    assert_eq!(
+        label("winning_seasons:3"),
+        "Won tournaments in 3+ different seasons"
+    );
+    assert_eq!(
+        label("winning_partners:3"),
+        "Won tournaments with 3+ different people"
+    );
+}
+
+#[tokio::test]
+async fn season_awards_wait_for_the_season_to_end_and_count_every_toty_team() {
+    // SOTY rows are season, debater and place. TOTY rows are season, team and place.
+    let row = |table: &str, field: &str, (season, id, place): (i32, i64, i64)| {
+        format!(
+            "INSERT INTO {table} (season,{field},place,points,marker_one,marker_two,marker_three,
+                marker_four,marker_five,marker_six,tied) VALUES ('{season}',{id},{place},1,0,0,0,0,0,0,FALSE);"
+        )
+    };
+    let soty = [
+        (2023, 8, 4),
+        (2023, 9, 30), // Linked profiles share one rank a season.
+        (2024, 9, 10),
+        (2024, 1, 3),
+        (2026, 1, 1), // Still in progress on the board's date.
+        (2023, 2, 11),
+        (2024, 2, 20),
+    ];
+    let toty = [
+        (2023, 8, 6),
+        (2024, 1, 7),
+        (2024, 2, 12),
+        (2025, 2, 15),
+        (2025, 12, 18), // Debater 2 again, with a second partner.
+        (2026, 1, 1),
+    ];
+    let sql = [
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (12,'Second Team','',FALSE);
+         INSERT INTO core_team_debaters (team_id,debater_id) VALUES (12,2),(12,3);"
+            .to_owned(),
+        soty.map(|entry| row("core_soty", "debater_id", entry))
+            .concat(),
+        toty.map(|entry| row("core_toty", "team_id", entry))
+            .concat(),
+    ]
+    .concat();
+    let pool = small_circuit(&[], &sql).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let keys = [
+        "oty_awards:SOTY:10:2",
+        "oty_awards:SOTY:20:2",
+        "oty_awards:TOTY:20:3",
+        "oty_awards:SOTY or TOTY:10:3",
+        "oty_awards:SOTY or TOTY:20:5",
+    ];
+    let day = "2026-12-28".parse().unwrap();
+    let catalog = load(&mut conn, day, &progress(&keys)).await.unwrap();
+    let names = |key: &str| Vec::from_iter(people(&catalog, key));
+
+    assert_eq!(names(keys[0]), ["a1"]);
+    assert_eq!(names(keys[1]), ["a1", "d2"]);
+    assert_eq!(names(keys[2]), ["d2"]);
+    assert_eq!(names(keys[3]), ["a1"]);
+    assert_eq!(names(keys[4]), ["d2"]);
+    assert_eq!(catalog.clues[keys[4]].frequency("d2"), 5.0);
+    assert_eq!(
+        catalog.clues[keys[3]].display.label,
+        "Earned 3+ top-10 SOTY or TOTY awards"
+    );
+    assert_eq!(
+        hint(&catalog, keys[0], "d1").unwrap(),
+        "Earned 1 top-10 SOTY award"
+    );
+    assert_eq!(
+        hint(&catalog, keys[3], "d1").unwrap(),
+        "Earned 2 top-10 SOTY or TOTY awards"
+    );
+    // The clue about any one season still includes the season in progress.
+    assert!(people(&catalog, "SOTY:10").contains("d1"));
+}
+
+#[tokio::test]
+async fn awards_without_a_break_need_a_break_that_is_fully_on_file() {
+    let tournaments = [
+        (1, "2022-10-01"),
+        (2, "2023-10-07"),
+        (3, "2023-10-14"),
+        (4, "2023-10-21"),
+    ];
+    let sql = [
+        // A full varsity break with no novice break on file. Only debater 5 is in a first season.
+        "UPDATE core_debater SET first_season='2022' WHERE id=4;".to_owned(),
+        placed(2, 1, &[1, 2, 3, 6]),
+        spoke(2, 1, &[1, 4, 5]),
+        // The same, with the novice break on file.
+        placed(3, 1, &[1, 2, 3, 6]),
+        placed(3, 0, &[7, 8]),
+        spoke(3, 1, &[5, 7]),
+        // Third place is missing here, so nobody can be ruled out of the break.
+        placed(4, 1, &[1, 2, 3, 6]),
+        "UPDATE core_teamresult SET place=5 WHERE tournament_id=4 AND place=3;".to_owned(),
+        spoke(4, 1, &[8]),
+    ]
+    .concat();
+    let pool = small_circuit(&tournaments, &sql).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let day = "2026-12-28".parse().unwrap();
+    let hints = progress(&[AWARD_WITHOUT_BREAK]);
+    let catalog = load(&mut conn, day, &hints).await.unwrap();
+    let clue = &catalog.clues[AWARD_WITHOUT_BREAK];
+    assert_eq!(
+        people(&catalog, AWARD_WITHOUT_BREAK),
+        BTreeSet::from(["d4".to_owned(), "d5".to_owned()])
+    );
+    assert_eq!(
+        clue.display.label,
+        "Earned a varsity speaker award without breaking"
+    );
+    // Debater 5 counts for the tournament whose novice break is on file and not the other.
+    assert!(matches!(clue.occurrences["d5"], Occurrences::One(3)));
+    let hint = |person| hint(&catalog, AWARD_WITHOUT_BREAK, person);
+    assert_eq!(hint("d1").unwrap(), "Broke every time they earned one");
+    assert_eq!(hint("d7").unwrap(), "Broke every time they earned one");
+    assert_eq!(hint("a1").unwrap(), "Full results are not on file");
+    assert_eq!(hint("d2"), None, "they have no varsity award");
+
+    // One team member missing means the unknown partner could be anyone.
+    sqlx::query("DELETE FROM core_team_debaters WHERE debater_id=26")
+        .execute(&mut *conn)
+        .await
+        .unwrap();
+    let catalog = load(&mut conn, day, &[]).await.unwrap();
+    assert!(people(&catalog, AWARD_WITHOUT_BREAK).is_empty());
+}
+
+#[tokio::test]
+async fn wins_without_an_award_need_the_speaker_list_of_that_division() {
+    let tournaments: Vec<_> = (1..=5)
+        .zip([
+            "2023-10-07",
+            "2023-10-14",
+            "2023-10-21",
+            "2023-10-28",
+            "2023-11-04",
+        ])
+        .collect();
+    let sql = [
+        // Debater 1 wins varsity without an award. Their partner, 21, has one.
+        placed(1, 1, &[1]),
+        spoke(1, 1, &[21, 22, 23, 24, 25]),
+        // Debater 2 wins varsity with a novice award.
+        placed(2, 1, &[2]),
+        spoke(2, 1, &[21, 22, 23, 24, 25]),
+        spoke(2, 0, &[2]),
+        // Debater 3 wins novice where only the varsity list is on file.
+        placed(3, 0, &[3]),
+        spoke(3, 1, &[21, 22, 24, 25, 26]),
+        // Debater 4 wins where the list stops after four names.
+        placed(4, 1, &[4]),
+        spoke(4, 1, &[21, 22, 23, 25]),
+        // Debater 5 has an award that is hidden from their profile. It is still an award.
+        placed(5, 1, &[5]),
+        spoke(5, 1, &[5, 21, 22, 23, 24]),
+        "UPDATE core_speakerresult SET hidden_from_profile=TRUE WHERE debater_id=5 AND tournament_id=5;"
+            .to_owned(),
+    ]
+    .concat();
+    let pool = small_circuit(&tournaments, &sql).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let catalog = load(
+        &mut conn,
+        "2026-12-28".parse().unwrap(),
+        &progress(&[WIN_WITHOUT_AWARD]),
+    )
+    .await
+    .unwrap();
+    // The partners of 2 and 5 won without one too.
+    let expected = ["d1", "d25"].map(str::to_owned);
+    assert_eq!(
+        people(&catalog, WIN_WITHOUT_AWARD),
+        BTreeSet::from(expected)
+    );
+    assert_eq!(
+        catalog.clues[WIN_WITHOUT_AWARD].display.label,
+        "Won a tournament without a speaker award"
+    );
+    let hint = |person| hint(&catalog, WIN_WITHOUT_AWARD, person);
+    assert_eq!(hint("d2").unwrap(), "Earned a speaker award at every win");
+    assert_eq!(hint("d3").unwrap(), "Full results are not on file");
+    assert_eq!(hint("d6"), None, "they have not won");
+}
+
+#[tokio::test]
+async fn a_final_tournament_is_the_last_one_attended_and_a_year_old() {
+    let tournaments = [
+        (1, "2016-10-01"),
+        (2, "2022-10-01"),
+        (3, "2022-10-08"),
+        (4, "2025-12-28"),
+    ];
+    let sql = [
+        placed(1, 1, &[1]),
+        placed(2, 1, &[2, 3]),
+        placed(2, 0, &[5, 6]),
+        placed(4, 1, &[4]),
+        // An imported team shows that debater 5 competed again. Debater 6 did so with a real team.
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (31,'Import','',TRUE),(32,'Import 2','',TRUE);
+         INSERT INTO core_team_debaters (team_id,debater_id) VALUES (31,5),(32,29);
+         INSERT INTO core_round (tournament_id,gov_id,opp_id,round_number,victor,import_key,import_origin,metadata,round_label,stage)
+         VALUES (3,31,32,1,1,'','','{}','P1','prelim'),(3,6,32,2,1,'','','{}','P2','prelim');"
+            .to_owned(),
+    ]
+    .concat();
+    let pool = small_circuit(&tournaments, &sql).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let hints = progress(&[WON_FINAL]);
+    let day: NaiveDate = "2026-12-28".parse().unwrap();
+    let catalog = load(&mut conn, day, &hints).await.unwrap();
+    assert_eq!(
+        people(&catalog, WON_FINAL),
+        BTreeSet::from(["d2", "d22", "d25"].map(str::to_owned))
+    );
+    assert_eq!(
+        catalog.clues[WON_FINAL].display.label,
+        "Won their final tournament since 2017–18"
+    );
+    let explain = |person| hint(&catalog, WON_FINAL, person);
+    assert_eq!(
+        explain("d3").unwrap(),
+        "Finish at their final tournament: 2nd"
+    );
+    assert_eq!(explain("d4").unwrap(), "Competed in the last 12 months");
+    assert_eq!(
+        explain("d5").unwrap(),
+        "Did not place at their final tournament"
+    );
+    assert_eq!(explain("d1"), None, "attendance was not on file yet");
+    // Imported rounds decide this clue alone. They add no attendance or partners.
+    assert_eq!(catalog.rarity["d5"].attendance.unwrap().tournaments, 1);
+    assert_eq!(catalog.rarity["d6"].attendance.unwrap().tournaments, 2);
+
+    let next_day = load(&mut conn, day + chrono::Days::new(1), &[])
+        .await
+        .unwrap();
+    assert!(people(&next_day, WON_FINAL).contains("d4"));
+}
+
 #[test]
 fn field_size_and_nationals_weight_the_same_tournament_count() {
     assert_eq!(tournament_weight(32, 0), 1.0);
@@ -534,7 +969,7 @@ fn latest_season_clues_share_a_topic_for_the_same_year_but_keep_their_own_answer
             latest_affiliated: Some(2022),
             ..Career::default()
         };
-        career_clues(&mut catalog, &HashMap::new(), person, &career);
+        career_clues(&mut catalog, &History::default(), person, &career);
     }
 
     let latest = &catalog.clues["latest:2022"];
