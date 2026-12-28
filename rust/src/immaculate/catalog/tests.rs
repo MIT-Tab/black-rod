@@ -83,6 +83,10 @@ async fn linked_careers_keep_private_awards_and_count_distinct_qualifying_events
     assert_eq!(people("SOTY:10"), HashSet::from(["a1"]));
     assert_eq!(people("both_divisions"), HashSet::from(["a1"]));
     assert_eq!(catalog.clues["both_divisions"].frequency("a1"), 2.0);
+    assert_eq!(catalog.clues["both_divisions"].minimum_matches, 2);
+    assert_eq!(catalog.clues["host:1:1"].minimum_matches, 1);
+    assert_eq!(catalog.clues["placed_hosts:3"].minimum_matches, 1);
+    assert_eq!(catalog.clues["attendance_semester:3"].minimum_matches, 1);
     assert_eq!(people("placed_hosts:3"), HashSet::from(["a1"]));
     assert_eq!(people("matching_initials"), HashSet::from(["a1"]));
     assert_eq!(people("first_initial:E"), HashSet::from(["a1"]));
@@ -504,6 +508,24 @@ async fn career_counts_accept_either_division_and_combine_linked_profiles() {
     assert_eq!(catalog.clues["wins:3"].display.label, "Won 3+ tournaments");
     assert_eq!(catalog.clues["wins:5"].frequency("a1"), 5.0);
     assert_eq!(catalog.clues["wins:5"].weighted_matches["a1"], 5.0);
+    assert_eq!(catalog.clues["wins:3"].minimum_matches, 3);
+    assert_eq!(catalog.clues["wins:5"].minimum_matches, 5);
+    assert_eq!(catalog.clues["winning_seasons:3"].minimum_matches, 3);
+    assert_eq!(catalog.clues["winning_partners:3"].minimum_matches, 3);
+    assert_eq!(catalog.clues["top_speaks:3"].minimum_matches, 3);
+    assert_eq!(catalog.clues["lost_finals:3"].minimum_matches, 3);
+    assert_eq!(catalog.clues["novice_awards:6"].minimum_matches, 6);
+    assert_eq!(catalog.clues["novice_breaks:5"].minimum_matches, 5);
+    for (key, clue) in &catalog.clues {
+        for person in &clue.people {
+            assert!(
+                clue.frequency(person) >= clue.minimum_matches as f64,
+                "{key} for {person}: {} < {}",
+                clue.frequency(person),
+                clue.minimum_matches
+            );
+        }
+    }
     assert_eq!(hint(&catalog, "wins:3", "d1").unwrap(), "Won 1 tournament");
 
     assert_eq!(people(&catalog, "winning_seasons:3"), one("a1"));

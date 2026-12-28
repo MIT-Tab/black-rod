@@ -122,18 +122,32 @@ function renderScoreExplanation(answer) {
       attendanceDetail,
     ],
     ...frequencies.map(
-      ({ matches, discount, weighted_matches: weighted }, index) => {
-        const count = `${matches} qualifying ${matches === 1 ? "match" : "matches"}`;
-        const detail =
+      (
+        {
+          matches,
+          discount,
+          minimum_matches: minimumMatches,
+          weighted_matches: weighted,
+        },
+        index,
+      ) => {
+        const parts = [
+          `${matches} qualifying ${matches === 1 ? "match" : "matches"}`,
+        ];
+        if (
           weighted != null &&
           scoreNumber.format(weighted) !== scoreNumber.format(matches)
-            ? `${count} · ${scoreNumber.format(weighted)} weighted`
-            : count;
+        ) {
+          parts.push(`${scoreNumber.format(weighted)} weighted`);
+        }
+        if (minimumMatches != null && minimumMatches > 1) {
+          parts.push(`${minimumMatches} required`);
+        }
         return [
           index === 0 ? "Row clue" : "Column clue",
-          -discount,
+          discount ? -discount : 0,
           true,
-          detail,
+          parts.join(" · "),
         ];
       },
     ),

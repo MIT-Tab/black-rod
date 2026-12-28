@@ -479,6 +479,95 @@ fn qualifying_tournament_weights_change_the_discount_without_changing_match_coun
 }
 
 #[test]
+fn threshold_clues_discount_matches_above_their_minimum_requirement() {
+    let mut catalog = Catalog::default();
+    for (person, partners) in [("exact", 15_i64), ("extra", 25_i64)] {
+        catalog
+            .rarity
+            .insert(person.into(), CareerRarity::with_base(50.0));
+        catalog.plain(
+            "partner_count:15".into(),
+            "Partnered with 15+ different people".into(),
+            Some("partner_count"),
+            person,
+            0..partners,
+        );
+        catalog.plain("column".into(), "Column".into(), None, person, []);
+    }
+    catalog
+        .clues
+        .get_mut("partner_count:15")
+        .unwrap()
+        .minimum_matches = 15;
+
+    let scores = answer_explanations(
+        &catalog,
+        &catalog.clues["partner_count:15"],
+        &catalog.clues["column"],
+    );
+    let exact = scores["exact"].frequencies[0];
+    let extra = scores["extra"].frequencies[0];
+    assert_eq!(exact.matches, 15);
+    assert_eq!(exact.minimum_matches, Some(15));
+    assert_eq!(exact.discount, 0.0);
+    assert_eq!(extra.matches, 25);
+    assert_eq!(extra.minimum_matches, Some(15));
+    assert!((extra.discount - 2.0 * (25.0_f64 / 15.0).log2()).abs() < 1e-12);
+    assert!(scores["exact"].score() > scores["extra"].score());
+
+    // Weighted threshold clues also scale against the minimum without giving a bonus below it.
+    let mut weighted = Catalog::default();
+    for (person, weight) in [("small", 3.75), ("average", 5.0), ("large", 10.0)] {
+        weighted.plain("wins:5".into(), "Won 5+ tournaments".into(), None, person, 0..5);
+        weighted
+            .clues
+            .get_mut("wins:5")
+            .unwrap()
+            .weighted_matches
+            .insert(person.into(), weight);
+    }
+    weighted.clues.get_mut("wins:5").unwrap().minimum_matches = 5;
+    let wins = &weighted.clues["wins:5"];
+    assert_eq!(clue_frequency(wins, "small").discount, 0.0);
+    assert_eq!(clue_frequency(wins, "average").discount, 0.0);
+    assert_eq!(clue_frequency(wins, "large").discount, 2.0);
+
+    // Board generation uses the same normalized discount so exact-threshold answers stay eligible.
+    let date = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
+    let mut board_catalog = self::catalog(CLUES, 15, 10, [20.5, 16.0]);
+    for person in board_catalog.clues["host:1:8"]
+        .people
+        .iter()
+        .cloned()
+        .collect::<Vec<_>>()
+    {
+        board_catalog.plain("host:1:8".into(), "host:1:8".into(), None, &person, 0..15);
+    }
+    board_catalog
+        .clues
+        .get_mut("host:1:8")
+        .unwrap()
+        .minimum_matches = 15;
+    assert!(build(date, board_catalog, &[], None).is_some());
+
+    // Legacy serialized ScoreExplanation without minimum_matches still deserializes cleanly.
+    let legacy = serde_json::json!({
+        "career": CareerRarity::with_base(50.0),
+        "frequencies": [
+            {"matches": 1, "discount": 0.0},
+            {"matches": 1, "discount": 0.0}
+        ],
+        "raw": 50.0,
+        "curved": 65.0,
+        "floor": 1.0,
+        "cap": 99
+    });
+    let parsed: ScoreExplanation = serde_json::from_value(legacy).unwrap();
+    assert_eq!(parsed.frequencies[0].minimum_matches, None);
+    assert_eq!(parsed.score(), 65);
+}
+
+#[test]
 fn matches_the_reference_calendar_shuffle_and_practice_random_stream() {
     let mut rng = PythonRandom::string("black-rod-immaculate-grid:2025-11-06");
     let mut values: Vec<_> = (0..12).collect();
