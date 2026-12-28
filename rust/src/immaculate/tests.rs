@@ -541,6 +541,27 @@ async fn giving_up_uses_a_frozen_lowest_score_without_adding_a_guess_or_penalty(
             .unwrap()
             .is_err()
     );
+
+    // Giving up on the whole board repeats a person only when nobody else is left.
+    let board = Board {
+        answers: vec![board.answers[0].clone(); CELLS],
+        ..board
+    };
+    let [mut used] = guesses;
+    (used.cell, used.score) = (1, Some(20));
+    let mut guesses = vec![used];
+    let stale = add_guesses(&pool, &board, &mut guesses, None, None, 0).await;
+    assert!(stale.unwrap().is_some());
+    assert_eq!(guesses.len(), 1);
+    let issue = add_guesses(&pool, &board, &mut guesses, None, None, 1).await;
+    assert_eq!(issue.unwrap(), None);
+    let names: Vec<_> = solved(&guesses)
+        .into_values()
+        .map(|guess| guess.name.as_str())
+        .collect();
+    assert_eq!(names[..2], ["Rare Answer", "Common Answer"]);
+    assert_eq!(names[2..], ["Common Answer"; CELLS - 2]);
+    assert_eq!(breakdown(&guesses).score, 20);
 }
 
 #[tokio::test]

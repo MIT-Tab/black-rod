@@ -518,7 +518,13 @@ fn threshold_clues_discount_matches_above_their_minimum_requirement() {
     // Weighted threshold clues also scale against the minimum without giving a bonus below it.
     let mut weighted = Catalog::default();
     for (person, weight) in [("small", 3.75), ("average", 5.0), ("large", 10.0)] {
-        weighted.plain("wins:5".into(), "Won 5+ tournaments".into(), None, person, 0..5);
+        weighted.plain(
+            "wins:5".into(),
+            "Won 5+ tournaments".into(),
+            None,
+            person,
+            0..5,
+        );
         weighted
             .clues
             .get_mut("wins:5")

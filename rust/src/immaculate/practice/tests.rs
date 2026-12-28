@@ -1,4 +1,5 @@
 use super::*;
+use crate::immaculate::CELLS;
 use axum::{body::Body, http::header};
 use sqlx::any::{AnyPoolOptions, install_default_drivers};
 
@@ -238,9 +239,15 @@ async fn exercise_practice_completion(give_up: bool) {
         } else {
             format!("debater={}", cell + 1)
         };
+        // Give up on one square and then on the whole board. Later repeats change nothing.
+        let square = if give_up && cell > 0 {
+            "all".to_owned()
+        } else {
+            cell.to_string()
+        };
         let mut request = Request::post("/immaculate-grid/infinite/guess/")
             .body(Body::from(format!(
-                "csrfmiddlewaretoken={csrf}&day={date}&board={id}&cell={cell}&attempts={cell}&{action}"
+                "csrfmiddlewaretoken={csrf}&day={date}&board={id}&cell={square}&attempts={cell}&{action}"
             )))
             .unwrap();
         *request.headers_mut() = headers.clone();
