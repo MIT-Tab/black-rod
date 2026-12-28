@@ -343,12 +343,14 @@ function initImmaculateGrid() {
   initAnswerReview(grid, missNames);
   const giveUp = grid.querySelector("#immaculate-give-up");
   giveUp?.addEventListener("submit", (event) => {
-    if (
-      !window.confirm("Give up this square and reveal an answer for 0 points?")
-    ) {
-      event.preventDefault();
-    }
+    const question =
+      event.submitter?.value === "all"
+        ? "Give up on the whole board? Each open square reveals an answer for 0 points. You keep your current score."
+        : "Give up this square and reveal an answer for 0 points?";
+    if (!window.confirm(question)) event.preventDefault();
   });
+  // Enabled last so the whole board can never be given up without the question above.
+  grid.querySelector("[data-give-up-board]")?.removeAttribute("disabled");
 
   const modal = grid.querySelector("#immaculate-guess");
   if (!modal) return;

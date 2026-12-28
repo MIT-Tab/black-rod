@@ -38,7 +38,7 @@ impl Board {
         &self,
         app: &Router,
         player: &Browser,
-        cell: usize,
+        cell: impl ToString,
         attempts: usize,
         person: Option<i64>,
     ) {
@@ -117,9 +117,7 @@ pub(super) async fn exercise_postgres_saved_daily_preview(pool: &AnyPool) {
     assert!(solved.contains("1/9 solved · 24 points"));
     let personal = "/immaculate-grid/leaderboard/me/";
     assert_eq!(browser.get(&app, personal).await.0, StatusCode::NOT_FOUND);
-    for cell in 1..9 {
-        board.guess(&app, &browser, cell, cell, None).await;
-    }
+    board.guess(&app, &browser, "all", 1, None).await;
     let (status, _, own) = browser.get(&app, personal).await;
     assert_eq!(status, StatusCode::OK);
     assert!(own.contains("8 given up"));
@@ -628,6 +626,11 @@ async fn daily_personal_best_distinguishes_first_finish_ties_and_improvements() 
     let first = browser.get(&app, GRID).await.2;
     assert_eq!(score(&first).as_deref(), Some("-5"));
     assert!(!first.contains("personal best"));
+    // Matching an earlier board without solving a square is not a personal best.
+    save(previous, 0, 0).await;
+    let unsolved = browser.get(&app, GRID).await.2;
+    assert!(unsolved.contains("Grid complete."));
+    assert!(!unsolved.contains("personal best"));
 
     save(previous, 40, 40).await;
     let lower = browser.get(&app, GRID).await.2;
@@ -1043,8 +1046,14 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
     let player_path = format!("{GRID}leaderboard/{player}/");
     let (status, _, initial) = browser.get(&app, GRID).await;
     assert_eq!(status, StatusCode::OK);
-    let give_up = Selector::parse(r#"[form="immaculate-give-up"]"#).unwrap();
-    assert_eq!(Html::parse_document(&initial).select(&give_up).count(), 9);
+    let give_up = Selector::parse(r#"[form="immaculate-give-up"]:not([value="all"])"#).unwrap();
+    // The page script enables this button once its confirmation is ready.
+    let give_up_board =
+        Selector::parse(r#"[form="immaculate-give-up"][name="cell"][value="all"][disabled]"#)
+            .unwrap();
+    let initial = Html::parse_document(&initial);
+    assert_eq!(initial.select(&give_up).count(), 9);
+    assert_eq!(initial.select(&give_up_board).count(), 1);
     assert_eq!(
         browser.get(&app, &answers_path).await.0,
         StatusCode::FORBIDDEN
@@ -1107,16 +1116,29 @@ async fn daily_grid_scoring_review_and_leaderboard_follow_each_players_progress(
     let (status, _, page) = browser.get(&app, GRID).await;
     assert_eq!(status, StatusCode::OK);
     assert!(page.contains("Given up · 0 pts"));
-    assert_eq!(Html::parse_document(&page).select(&give_up).count(), 7);
-    for cell in 2..9 {
-        board.guess(&app, &browser, cell, cell + 1, None).await;
-    }
+    let page = Html::parse_document(&page);
+    assert_eq!(page.select(&give_up).count(), 7);
+    assert_eq!(page.select(&give_up_board).count(), 1);
+    // An outdated page and a form that names a debater leave the open squares alone.
+    board.guess(&app, &browser, "all", 2, None).await;
+    board.guess(&app, &browser, "all", 3, Some(low)).await;
+    assert_eq!(board.moves(&pool, player).await, after_give_up);
+    board.guess(&app, &browser, "all", 3, None).await;
     let moves = board.moves(&pool, player).await;
+    assert_eq!(moves[..3], after_give_up);
     assert_eq!(moves.len(), 10);
-    assert!(moves[2..].iter().all(|guess| guess["score"] == 0));
+    for (cell, revealed) in (2..9).zip(&moves[3..]) {
+        assert_eq!(revealed["cell"], cell);
+        assert_eq!(revealed["name"], format!("Backup Entry{cell}"));
+        assert_eq!(revealed["score"], 0);
+    }
+    board.guess(&app, &browser, "all", 10, None).await;
+    assert_eq!(board.moves(&pool, player).await, moves);
     let completed = browser.get(&app, GRID).await;
     assert_eq!(completed.0, StatusCode::OK);
     let completed_page = Html::parse_document(&completed.2);
+    assert_eq!(completed_page.select(&give_up).count(), 0);
+    assert_eq!(completed_page.select(&give_up_board).count(), 0);
     let share = completed_page
         .select(&share_text)
         .next()

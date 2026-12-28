@@ -24,8 +24,8 @@ use crate::{
 };
 
 use super::{
-    Board, CELLS, Guess, catalog, clues_visible, game_day, generate, history::PersonalBests,
-    pick_guess, redirect_with_message, render, scoring, submitted_debater, uncached,
+    Board, Guess, add_guesses, catalog, clues_visible, game_day, generate, history::PersonalBests,
+    redirect_with_message, render, scoring, submitted_move, uncached,
 };
 
 const SESSION_KEY: &str = "immaculate_grid_practice";
@@ -369,18 +369,17 @@ pub(crate) async fn guess(State(state): State<AppState>, request: Request) -> Re
             origin.starts_with("https://"),
         )
     };
-    let (Ok(day), Ok(board_id), Ok(cell), Ok(attempts), Ok(debater)) = (
+    let (Ok(day), Ok(board_id), Ok(attempts), Some((cell, debater))) = (
         field("day").parse(),
         field("board").parse::<u128>(),
-        field("cell").parse::<usize>(),
         field("attempts").parse::<usize>(),
-        submitted_debater(field("give_up"), field("debater")),
+        submitted_move(field("give_up"), field("cell"), field("debater")),
     ) else {
         return redirect(Some(
             "Choose a square and select a debater from the search results.",
         ));
     };
-    if cell >= CELLS || board_id == 0 {
+    if board_id == 0 {
         return redirect(Some(
             "Choose a square and select a debater from the search results.",
         ));
@@ -401,18 +400,18 @@ pub(crate) async fn guess(State(state): State<AppState>, request: Request) -> Re
     {
         return redirect(Some(changed));
     }
-    match pick_guess(
+    match add_guesses(
         &state.pool,
         &current.board,
-        &current.guesses,
+        &mut current.guesses,
         debater,
         cell,
         attempts,
     )
     .await
     {
-        Ok(Ok(guess)) => current.guesses.push(guess),
-        Ok(Err(issue)) => return redirect(Some(issue)),
+        Ok(None) => {}
+        Ok(issue) => return redirect(issue),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
     let Ok(value) = serde_json::value::to_raw_value(&current) else {

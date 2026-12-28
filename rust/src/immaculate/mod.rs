@@ -971,6 +971,28 @@ pub(crate) async fn search(
     uncached(Json(json!({"results":results})).into_response())
 }
 
+/// Gives up on a square by revealing its lowest-scoring answer. People in `shown` come last.
+async fn give_up(
+    pool: &AnyPool,
+    board: &Board,
+    cell: usize,
+    shown: &HashSet<String>,
+) -> Result<Result<Guess, &'static str>, ApiError> {
+    let choice = answer_profiles(pool, board, cell)
+        .await?
+        .into_iter()
+        .min_by_key(|profile| (shown.contains(&profile.person), profile.score, profile.id));
+    Ok(choice
+        .map(|profile| Guess {
+            cell,
+            person: profile.person,
+            debater_id: Some(profile.id),
+            name: profile.name,
+            score: Some(0),
+        })
+        .ok_or("There is no available answer to reveal for that square."))
+}
+
 async fn pick_guess(
     pool: &AnyPool,
     board: &Board,
@@ -985,19 +1007,7 @@ async fn pick_guess(
         {
             return Ok(Err(issue));
         }
-        let choice = answer_profiles(pool, board, cell)
-            .await?
-            .into_iter()
-            .min_by_key(|profile| (profile.score, profile.id));
-        return Ok(choice
-            .map(|profile| Guess {
-                cell,
-                person: profile.person,
-                debater_id: Some(profile.id),
-                name: profile.name,
-                score: Some(0),
-            })
-            .ok_or("There is no available answer to reveal for that square."));
+        return give_up(pool, board, cell, &HashSet::new()).await;
     };
     let candidate = sqlx::query(AssertSqlSafe(format!("{PERSON} AND d.id = $1")))
         .bind(debater)
@@ -1042,12 +1052,59 @@ async fn pick_guess(
     }))
 }
 
-fn submitted_debater(give_up: &str, debater: &str) -> Result<Option<i64>, std::num::ParseIntError> {
-    if give_up == "1" {
-        Ok(None)
-    } else {
-        debater.parse().map(Some)
+/// Adds the submitted guess, or gives up on every open square when `cell` is `None`.
+/// If a move is refused, this returns the reason and the caller must not save `guesses`.
+async fn add_guesses(
+    pool: &AnyPool,
+    board: &Board,
+    guesses: &mut Vec<Guess>,
+    debater: Option<i64>,
+    cell: Option<usize>,
+    attempts: usize,
+) -> Result<Option<&'static str>, ApiError> {
+    if let Some(cell) = cell {
+        let guess = pick_guess(pool, board, guesses, debater, cell, attempts).await?;
+        return Ok(guess.map(|guess| guesses.push(guess)).err());
     }
+    if guesses.len() != attempts {
+        return Ok(Some("Your grid was updated. Choose a square to continue."));
+    }
+    let solved = scoring::solved(guesses);
+    let open: Vec<_> = (0..CELLS)
+        .filter(|cell| !solved.contains_key(cell))
+        .collect();
+    // One person is often the lowest-scoring answer to several squares.
+    let mut shown: HashSet<_> = solved.values().map(|guess| guess.person.clone()).collect();
+    for cell in open {
+        match give_up(pool, board, cell, &shown).await? {
+            Ok(guess) => {
+                shown.insert(guess.person.clone());
+                guesses.push(guess);
+            }
+            Err(issue) => return Ok(Some(issue)),
+        }
+    }
+    Ok(None)
+}
+
+/// Reads the square and debater from a form. The debater is `None` when giving up, and the square
+/// is `None` when giving up on the whole board.
+fn submitted_move(
+    give_up: &str,
+    cell: &str,
+    debater: &str,
+) -> Option<(Option<usize>, Option<i64>)> {
+    let give_up = give_up == "1";
+    let cell = match cell {
+        "all" if give_up => None,
+        cell => Some(cell.parse().ok().filter(|cell| *cell < CELLS)?),
+    };
+    let debater = if give_up {
+        None
+    } else {
+        Some(debater.parse().ok()?)
+    };
+    Some((cell, debater))
 }
 
 async fn write_guess(
@@ -1141,18 +1198,17 @@ pub(crate) async fn guess(State(state): State<AppState>, request: Request) -> Re
         )
     };
     let day = game_day();
-    let (Ok(input_day), Ok(id), Ok(cell), Ok(attempts), Ok(debater)) = (
+    let (Ok(input_day), Ok(id), Ok(attempts), Some((cell, debater))) = (
         field("day").parse::<NaiveDate>(),
         field("board").parse::<u128>(),
-        field("cell").parse::<usize>(),
         field("attempts").parse::<usize>(),
-        submitted_debater(field("give_up"), field("debater")),
+        submitted_move(field("give_up"), field("cell"), field("debater")),
     ) else {
         return redirect(Some(
             "Choose a square and select a debater from the search results.",
         ));
     };
-    if cell >= CELLS || id == 0 {
+    if id == 0 {
         return redirect(Some(
             "Choose a square and select a debater from the search results.",
         ));
@@ -1185,9 +1241,9 @@ pub(crate) async fn guess(State(state): State<AppState>, request: Request) -> Re
         Ok(play) => play.unwrap_or_default(),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     };
-    match pick_guess(&state.pool, &board, &guesses, debater, cell, attempts).await {
-        Ok(Ok(guess)) => guesses.push(guess),
-        Ok(Err(issue)) => return redirect(Some(issue)),
+    match add_guesses(&state.pool, &board, &mut guesses, debater, cell, attempts).await {
+        Ok(None) => {}
+        Ok(issue) => return redirect(issue),
         Err(_) => return StatusCode::INTERNAL_SERVER_ERROR.into_response(),
     }
     if day != game_day() {
