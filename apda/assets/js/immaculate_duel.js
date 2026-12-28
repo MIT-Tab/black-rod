@@ -55,11 +55,17 @@ export function updateDuelKey(grid) {
 }
 
 function updateSquares(grid, squares) {
-  squares.forEach(({ points, penalty, name }, index) => {
+  squares.forEach(({ points, penalty, name, tier }, index) => {
     const cell = grid.querySelector(`[data-duel-square="${index}"]`);
     if (!cell) return;
-    const pick = cell.querySelector("[data-duel-pick]");
-    if (pick) pick.textContent = name || "";
+    const square = cell.querySelector(".immaculate-square");
+    if (square.classList.contains("duel-live-square")) {
+      square.classList.toggle("duel-scored", points != null);
+    } else if (name) {
+      square.querySelector("[data-duel-pick]").textContent = name;
+      square.classList.remove("immaculate-open");
+      square.classList.add("immaculate-correct", `immaculate-rarity-${tier}`);
+    }
     const score = cell.querySelector("[data-duel-points]");
     const blank = penalty ? "" : "—";
     score.textContent = points == null ? blank : `+${points}`;
@@ -149,8 +155,12 @@ function watchRoom(grid) {
         updateSquares(grid, state.opponent.squares);
         seen = state.other_moves;
       }
-      const locked = grid.querySelector("[data-opponent-locked]");
-      if (locked) locked.hidden = !state.opponent.locked;
+      put(
+        "[data-opponent-status]",
+        state.opponent.locked && state.phase !== "finished"
+          ? "· Locked"
+          : "solved",
+      );
     } catch {
       error.textContent = "Reconnecting… The round clock keeps running.";
       error.hidden = false;

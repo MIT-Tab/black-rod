@@ -11,6 +11,46 @@ use crate::support::{self, Browser};
 
 const LOBBY: &str = "/immaculate-grid/infinite/1v1/";
 
+fn assert_duel_boards(page: &str, can_review: bool) {
+    let html = Html::parse_document(page);
+    let selector = |css| Selector::parse(css).unwrap();
+    let boards: Vec<_> = html.select(&selector("table.immaculate-board")).collect();
+    assert_eq!(boards.len(), 2);
+    let (mine, theirs) = (boards[0], boards[1]);
+    let clues = |board: scraper::ElementRef<'_>| {
+        board
+            .select(&selector("th[scope]"))
+            .map(|th| th.text().collect::<String>())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(clues(mine).len(), 6);
+    assert_eq!(clues(mine), clues(theirs));
+    for board in boards {
+        assert_eq!(board.select(&selector("tbody > tr")).count(), 3);
+        assert_eq!(board.select(&selector("td .immaculate-square")).count(), 9);
+    }
+    assert!(
+        mine.select(&selector("[data-duel-square]"))
+            .next()
+            .is_none()
+    );
+    let squares: Vec<_> = theirs
+        .select(&selector("td[data-duel-square]"))
+        .map(|td| td.attr("data-duel-square").unwrap())
+        .collect();
+    assert_eq!(squares, ["0", "1", "2", "3", "4", "5", "6", "7", "8"]);
+    assert_eq!(theirs.select(&selector("[data-duel-points]")).count(), 9);
+    assert_eq!(theirs.select(&selector("[data-duel-penalty]")).count(), 9);
+    let review_count = if can_review { 9 } else { 0 };
+    assert_eq!(theirs.select(&selector("button")).count(), review_count);
+    assert_eq!(
+        theirs
+            .select(&selector("[data-review-cell] [data-duel-pick]"))
+            .count(),
+        review_count
+    );
+}
+
 async fn snapshot(app: &Router, url: &str, browser: &Browser) -> Value {
     let (status, headers, body) = browser.get(app, &format!("{url}?state=1")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -178,7 +218,7 @@ pub(super) async fn exercise(pool: &AnyPool) {
                 .all(|s| s == &json!({"points":null,"penalty":0}))
         );
         let their_page = b.get(&app, url).await.2;
-        assert_eq!(their_page.matches("data-duel-square=").count(), 9);
+        assert_duel_boards(&their_page, false);
         assert!(!their_page.contains("DuelAnswer") && !their_page.contains("data-answer-key"));
         let unchanged = b.get(&app, &format!("{url}?state=1&seen=1")).await.2;
         assert!(!unchanged.contains("squares"));
@@ -237,9 +277,11 @@ pub(super) async fn exercise(pool: &AnyPool) {
                 assert_eq!(a.get(&app, &review).await.0, StatusCode::OK);
                 assert_eq!(b.get(&app, &review).await.0, StatusCode::NOT_FOUND);
                 let locked = a.get(&app, url).await.2;
+                assert_duel_boards(&locked, true);
                 assert!(locked.contains("data-answer-key") && locked.contains("data-duel-key"));
                 assert!(!locked.contains("data-cell="));
                 let active = b.get(&app, url).await.2;
+                assert_duel_boards(&active, false);
                 assert!(!active.contains("DuelAnswer") && !active.contains("data-answer-key"));
                 let forged = b
                     .get(&app, &format!("{url}?state=1&reveal=1&locked=1"))
@@ -261,9 +303,10 @@ pub(super) async fn exercise(pool: &AnyPool) {
                 assert_eq!(update["phase"], "playing");
                 assert_eq!(
                     update["opponent"]["squares"][1],
-                    json!({"points":40, "penalty":10, "name":"DuelAnswer Number1"})
+                    json!({"points":40, "penalty":10, "name":"DuelAnswer Number1", "tier":"rare"})
                 );
                 let view = a.get(&app, url).await.2;
+                assert_duel_boards(&view, true);
                 assert!(view.contains("DuelAnswer Number1") && view.contains("−10"));
                 assert!(
                     !view.contains("DuelAnswer Number2") && !view.contains("DuelAnswer Number3")
@@ -284,7 +327,7 @@ pub(super) async fn exercise(pool: &AnyPool) {
         let other = b.get(&app, url).await.2;
         assert!(other.contains("You lost") && other.contains("DuelAnswer Number0"));
         assert!(other.contains("data-duel-key") && other.contains("data-answer-key"));
-        assert_eq!(other.matches("data-duel-pick").count(), 9);
+        assert_duel_boards(&other, true);
         assert_eq!(a.get(&app, &review).await.0, StatusCode::OK);
         assert_eq!(observer.get(&app, &review).await.0, StatusCode::NOT_FOUND);
         let (status, _, archived) = a.get(&app, &saved).await;
@@ -292,7 +335,7 @@ pub(super) async fn exercise(pool: &AnyPool) {
         assert!(archived.contains("DuelAnswer Number0"));
         assert!(archived.contains(&format!("#duel-{mode}-personal")));
         assert_eq!(archived.matches("data-duel-own=").count(), 9);
-        assert_eq!(archived.matches("data-duel-square=").count(), 9);
+        assert_duel_boards(&archived, true);
         assert!(archived.contains("DuelGuest") && archived.contains("data-duel-key"));
         if mode == "penalty" {
             assert!(archived.contains("DuelAnswer Number1"));
@@ -369,6 +412,8 @@ pub(super) async fn exercise(pool: &AnyPool) {
     assert_eq!(mine["me"]["locked"], true);
     assert_eq!(mine["opponent"]["squares"][5]["name"], "DuelAnswer Number5");
     assert_eq!(theirs["me"]["locked"], false);
+    assert_duel_boards(&a.get(&app, url).await.2, true);
+    assert_duel_boards(&b.get(&app, url).await.2, false);
     assert!(
         theirs["opponent"]["squares"]
             .as_array()

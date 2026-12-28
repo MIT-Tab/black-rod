@@ -1,4 +1,4 @@
-<table class="immaculate-board{% if opponent_squares %} duel-board{% endif %}" aria-label="{% if opponent_squares %}Your grid and {{ opponent_name }}’s squares{% elif duel %}{% if own_board %}Your{% else %}Opponent’s{% endif %} 1v1 grid{% elif infinite %}Immaculate Grid practice board{% else %}Immaculate Grid for {{ day|date:'F j' }}{% endif %}">
+<table class="immaculate-board{% if opponent_squares %} duel-board{% endif %}" aria-label="{% if opponent_board %}{{ opponent_name }}’s 1v1 grid{% elif duel %}Your 1v1 grid{% elif infinite %}Immaculate Grid practice board{% else %}Immaculate Grid for {{ day|date:'F j' }}{% endif %}">
     <thead>
         <tr>
             <td></td>
@@ -10,8 +10,23 @@
             <tr>
                 <th scope="row">{{ row.label }}</th>
                 {% for cell in row.cells %}
-                    <td>
-                        {% if read_only and not own_board %}
+                    <td{% if opponent_board %} data-duel-square="{{ cell.index }}"{% endif %}>
+                        {% if opponent_board %}
+                            {% set other = opponent_squares[cell.index] %}
+                            {% if read_only %}
+                                <button type="button" data-review-cell="{{ cell.index }}" disabled
+                                        class="immaculate-square {% if other.tier %}immaculate-correct immaculate-rarity-{{ other.tier }}{% else %}immaculate-open{% endif %}">
+                                    <span class="sr-only">Review {{ opponent_name }}’s pick for {{ row.label }} and {{ cell.column }}</span>
+                                    <span data-duel-pick>{{ other.name or "" }}</span>
+                            {% else %}
+                                <div class="immaculate-square duel-live-square{% if other.points is not none %} duel-scored{% endif %}">
+                            {% endif %}
+                                <span class="duel-cell-score">
+                                    <span data-duel-points>{% if other.points is not none %}+{{ other.points }}{% elif not other.penalty %}—{% endif %}</span>
+                                    <span data-duel-penalty {% if not other.penalty %}hidden{% endif %}>−{{ other.penalty }}</span>
+                                </span>
+                            {% if read_only %}</button>{% else %}</div>{% endif %}
+                        {% elif read_only and not own_board %}
                             <div class="immaculate-square {% if cell.answer and cell.answer.score == 0 %}immaculate-given-up{% elif cell.answer %}immaculate-correct immaculate-rarity-{{ cell.answer.tier.key }}{% else %}immaculate-open{% endif %}">
                                 {% include "immaculate_grid/square_content.html" %}
                             </div>
@@ -46,26 +61,6 @@
                     </td>
                 {% endfor %}
             </tr>
-            {% if opponent_squares %}
-                <tr class="duel-opponent-row">
-                    <th scope="row">{{ opponent_name }}<span class="sr-only"> · {{ row.label }}</span></th>
-                    {% for cell in row.cells %}
-                        {% set other = opponent_squares[cell.index] %}
-                        <td data-duel-square="{{ cell.index }}">
-                            {% if read_only %}
-                                <button type="button" data-review-cell="{{ cell.index }}" disabled>
-                                    <span class="sr-only">Review {{ opponent_name }}’s pick for {{ row.label }} and {{ cell.column }}</span>
-                                    <span data-duel-pick>{{ other.name or "" }}</span>
-                            {% endif %}
-                            <span class="duel-cell-score">
-                                <span data-duel-points>{% if other.points is not none %}+{{ other.points }}{% elif not other.penalty %}—{% endif %}</span>
-                                <span data-duel-penalty {% if not other.penalty %}hidden{% endif %}>−{{ other.penalty }}</span>
-                            </span>
-                            {% if read_only %}</button>{% endif %}
-                        </td>
-                    {% endfor %}
-                </tr>
-            {% endif %}
         {% endfor %}
     </tbody>
 </table>

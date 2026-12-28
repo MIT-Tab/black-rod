@@ -38,8 +38,15 @@
                 {{ rarity }} rarity points − {{ penalty }} penalty points{% if saved_round and saved_round.time_penalty %} − {{ saved_round.time_penalty }} time penalty{% endif %}.
                 Best square {{ best|default_if_none:"—" }} · Worst square {{ worst|default_if_none:"—" }}
             </p>
-            {% if opponent_squares %}<div class="duel-actions mb-2"><h2 class="h5 mb-0">vs. {{ opponent_name }}</h2><button type="button" class="btn btn-outline-primary" data-review-cell="0" data-duel-key disabled>Answer key</button></div>{% endif %}
-            {% include "immaculate_grid/board_cells.html" %}
+            {% if opponent_squares %}
+                <div class="duel-actions mb-2">
+                    <h2 class="h5 mb-0">vs. {{ opponent_name }}</h2>
+                    <button type="button" class="btn btn-outline-primary" data-review-cell="0" data-duel-key disabled>Answer key</button>
+                </div>
+                {% include "immaculate_grid/duel_boards.html" %}
+            {% else %}
+                {% include "immaculate_grid/board_cells.html" %}
+            {% endif %}
             {% if own_board %}
                 {{ miss_names|json_script:"immaculate-miss-names" }}
                 {% include "immaculate_grid/review_dialog.html" %}

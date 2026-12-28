@@ -543,6 +543,10 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/immaculate_grid/duel_lobby.html"),
     ),
     (
+        "immaculate_grid/duel_boards.html",
+        include_str!("../templates/immaculate_grid/duel_boards.html"),
+    ),
+    (
         "immaculate_grid/duel_room.html",
         include_str!("../templates/immaculate_grid/duel_room.html"),
     ),
