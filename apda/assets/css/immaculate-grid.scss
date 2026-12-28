@@ -1,35 +1,15 @@
 .immaculate-grid {
-  --grid-ink: #1c2944;
-  --grid-muted: #52607b;
-  --grid-blue: #314d9b;
-  --duel-selected: #e9efff;
+  --grid-ink: var(--ink);
+  --grid-muted: var(--muted-ink);
+  --grid-blue: var(--link);
+  --duel-selected: var(--section-fill);
   max-width: 820px;
   color: var(--grid-ink);
 }
 
-.immaculate-title {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.4rem 0.65rem;
+.immaculate-settings {
+  > a, button { min-height: 2.5rem; display: inline-flex; align-items: center; }
 }
-
-.immaculate-beta {
-  padding: 0.25rem 0.55rem;
-  border-radius: 0.4rem;
-  color: #233670;
-  background: #e9eefb;
-  font-size: 0.8rem;
-  font-weight: 700;
-  line-height: 1.15;
-}
-
-.immaculate-heading h1 {
-  font-weight: 750;
-  letter-spacing: -0.035em;
-  font-size: clamp(2rem, 6vw, 3.25rem);
-}
-
 .immaculate-date,
 .immaculate-heading p,
 .immaculate-feedback {
@@ -44,14 +24,13 @@
   display: grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  padding: 0.7rem 0;
-  border: 1px solid #d7deed;
-  border-radius: 0.65rem;
-  background: #f6f8fd;
+  padding: 0.5rem 0;
+  border-top: 3px solid var(--section-rule);
+  background: var(--ui-stripe);
   text-align: center;
 
   > div + div {
-    border-left: 1px solid #d7deed;
+    border-left: 1px solid var(--line);
   }
 
   span,
@@ -72,7 +51,6 @@
 }
 
 .immaculate-feedback {
-  min-height: 1.5rem;
   font-size: 0.92rem;
 }
 
@@ -85,9 +63,9 @@
 
   th {
     padding: 0.65rem 0.45rem;
-    border-radius: 0.45rem;
-    color: #233670;
-    background: #e9eefb;
+    border-radius: var(--ui-radius);
+    color: var(--heading);
+    background: var(--section-fill);
     text-align: center;
     font-size: 0.94rem;
     line-height: 1.24;
@@ -104,9 +82,9 @@
   align-items: center;
   gap: 0.25rem;
   padding: 0.35rem;
-  border: 1px solid #d5deef;
-  border-radius: 0.5rem;
-  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius);
+  background: var(--surface);
   text-align: center;
   font-weight: 600;
   line-height: 1.2;
@@ -120,7 +98,7 @@
 .immaculate-open,
 .duel-live-square {
   color: var(--grid-blue);
-  background: #f8faff;
+  background: var(--surface-alt);
 }
 
 .immaculate-open {
@@ -340,6 +318,14 @@
   .immaculate-date,
   .immaculate-summary span {
     font-size: 0.77rem;
+  }
+}
+
+@media (max-width: 359.98px) {
+  .immaculate-board:not(.duel-board) th {
+    font: 700 0.8125rem/1.2 var(--title-font);
+    padding-inline: 0.125rem;
+    text-wrap: pretty;
   }
 }
 
@@ -668,10 +654,6 @@
       }
     }
   }
-}
-
-[data-theme="dark"] .immaculate-grid {
-  --duel-selected: #253e5d;
 }
 
 .duel-badge {

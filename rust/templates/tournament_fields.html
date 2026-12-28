@@ -13,7 +13,7 @@
                     {% if fields.host_name %}<option value="{{ fields.host }}" selected>{{ fields.host_name }}</option>{% endif %}
                 </select>
             {% else %}
-                <input type="{{ type }}" name="{{ name }}" id="id_{{ name }}" class="{{ 'numberinput' if type == 'number' else 'dateinput' if name == 'date' else 'textinput textInput' }} form-control{% if errors[name] %} is-invalid{% endif %}"{% if fields[name] %} value="{{ fields[name] }}"{% endif %}{% if name in ["manual_name","short_name"] %} maxlength="128"{% endif %}{% if required %} required{% endif %}{% if help %} aria-describedby="id_{{ name }}_helptext"{% endif %}>
+                <input type="{{ type }}" name="{{ name }}" id="id_{{ name }}" class="{{ 'numberinput' if type == 'number' else 'dateinput' if name == 'date' else 'textinput textInput' }} form-control{% if errors[name] %} is-invalid{% endif %}"{% if fields[name] %} value="{{ fields[name] }}"{% endif %}{% if name in ["manual_name","short_name"] %} maxlength="128"{% endif %}{% if required %} required{% endif %}{% if help %} aria-describedby="hint_id_{{ name }}"{% endif %}>
             {% endif %}
             {% if errors[name] %}<p id="error_1_id_{{ name }}" class="invalid-feedback d-block"><strong>{{ errors[name] }}</strong></p>{% endif %}
             {% if help %}<small id="hint_id_{{ name }}" class="form-text text-muted">{{ help }}</small>{% endif %}

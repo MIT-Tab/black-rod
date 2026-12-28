@@ -1,5 +1,6 @@
 {% extends "base/detail.html" %}
 {% load tags %}
+{% block record_class %}tournament-record{% endblock %}
 {% block extra_head %}
     {{ block.super }}
     <meta name="llm:api:tournament" content="{% url 'api:tournament_detail' object.id %}">
@@ -8,19 +9,21 @@
     {{ object }}
 {% endblock title %}
 {% block extra_buttons %}
+    {% if archive_available %}
+        <a class="btn btn-outline-primary" href="/core/tournaments/{{ object.id }}/tab-cards/">Tab Cards</a>
+    {% endif %}
     {% if 'core.change_tournament' in perms %}
-        {% if request.user.is_superuser %}
-            <a href="{% url 'core:tournament_mittab_bundle_upload' %}?tournament={{ object.id }}"
-               class="btn btn-sm mr-1 btn-outline-primary float-right">Upload Mit-Tab Bundle (deprecated)</a>
-        {% endif %}
         <a href="{% url 'core:tournament_dataentry_setup' %}?tournament={{ object.id }}"
            class="btn btn-sm mr-1 btn-primary float-right">Enter Results</a>
     {% endif %}
 {% endblock extra_buttons %}
-{% block detail_view %}
-    {% if archive_available %}
-        <a class="btn btn-outline-primary mb-3" href="/core/tournaments/{{ object.id }}/tab-cards/">Tab Cards</a>
+{% block staff_actions %}
+    {% if 'core.change_tournament' in perms and request.user.is_superuser %}
+        <a href="{% url 'core:tournament_mittab_bundle_upload' %}?tournament={{ object.id }}"
+           class="dropdown-item">Upload Mit-Tab Bundle (deprecated)</a>
     {% endif %}
+{% endblock staff_actions %}
+{% block detail_view %}
     {% for message in messages %}
         <div class="alert alert-{{ message.tags|default:'info' }}"
              style="clear: both"
@@ -35,40 +38,22 @@
         </ul>
     {% endif %}
 
-    <table class="table table-bordered">
-        <tbody>
-            <tr>
-                <th scope="row">Name</th>
-                <td>{{ object.name }}</td>
-            </tr>
-            <tr>
-                <th scope="row">Host School{% if hosts|length > 1 %}s{% endif %}</th>
-                <td>
-                    {% for school in hosts %}
-                        <a href="{{ school.get_absolute_url }}">{{ school.name }}</a>{% if not forloop.last %},{% endif %}
-                    {% empty %}
-                        Unlinked
-                    {% endfor %}
-                </td>
-            </tr>
-            <tr>
-                <th scope="row">Date</th>
-                <td>{% if object.season < "1996" %}{{ object.date|half_season }}{% else %}{{ object.date }}{% endif %}</td>
-            </tr>
-            <tr>
-                <th scope="row">Season</th>
-                <td>{{ object.get_season_display }}</td>
-            </tr>
-            <tr>
-                <th scope="row">Teams</th>
-                <td>{{ object.num_teams or "Not recorded" }}</td>
-            </tr>
-            <tr>
-                <th scope="row">Novice Debaters</th>
-                <td>{{ object.num_novice_debaters or "Not recorded" }}</td>
-            </tr>
-        </tbody>
-    </table>
+    <dl class="event-facts">
+        <div>
+            <dt>Host School{% if hosts|length > 1 %}s{% endif %}</dt>
+            <dd>{% for school in hosts %}<a href="{{ school.get_absolute_url }}">{{ school.name }}</a>{% if not forloop.last %}, {% endif %}{% empty %}Not recorded{% endfor %}</dd>
+        </div>
+        <div>
+            <dt>Date</dt>
+            <dd>{% if object.season < "1996" %}{{ object.date|half_season }}{% else %}{{ object.date }}{% endif %}</dd>
+        </div>
+        <div><dt>Season</dt><dd>{{ object.get_season_display }}</dd></div>
+        <div><dt>Teams</dt><dd>{{ object.num_teams or "Not recorded" }}</dd></div>
+        <div><dt>Novice debaters</dt><dd>{{ object.num_novice_debaters or "Not recorded" }}</dd></div>
+    </dl>
+    {% if not request.path is endingwith("/edit") and (varsity_team_results or novice_team_results) and (varsity_speaker_results or novice_speaker_results) %}
+        <a class="speaker-jump" href="#speaker-heading">Jump to speaker results</a>
+    {% endif %}
 {% endblock detail_view %}
 {% block left_column %}
     {% if tab_cards_search_enabled %}
@@ -119,7 +104,7 @@
             <div class="card-body">
                 <h5 class="card-title pb-2">Teams</h5>
                 <div class="form-group">
-                    <label>Search Tab Cards</label>
+                    <label for="teams">Search Tab Cards</label>
                     <input type="text" class="form-control" id="teams" placeholder="Team Name">
                 </div>
                 <table id="team_list">
@@ -138,12 +123,15 @@
     {% endif %}
 {% endblock left_column %}
 {% block added_information_view %}
+    {% if not varsity_team_results and not novice_team_results and not varsity_speaker_results and not novice_speaker_results %}
+        <p class="text-muted">No team or speaker results recorded.</p>
+    {% endif %}
     {% if varsity_team_results|length > 0 or novice_team_results|length > 0 %}
-        <div class="card mb-3">
+        <div class="card team-places">
             <div class="card-body">
-                <h5 class="card-title pb-2">
-                    Team Results
-                    <ul class="nav nav-pills float-right" id="results_pills" role="tablist">
+                <div class="section-heading">
+                    <h2>Team results</h2>
+                    <ul class="nav nav-pills" role="tablist" aria-label="Team results">
                         {% if varsity_team_results|length > 0 %}
                             <li class="nav-item">
                                 <a class="nav-link active"
@@ -161,8 +149,7 @@
                             </li>
                         {% endif %}
                     </ul>
-                </h5>
-                <hr />
+                </div>
                 <div class="tab-content" id="results">
                     {% if varsity_team_results|length > 0 %}
                         <div class="tab-pane fade show active" id="varsity" role="tabpanel">
@@ -181,11 +168,11 @@
         </div>
     {% endif %}
     {% if varsity_speaker_results|length > 0 or novice_speaker_results|length > 0 %}
-        <div class="card mb-3">
+        <div class="card speaker-places">
             <div class="card-body">
-                <h5 class="card-title pb-2">
-                    Speaker Results
-                    <ul class="nav nav-pills float-right" id="results_pills" role="tablist">
+                <div class="section-heading">
+                    <h2 tabindex="-1" id="speaker-heading">Speaker results</h2>
+                    <ul class="nav nav-pills" role="tablist" aria-label="Speaker results">
                         {% if varsity_speaker_results|length > 0 %}
                             <li class="nav-item">
                                 <a class="nav-link active"
@@ -203,9 +190,8 @@
                             </li>
                         {% endif %}
                     </ul>
-                </h5>
-                <hr />
-                <div class="tab-content" id="results">
+                </div>
+                <div class="tab-content" id="speaker-results">
                     {% if varsity_speaker_results|length > 0 %}
                         <div class="tab-pane fade show active"
                              id="varsity_speakers"
@@ -224,62 +210,9 @@
             </div>
         </div>
     {% endif %}
-    {% if object.videos.all|length > 0 %}
-        <div class="card">
-            <div class="card-body">
-                <h5 class="card-title pb-2">Videos</h5>
-                <table class="table table-bordered">
-                    <thead>
-                        <th>ID</th>
-                        <th>Tournament</th>
-                        <th>Round</th>
-                        <th>PM</th>
-                        <th>MG</th>
-                        <th>LO</th>
-                        <th>MO</th>
-                        <th>Tags</th>
-                    </thead>
-                    <tbody>
-                        {% for video in object.videos.all %}
-                            <tr>
-                                <td>
-                                    <a href="{{ video.get_absolute_url }}">{{ video.id }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.tournament.get_absolute_url }}">{{ video.tournament.name }}</a> ({{ video.tournament.get_season_display }})
-                                </td>
-                                <td>
-                                    <a href="{{ video.get_absolute_url }}">{{ video.get_round_display }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.pm.get_absolute_url }}">{{ video.pm }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.mg.get_absolute_url }}">{{ video.mg }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.lo.get_absolute_url }}">{{ video.lo }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.mo.get_absolute_url }}">{{ video.mo }}</a>
-                                </td>
-                                <td>
-                                    {% for tag in video.tags.all %}
-                                        <a href="{% url 'core:tag_detail' tag.name %}">{{ tag.name }}</a>
-                                        {% if not forloop.last %},{% endif %}
-                                    {% endfor %}
-                                </td>
-                            </tr>
-                        {% empty %}
-                            <tr>
-                                <td colspan="8">
-                                    <center>There are no videos under this tournament visible to you</center>
-                                </td>
-                            </tr>
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </div>
+    {% if videos %}
+        {% with on_tournament=true %}
+            {% include "videos/recordings.html" %}
+        {% endwith %}
     {% endif %}
 {% endblock added_information_view %}

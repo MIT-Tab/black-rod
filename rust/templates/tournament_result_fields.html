@@ -34,6 +34,7 @@
 {% else %}
     {{ hidden(prefix, "tournament_id", row.first_source) }}
     <div class="row"><div class="col-md-12">
+        <label class="sr-only" for="id_{{ prefix }}speaker">Speaker</label>
         {{ field(prefix, "speaker", "", row.first, "/core/debaters/autocomplete", people) }}
     </div></div>
     <div class="form-row align-items-end">

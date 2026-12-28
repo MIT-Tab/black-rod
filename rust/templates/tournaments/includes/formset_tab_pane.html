@@ -1,40 +1,43 @@
-<div class="tab-pane fade {% if is_active %}show active{% endif %}" id="{{ tab_id }}-pane" role="tabpanel">
-    {{ formset.management_form }}
-    {% if formset.non_form_errors %}
+<div class="tab-pane{% if active_tab == panel.key %} show active{% endif %}" id="{{ panel.key }}-pane" role="tabpanel">
+    <input type="hidden" name="{{ panel.key }}-TOTAL_FORMS" value="{{ panel.rows|length }}" id="id_{{ panel.key }}-TOTAL_FORMS">
+    <input type="hidden" name="{{ panel.key }}-INITIAL_FORMS" value="{{ panel.initial_count }}" id="id_{{ panel.key }}-INITIAL_FORMS">
+    <input type="hidden" name="{{ panel.key }}-MIN_NUM_FORMS" value="0" id="id_{{ panel.key }}-MIN_NUM_FORMS">
+    <input type="hidden" name="{{ panel.key }}-MAX_NUM_FORMS" value="{{ 500 if panel.kind in ['school', 'debater'] else 150 }}" id="id_{{ panel.key }}-MAX_NUM_FORMS">
+    {% if panel.errors %}
         <div class="alert alert-danger">
-            {% for error in formset.non_form_errors %}
-                <div>{{ error }}</div>
-            {% endfor %}
+            {% for error in panel.errors %}<div>{{ error }}</div>{% endfor %}
         </div>
     {% endif %}
-    <div class="formset-controls mb-3">
-        <button type="button" class="btn btn-success btn-sm add-form-btn" data-tab="{{ tab_id }}">
-            Add {{ item_name }}
-        </button>
-        <small class="text-muted ml-3">
-            Drag rows to reorder
-        </small>
+    <div class="formset-controls">
+        <button type="button" class="btn btn-success btn-sm add-form-btn" data-tab="{{ panel.key }}">Add {{ panel.item }}</button>
+        {% if panel.kind in ["team", "speaker"] %}
+            <a class="create-debater-link" href="#new-debater-first">Create debater</a>
+        {% endif %}
+        <span class="sr-only" role="status"></span>
     </div>
     <div class="table-responsive">
-        <table class="table table-bordered table-hover formset-table" 
-               id="{{ tab_id }}-table"
-               data-tab="{{ tab_id }}"
-               data-form-type="{{ form_type }}"
-               data-has-ghost-points="{% if has_ghost_points %}1{% else %}0{% endif %}"
-               data-item-name="{{ item_name }}"
-               data-prefix="{{ tab_id }}"
-               data-ajax-url="{% url 'core:get_new_team_form' %}">
-            <thead class="table-light">
+        <table class="table table-bordered table-hover formset-table"
+               aria-label="{{ panel.label }}"
+               id="{{ panel.key }}-table"
+               data-form-type="{{ panel.kind }}"
+               data-has-ghost-points="{{ 1 if panel.ghost else 0 }}"
+               data-item-name="{{ panel.item }}"
+               data-prefix="{{ panel.key }}"
+               data-ajax-url="/core/tournaments/get_new_form">
+            <thead>
                 <tr>
-                    <th width="60">Place</th>
-                    <th width="40"><i class="fas fa-grip-vertical"></i></th>
-                    <th>{{ item_name }} Details</th>
-                    <th width="80">Actions</th>
+                    <th scope="col">Place</th>
+                    <th scope="col">Move</th>
+                    <th scope="col">{{ panel.item }} details</th>
+                    <th scope="col">Actions</th>
                 </tr>
             </thead>
             <tbody class="sortable-formset">
-                {% for form in formset.forms %}
-                    {% include "tournaments/includes/formset_row_new.html" with form=form form_index=forloop.counter0 place_number=forloop.counter form_type=form_type has_ghost_points=has_ghost_points item_name=item_name prefix=tab_id %}
+                {% set item_name = panel.item %}
+                {% for row in panel.rows %}
+                    {% set form_index = loop.index0 %}
+                    {% set place_number = loop.index %}
+                    {% include "tournaments/includes/result_row.html" %}
                 {% endfor %}
             </tbody>
         </table>

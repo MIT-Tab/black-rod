@@ -8,7 +8,7 @@
         <form method="post" action="{{ confirm_url }}">
             <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">
             {% if next %}<input type="hidden" name="next" value="{{ next }}">{% endif %}
-            <button type="submit">Confirm</button>
+            <button type="submit" class="btn btn-primary">Confirm</button>
         </form>
         {% else %}<p>Unable to confirm {{ address.email }} because it is already confirmed by a different account.</p>{% endif %}
     {% else %}
@@ -16,7 +16,7 @@
     {% endif %}
 {% else %}
     {% if addresses %}
-    <p>The following email addresses are associated with your account:</p>
+    <p>Choose an address to manage.</p>
     <form method="post" action="/accounts/email/">
         <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">
         {% for address in addresses %}
@@ -28,20 +28,20 @@
         </p>
         {% endfor %}
         <button name="action_primary" type="submit">Make Primary</button>
-        <button name="action_send" type="submit">Re-send Verification</button>
+        <button name="action_send" type="submit">Resend verification</button>
         <button name="action_remove" type="submit">Remove</button>
     </form>
     {% else %}
-    <p><strong>Warning:</strong> You currently do not have any email address set up. You should really add an email address so you can receive notifications, reset your password, etc.</p>
+    <p>Add an email address to receive notifications and reset your password.</p>
     {% endif %}
     <h2>Add Email Address</h2>
     <form method="post" action="/accounts/email/">
         <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">
         {% if error %}<ul class="errorlist" id="id_email_error"><li>{{ error }}</li></ul>{% endif %}
-        <p><label for="id_email">Email:</label>
-            <input type="email" name="email" autocomplete="email" placeholder="Email address" maxlength="320" required id="id_email"{% if entered %} value="{{ entered }}"{% endif %}{% if error %} aria-invalid="true" aria-describedby="id_email_error"{% endif %}>
+        <p><label for="id_email">Email</label>
+            <input type="email" class="form-control" name="email" autocomplete="email" maxlength="320" required id="id_email"{% if entered %} value="{{ entered }}"{% endif %}{% if error %} aria-invalid="true" aria-describedby="id_email_error"{% endif %}>
         </p>
-        <button name="action_add" type="submit">Add Email</button>
+        <button class="btn btn-primary" name="action_add" type="submit">Add Email</button>
     </form>
 {% endif %}
 {% endblock %}

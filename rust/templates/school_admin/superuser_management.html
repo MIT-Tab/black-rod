@@ -8,7 +8,7 @@
 {% block title %}Manage School Admins{% endblock title %}
 
 {% block content %}
-<div class="container-fluid mt-4" id="school-admin-management">
+<div class="work-page" id="school-admin-management">
     <script>
         window.userAutocompleteUrl = '{% url "core:user_autocomplete" %}';
         window.schoolAdminAddUrl = '{% url "core:school_admin_add" %}';
@@ -83,7 +83,8 @@
                         <td>
                             <form class="add-admin-form d-flex" data-school-id="{{ data.school.id }}">
                                 {% csrf_token %}
-                                <select class="form-control form-control-sm user-autocomplete flex-grow-1" 
+                                <label class="sr-only" for="user-select-{{ data.school.id }}">Add an administrator for {{ data.school.name }}</label>
+                                <select class="form-control form-control-sm user-autocomplete flex-grow-1"
                                         id="user-select-{{ data.school.id }}"
                                         name="user_id"
                                         data-school-id="{{ data.school.id }}">

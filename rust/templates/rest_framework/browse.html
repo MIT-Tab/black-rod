@@ -1,23 +1,25 @@
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
     <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
     <meta name="robots" content="NONE,NOARCHIVE">
-    <title>{{ name }} – Django REST framework</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ name }} · APDA Results API</title>
     {% include "base/_theme_head.html" %}
     <link rel="stylesheet" type="text/css" href="/static/rest_framework/css/bootstrap.min.css">
     <link rel="stylesheet" type="text/css" href="/static/rest_framework/css/bootstrap-tweaks.css">
     <link rel="stylesheet" type="text/css" href="/static/rest_framework/css/prettify.css">
     <link rel="stylesheet" type="text/css" href="/static/rest_framework/css/default.css">
     <style>{{ code_style|safe }}</style>
-    <link rel="stylesheet" href="/static/css/api-theme.css">
+    <link rel="stylesheet" href="/static/apda-nav/apda-web.css?v=2">
+    <link rel="stylesheet" href="/static/css/api-theme.css?v=2">
 </head>
 <body class="">
 <div class="wrapper">
-    <div class="navbar navbar-static-top navbar-inverse" role="navigation" aria-label="navbar">
+    <div class="navbar navbar-static-top navbar-inverse" role="navigation" aria-label="APDA Results">
         <div class="container">
-            <span><a class="navbar-brand" rel="nofollow" href="https://www.django-rest-framework.org/">Django REST framework</a></span>
-            <ul class="nav navbar-nav pull-right"></ul>
+            <a class="navbar-brand" href="/">APDA Results</a>
+            <a href="/.well-known/openapi.json">API schema</a>
         </div>
     </div>
     <div class="container">
@@ -26,13 +28,14 @@
                 <li{% if loop.last %} class="active"{% endif %}><a href="{{ item.url }}">{{ item.name }}</a></li>
             {% endfor %}
         </ul>
-        <div id="content" role="main" aria-label="content">
-            <div class="region" aria-label="request form">
+        <main id="content">
+            <div class="region">
+                <h1>{{ name }}</h1>
                 {% if can_get %}
                 <form id="get-form" class="pull-right"><fieldset>
                     <div class="btn-group format-selection">
                         <a class="btn btn-primary js-tooltip" href="{{ full_path }}" rel="nofollow" title="Make a GET request on the {{ name }} resource">GET</a>
-                        <button class="btn btn-primary dropdown-toggle js-tooltip" data-toggle="dropdown" title="Specify a format for the GET request"><span class="caret"></span></button>
+                        <button type="button" class="btn btn-primary dropdown-toggle js-tooltip" data-toggle="dropdown" aria-label="Choose GET format" title="Choose GET format"><span class="caret"></span></button>
                         <ul class="dropdown-menu">
                             {% for format in formats %}
                             <li><a class="js-tooltip format-option" href="{{ format.url }}" rel="nofollow" title="Make a GET request on the {{ name }} resource with the format set to `{{ format.name }}`">{{ format.name }}</a></li>
@@ -47,8 +50,7 @@
                 </form>
                 {% endif %}
             </div>
-            <div class="content-main" role="main" aria-label="main content">
-                <div class="page-header"><h1>{{ name }}</h1></div>
+            <div class="content-main">
                 <div class="pull-left">{{ description|safe }}</div>
                 <div class="request-info" aria-label="request info">
                     <pre class="prettyprint"><b>{{ method }}</b> {{ full_path }}</pre>
@@ -82,7 +84,8 @@
                 </div>
             </div>
             {% endif %}
-        </div>
+        </main>
+        <footer><a rel="nofollow" href="https://www.django-rest-framework.org/">Django REST framework</a></footer>
     </div>
 </div>
 <script type="application/json" id="drf_csrf">

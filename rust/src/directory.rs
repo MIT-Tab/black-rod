@@ -942,9 +942,9 @@ async fn rows(
             Kind::Schools => {
                 cells.push(vec![(row.try_get("name")?, url)]);
                 let text = if row.try_get::<i64, _>("included")? != 0 {
-                    "True"
+                    "Yes"
                 } else {
-                    "False"
+                    "No"
                 };
                 cells.push(vec![(text.into(), empty())]);
             }
@@ -1363,7 +1363,7 @@ pub(crate) async fn page(
         let Ok(schools) = schools else {
             return StatusCode::INTERNAL_SERVER_ERROR.into_response();
         };
-        let mut options = vec![(String::new(), "---------".to_owned())];
+        let mut options = vec![(String::new(), "All schools".to_owned())];
         options.extend(schools.iter().filter_map(|row| {
             Some((
                 row.try_get::<i64, _>("id").ok()?.to_string(),
@@ -1371,18 +1371,8 @@ pub(crate) async fn page(
             ))
         }));
         fields.extend([
-            input(
-                "first_name__icontains",
-                "First name contains",
-                false,
-                Vec::new(),
-            ),
-            input(
-                "last_name__icontains",
-                "Last name contains",
-                false,
-                Vec::new(),
-            ),
+            input("first_name__icontains", "First name", false, Vec::new()),
+            input("last_name__icontains", "Last name", false, Vec::new()),
             input("school", "School", false, options),
             input(
                 "school__name__icontains",
@@ -1395,7 +1385,7 @@ pub(crate) async fn page(
                 "Status",
                 false,
                 [
-                    ("", "---------"),
+                    ("", "All statuses"),
                     ("1", "Varsity"),
                     ("0", "Novice"),
                     ("2", "Dino"),
@@ -1414,7 +1404,7 @@ pub(crate) async fn page(
             }));
             fields.push(input("region", "Region", false, options));
         }
-        let mut seasons = vec![(String::new(), "Select Season".into())];
+        let mut seasons = vec![(String::new(), "Select season".into())];
         seasons.extend(web::seasons(state.current_season));
         season_filters.extend([
             input(
@@ -1422,10 +1412,10 @@ pub(crate) async fn page(
                 "",
                 false,
                 [
-                    ("", "Select Filter Type"),
-                    ("first_season", "Started in Season"),
-                    ("latest_season", "Last Competed in Season"),
-                    ("competed_during", "Competed During Season"),
+                    ("", "Select activity"),
+                    ("first_season", "Started in"),
+                    ("latest_season", "Last competed in"),
+                    ("competed_during", "Competed during"),
                 ]
                 .map(|(value, label)| (value.to_owned(), label.to_owned()))
                 .to_vec(),
@@ -1435,11 +1425,11 @@ pub(crate) async fn page(
     } else if matches!(kind, Kind::Videos) {
         fields.push(input(
             "tournament__name__icontains",
-            "Tournament name contains",
+            "Tournament name",
             false,
             Vec::new(),
         ));
-        let mut rounds = vec![(String::new(), "---------".to_owned())];
+        let mut rounds = vec![(String::new(), "All rounds".to_owned())];
         rounds.extend(VIDEO_ROUNDS.iter().map(|round| {
             let (label, _) = crate::tournament_profile::labels(*round, 0);
             (
@@ -1454,7 +1444,7 @@ pub(crate) async fn page(
         ] {
             fields.push(topic_input(name, label, "/core/videos/tags_no_create"));
         }
-        let mut seasons = vec![(String::new(), "Any Season".to_owned())];
+        let mut seasons = vec![(String::new(), "All seasons".to_owned())];
         seasons.extend(web::seasons(state.current_season));
         fields.push(input("tournament__season", "Season", false, seasons));
     } else if matches!(kind, Kind::Resources { .. }) {
@@ -1483,7 +1473,7 @@ pub(crate) async fn page(
                 "/core/resources/tags_no_create",
             ),
         ]);
-        let mut types = vec![(String::new(), "Any Type".to_owned())];
+        let mut types = vec![(String::new(), "All types".to_owned())];
         types.extend(
             crate::resource::TYPES
                 .iter()
@@ -1537,14 +1527,14 @@ pub(crate) async fn page(
         fields = standing.inputs(&query);
     } else if matches!(kind, Kind::Tournaments) {
         fields.push(input("name__icontains", "Name", false, Vec::new()));
-        let mut types = vec![(String::new(), "Any Type".to_owned())];
+        let mut types = vec![(String::new(), "All types".to_owned())];
         types.extend(
             TOURNAMENT_TYPES
                 .iter()
                 .map(|(id, name)| (id.to_string(), (*name).to_owned())),
         );
-        fields.push(input("qual_type", "Tournament Type", false, types));
-        let mut seasons = vec![(String::new(), "Any Season".to_owned())];
+        fields.push(input("qual_type", "Tournament type", false, types));
+        let mut seasons = vec![(String::new(), "All seasons".to_owned())];
         seasons.extend(web::seasons(state.current_season));
         fields.push(input("season", "Season", false, seasons));
         if query.is_empty() {
@@ -1558,6 +1548,24 @@ pub(crate) async fn page(
     } else {
         fields.push(input("name__icontains", "Name", false, Vec::new()));
     }
+    // Keep the common lookup fields in view above the rows on phones.
+    let (quick_fields, mut more_fields): (Vec<_>, Vec<_>) =
+        fields.into_iter().partition(|field| match kind {
+            Kind::Debaters | Kind::Outreach { .. } => {
+                matches!(field.name, "first_name__icontains" | "last_name__icontains")
+            }
+            Kind::Tournaments => matches!(field.name, "name__icontains" | "season"),
+            Kind::Videos => field.name == "tournament__name__icontains",
+            Kind::Motions => field.name == "text__icontains",
+            Kind::Resources { .. } => field.name == "title__icontains",
+            Kind::Standing(_) => !field.name.ends_with("__id"),
+            Kind::Schools | Kind::Teams => field.name == "name__icontains",
+        });
+    more_fields.sort_by_key(|field| field.name == "id");
+    let show_more = more_fields
+        .iter()
+        .chain(&season_filters)
+        .any(|field| !field.value.is_empty() && field.value != "exclude_done_ignore");
     let displayed_order = if order_by.is_empty() && matches!(kind, Kind::Outreach { .. }) {
         &["latest_year"][..]
     } else {
@@ -1618,9 +1626,11 @@ pub(crate) async fn page(
     };
     let page_values = context! {
         school_abbreviations,
-        messages, fields, season_filters, title => kind.title(), buttons, rows, columns, pagination,
+        messages, quick_fields, more_fields, show_more, season_filters,
+        title => kind.title(), buttons, rows, columns, pagination,
+        count, first => offset + 1, last => offset + rows.len() as i64,
         random_url => is_media.then(|| format!("{}random", uri.path())),
-        clear_url => is_motion.then_some("/core/motions/"),
+        clear_url => (is_motion || !query.is_empty()).then_some(uri.path()),
         warning => empty_random.then_some(if is_motion { "No motions match those filters." }
             else { "No results found, or you don't have access to any matching videos." }),
         motion_warning => is_motion,

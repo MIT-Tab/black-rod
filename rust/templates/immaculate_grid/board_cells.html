@@ -47,7 +47,7 @@
                                     data-clue="{{ row.label }} × {{ cell.column }}"
                                     aria-label="Guess for {{ row.label }} and {{ cell.column }}, {{ cell.miss_count }} incorrect guesses">
                                 <span aria-hidden="true">+</span>
-                                {% if not opponent_squares or cell.miss_count %}<small class="immaculate-miss-count">{{ cell.miss_count }} incorrect</small>{% endif %}
+                                {% if cell.miss_count %}<small class="immaculate-miss-count">{{ cell.miss_count }} incorrect</small>{% endif %}
                             </button>
                             {% if not duel %}
                             <button type="submit"

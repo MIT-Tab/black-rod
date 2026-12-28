@@ -11,7 +11,7 @@
             <label for="id_account_{{ account.id }}">{{ account.label }} <strong>{{ account.provider }}</strong></label>
         </p>
         {% endfor %}
-        <button type="submit">Remove</button>
+        <button type="submit" class="btn btn-primary">Remove</button>
     </form>
 {% else %}
     <p>You currently have no third-party accounts connected to this account.</p>

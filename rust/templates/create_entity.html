@@ -1,4 +1,5 @@
 {% extends "base/create.html" %}
+{% block form_heading %}Create {% if is_school %}school{% else %}debater{% endif %}{% endblock %}
 {% block form %}
     <form action="" method="POST" novalidate>
         <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">

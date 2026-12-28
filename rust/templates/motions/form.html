@@ -1,5 +1,6 @@
 {% extends "base/create.html" %}
 {% load ui_forms %}
+{% block form_heading %}Motion{% endblock %}
 {% block form %}
     <form method="post">
         {% csrf_token %}

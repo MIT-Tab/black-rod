@@ -1,19 +1,24 @@
 <tr class="formset-row" data-form-index="{{ form_index }}">
-    <td class="place-number text-center">
+    <th scope="row" class="place-number text-center">
         {{ place_number }}
-    </td>
-    <td class="drag-handle text-center" style="cursor: move;">
-        <i class="fas fa-grip-vertical text-muted"></i>
+    </th>
+    <td class="drag-handle text-center">
+        <button class="move-row" type="button" data-move="-1" aria-label="Move {{ item_name }} up">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 10 L8 5 13 10" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        </button>
+        <button class="move-row" type="button" data-move="1" aria-label="Move {{ item_name }} down">
+            <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 6 L8 11 13 6" fill="none" stroke="currentColor" stroke-width="2"/></svg>
+        </button>
     </td>
     <td class="form-fields">
-        {% include "tournaments/includes/form_fields.html" with form=form form_type=form_type has_ghost_points=has_ghost_points %}
+        {% include "tournaments/includes/result_fields.html" %}
     </td>
     <td class="text-center">
-        <button type="button" 
-                class="btn btn-danger btn-sm delete-form"
-                data-form-index="{{ form_index }}"
-                title="Delete {{ item_name }}">
-            <i class="fas fa-trash"></i>
+        <span class="removed-label" hidden></span>
+        <button type="button"
+                class="btn btn-outline-danger btn-sm delete-form"
+                title="Remove {{ item_name }}">
+            Remove
         </button>
     </td>
 </tr>

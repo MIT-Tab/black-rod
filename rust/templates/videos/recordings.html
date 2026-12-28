@@ -1,0 +1,32 @@
+<section class="record-videos" aria-labelledby="record-videos-title">
+    <h2 id="record-videos-title" class="card-title">Videos</h2>
+    {% if videos %}
+        <ul>
+            {% for video in videos %}
+                <li>
+                    <div>
+                        {% if not on_tournament %}
+                            <a href="{{ video.tournament.url }}">{{ video.tournament.name }} ({{ video.tournament.season_display }})</a>
+                        {% endif %}
+                        <a class="video-round" href="{{ video.url }}">
+                            {% if video.round_code in [1, 2, 3, 4, 5, 14] %}Round {% endif %}{{ video.round }} · #{{ video.id }}
+                        </a>
+                        {% for tag in video.tags %}
+                            <a href="{{ tag_url(tag.name) }}">{{ tag.name }}</a>{% if not loop.last %}, {% endif %}
+                        {% endfor %}
+                    </div>
+                    <dl>
+                        {% for role, speaker in [("PM", video.pm), ("MG", video.mg), ("LO", video.lo), ("MO", video.mo)] %}
+                            <div>
+                                <dt>{{ role }}</dt>
+                                <dd><a href="{{ speaker.url }}">{{ speaker.name }}</a></dd>
+                            </div>
+                        {% endfor %}
+                    </dl>
+                </li>
+            {% endfor %}
+        </ul>
+    {% else %}
+        <p class="text-muted">No videos are visible to you.</p>
+    {% endif %}
+</section>

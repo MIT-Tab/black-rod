@@ -133,9 +133,10 @@ async fn recovered_records_stay_public_and_say_where_they_came_from() {
     }
 
     let app = support::router(pool.clone());
-    let label = ">Recovered</span>";
+    let label = "Recovered from old records.";
     let tournament = page(&app, &format!("/core/tournaments/{event}")).await;
     assert!(tournament.contains(label));
+    assert!(tournament.contains("See the original page"));
     assert!(tournament.contains(&format!("href=\"{SOURCE}\"")));
     assert!(tournament.contains("Archive College AL"));
     for path in [
@@ -299,7 +300,7 @@ async fn early_seasons_show_fall_or_spring_instead_of_a_day() {
         .zip(["Fall 1993", "Spring 1994", "Oct. 4, 1996"])
     {
         let body = page(&app, &format!("/core/tournaments/{event}")).await;
-        assert!(body.contains(&format!("<td>{shown}</td>")), "{shown}");
+        assert!(body.contains(&format!("<dd>{shown}</dd>")), "{shown}");
     }
 
     let members = [

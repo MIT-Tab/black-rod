@@ -390,6 +390,32 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         "{standings}"
     );
     mobile.audit(&base, &axe, MOBILE).await;
+    // Wesleyan has all four lists. Long names and round labels used to stack only some.
+    mobile.visit(&format!("{base}/core/tournaments/189")).await;
+    let results = mobile
+        .evaluate(
+            r##"return (async () => {
+                await document.fonts.ready;
+                const lists = {};
+                for (const id of ['varsity', 'novice', 'varsity_speakers', 'novice_speakers']) {
+                    document.querySelector(`a[data-ui-tab][href="#${id}"]`).click();
+                    await new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)));
+                    const table = document.getElementById(id).querySelector('table');
+                    lists[id] = table.tHead.offsetHeight > 0 && table.tBodies[0].rows.length > 0 &&
+                        table.scrollWidth <= table.parentElement.clientWidth + 1 &&
+                        [...table.tBodies[0].rows].every(row =>
+                            row.cells.length === 3 && getComputedStyle(row).display === 'table-row' &&
+                            [...row.cells].every(cell => cell.scrollWidth <= cell.clientWidth + 1));
+                }
+                return lists;
+            })();"##,
+            json!([]),
+        )
+        .await;
+    assert_eq!(
+        results,
+        json!({"varsity":true, "novice":true, "varsity_speakers":true, "novice_speakers":true})
+    );
     mobile
         .visit(&format!("{base}/?season=2021&default=online_quals"))
         .await;
@@ -429,6 +455,300 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         directory,
         json!({"fits":true, "labels":true, "sortable":true, "linked":true})
     );
+    server.abort();
+}
+
+#[tokio::test]
+async fn chrome_results_preserve_page_layout_filters_and_independent_tabs() {
+    if std::env::var("BLACK_ROD_BROWSER_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    let (_directory, pool) = support::sqlite_fixture().await;
+    let state = support::state(pool)
+        .with_webpack_stats(&support::root().join("webpack-stats.json"))
+        .unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server =
+        tokio::spawn(async { axum::serve(listener, black_rod::app(state)).await.unwrap() });
+    let desktop = Driver::start(false).await;
+    desktop
+        .visit(&format!("{base}/core/tournaments/1203"))
+        .await;
+    let tournament = desktop
+        .evaluate(
+            r#"
+        const box = selector => document.querySelector(selector).getBoundingClientRect();
+        const facts = box('.record-summary');
+        const teams = box('.team-places');
+        const speakers = box('.speaker-places');
+        return facts.right <= teams.left && facts.top < teams.bottom && teams.top < facts.bottom &&
+            teams.bottom <= speakers.top && teams.left === speakers.left;
+    "#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(
+        tournament, true,
+        "facts beside team results, speakers below"
+    );
+    desktop.visit(&format!("{base}/stats/")).await;
+    let statistics = desktop
+        .evaluate(
+            r#"
+        const [first, second] = Array.from(document.querySelectorAll('.statistics-totals'),
+            el => el.getBoundingClientRect());
+        const chart = document.getElementById('debatersChart').getBoundingClientRect();
+        return first.right <= second.left && first.top === second.top &&
+            Math.max(first.bottom, second.bottom) <= chart.top && chart.width > first.width + second.width;
+    "#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(
+        statistics, true,
+        "two overview columns above the full chart"
+    );
+    drop(desktop);
+
+    let phone = Driver::start(true).await;
+    phone.visit(&format!("{base}/core/debaters/")).await;
+    let directory = phone
+        .evaluate(
+            r#"
+        const first = document.querySelector('.directory-results tbody tr a');
+        return first.getBoundingClientRect().bottom < innerHeight &&
+            !document.querySelector('.more-fields').open &&
+            document.querySelector('.result-count').textContent.includes(' of ');
+    "#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(directory, true);
+    phone.visit(&format!("{base}/core/debaters/?id=5270")).await;
+    let filtered = phone
+        .evaluate(
+            r#"
+        return document.querySelector('.more-fields').open &&
+            document.getElementById('id_id').value === '5270' &&
+            document.querySelectorAll('.directory-results tbody tr').length === 1;
+    "#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(filtered, true);
+
+    phone.visit(&format!("{base}/core/tournaments/1203")).await;
+    let results = phone
+        .evaluate(
+            r#"
+        const teams = document.getElementById('varsity_button');
+        teams.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight' }));
+        return !document.getElementById('record-actions') &&
+            document.querySelector('#novice_button').getAttribute('aria-selected') === 'true' &&
+            !!document.querySelector('#novice').offsetWidth &&
+            !!document.querySelector('#varsity_speakers').offsetWidth &&
+            !document.querySelector('#novice_speakers').offsetWidth;
+    "#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(results, true);
+
+    phone
+        .visit(&format!("{base}/core/schedules/?season=2025"))
+        .await;
+    let url = phone
+        .evaluate(
+            r#"
+        const format = document.getElementById('format');
+        format.value = 'novice';
+        format.dispatchEvent(new Event('change', {bubbles:true}));
+        return location.href;
+    "#,
+            json!([]),
+        )
+        .await;
+    let url = url.as_str().unwrap();
+    assert!(
+        url.contains("season=2025") && url.contains("format=novice"),
+        "{url}"
+    );
+    phone.visit(url).await;
+    let retained = phone
+        .evaluate(
+            r#"
+        const events = document.querySelectorAll('#schedule [data-end]:not([hidden])');
+        const months = document.querySelectorAll('#schedule tbody:not([hidden])');
+        const headings = document.querySelectorAll('#schedule thead th');
+        return headings.length === 3 && [...headings].every(th => th.offsetWidth && th.offsetHeight) &&
+            events.length > 0 && [...events].every(row => row.dataset.tags.includes('novice')) &&
+            months.length > 0 && [...months].every(month => month.querySelector('[data-end]:not([hidden])'));
+    "#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(retained, true);
+    phone.visit(&format!("{base}/stats/")).await;
+    let series = phone
+        .session_call(
+            "/execute/async",
+            json!({
+                "script": r#"
+                    const done = arguments[0];
+                    const metric = document.getElementById('season-metric');
+                    const table = document.querySelector('.season-data table');
+                    const ready = (tries) => {
+                        if (!table.tBodies[0].rows.length && tries)
+                            return setTimeout(() => ready(tries-1), 50);
+                        done(Array.from(metric.querySelectorAll('input')).map(option => {
+                            option.click();
+                            const label = option.labels[0].textContent.trim();
+                            const first = table.tBodies[0].rows[0];
+                            return option.checked && option.offsetWidth > 0 && !!first && !!first.cells[1].textContent &&
+                                table.tHead.rows[0].cells[1].textContent === label &&
+                                document.getElementById('debatersChart').getAttribute('aria-label').includes(label);
+                        }));
+                    };
+                    ready(100);
+                "#, "args":[]
+            }),
+        )
+        .await;
+    assert_eq!(series, json!([true, true, true, true, true, true]));
+    server.abort();
+}
+
+#[tokio::test]
+async fn chrome_result_edits_keep_names_order_and_removed_rows_distinct() {
+    if std::env::var("BLACK_ROD_BROWSER_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    let (_directory, pool) = support::sqlite_fixture().await;
+    support::create_staff(&pool).await;
+    let state = support::state(pool.clone())
+        .with_webpack_stats(&support::root().join("webpack-stats.json"))
+        .unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server =
+        tokio::spawn(async { axum::serve(listener, black_rod::app(state)).await.unwrap() });
+    let phone = Driver::start(true).await;
+    phone.login(&base).await;
+    phone.visit(&format!("{base}/core/tournaments/1203")).await;
+    let actions = phone
+        .evaluate(
+            r#"
+                const menu = document.getElementById('record-actions');
+                const trigger = document.querySelector('[aria-controls="record-actions"]');
+                if (!menu || !trigger || menu.offsetWidth) return false;
+                trigger.click();
+                const link = menu.querySelector('a[href$="/delete"]');
+                if (!link?.offsetWidth) return false;
+                link.dispatchEvent(new KeyboardEvent('keydown', {key:'Escape', bubbles:true}));
+                return !menu.offsetWidth && document.activeElement === trigger;
+            "#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(actions, true);
+    phone
+        .visit(&format!(
+            "{base}/core/tournaments/data_entry?tournament=1203"
+        ))
+        .await;
+    let edits = phone.session_call("/execute/async",json!({
+        "script": r#"
+        const done = arguments[0];
+        const panel = document.getElementById('varsity_teams-pane');
+        const form = document.getElementById('data-entry-form');
+        const read = () => new FormData(form);
+        const key = (i, field) => 'varsity_teams-' + i + '-' + field;
+        const names = (data, i) => ['debater_one','debater_two'].map(field => data.get(key(i,field))).join(',');
+        const ready = (tries) => {
+            const first = panel.querySelector('[data-move="1"][aria-disabled="false"]');
+            if (!first && tries) return setTimeout(() => ready(tries-1), 50);
+            if (!first) return done('entry controls did not load');
+            const before = read();
+            first.click();
+            const moved = read();
+            const remove = panel.querySelectorAll('.delete-form')[1];
+            remove.click();
+            const removed = read();
+            panel.querySelector('.add-form-btn').click();
+            const save = form.querySelector('button[type=submit]');
+            const waiting = save.disabled;
+            const count = Number(before.get('varsity_teams-TOTAL_FORMS'));
+            const added = (left) => {
+                if (panel.querySelectorAll('.formset-row').length === count && left)
+                    return setTimeout(() => added(left-1), 50);
+                const more = read();
+                remove.click();
+                const restored = read();
+                const ids = [...panel.querySelectorAll('[id]')].map(element => element.id);
+                done({
+                    reordered: names(moved,0) === names(before,1) && names(moved,1) === names(before,0),
+                    removed: removed.get(key(1,'DELETE')) === 'on' &&
+                        removed.getAll(key(1,'debater_one')).length === 1 && removed.get(key(2,'ORDER')) === '2',
+                    added: waiting && !save.disabled &&
+                        Number(more.get('varsity_teams-TOTAL_FORMS')) === count+1 &&
+                        more.get(key(count,'ORDER')) === String(count),
+                    restored: !restored.has(key(1,'DELETE')) && names(restored,1) === names(before,0) &&
+                        restored.get(key(2,'ORDER')) === '3',
+                    unique: new Set(ids).size === ids.length,
+                });
+            };
+            added(100);
+        };
+        ready(100);
+        "#, "args":[]
+    })).await;
+    assert_eq!(
+        edits,
+        json!({"reordered":true, "removed":true, "added":true, "restored":true, "unique":true})
+    );
+    let created = phone
+        .session_call(
+            "/execute/async",
+            json!({
+                "script": r#"
+                    const done = arguments[0];
+                    const draft = document.getElementById('data-entry-form');
+                    const values = () => JSON.stringify([...new FormData(draft)]);
+                    const before = values();
+                    const form = document.getElementById('debater_create_form');
+                    const jump = draft.querySelector('.tab-pane.active .create-debater-link');
+                    const back = document.getElementById('back-to-results');
+                    draft.querySelectorAll('.formset-row')[5].scrollIntoView();
+                    const start = window.scrollY;
+                    jump.click();
+                    if (document.activeElement !== form.elements.first_name || back.hidden)
+                        return done('missing quick-entry navigation');
+                    form.elements.first_name.value = 'Sample';
+                    form.elements.last_name.value = 'van der Example';
+                    form.elements.school.add(new Option('Yale', '10', false, true));
+                    form.requestSubmit();
+                    const finished = (tries) => {
+                        const person = document.querySelector('#new_debaters a');
+                        if (!person && tries) return setTimeout(() => finished(tries-1), 50);
+                        back.click();
+                        done(!!person && person.textContent.includes('Sample van der Example')
+                            && document.activeElement === jump && Math.abs(window.scrollY - start) < 2
+                            && before === values() && !form.elements.first_name.value);
+                    };
+                    finished(100);
+                "#, "args":[]
+            }),
+        )
+        .await;
+    assert_eq!(created, true);
+    let count = sqlx::query_scalar::<_, i64>(
+        "SELECT COUNT(*) FROM core_debater WHERE first_name='Sample' AND last_name='van der Example' AND school_id=10",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 1);
     server.abort();
 }
 
@@ -593,14 +913,14 @@ const PUBLIC: &[(&str, &str)] = &[
     ("/core/teams/", ".table"),
     ("/core/tournaments/", ".table"),
     ("/core/motions/", "form"),
-    ("/core/resources/", ".card"),
+    ("/core/resources/", ".directory-search"),
     ("/core/videos/", "form"),
     ("/auth/login/", "input[name='username']"),
     ("/accounts/login/", "input[name='login']"),
-    ("/search/?q=smith", ".card"),
+    ("/search/?q=smith", ".search-results tbody a"),
     ("/core/widgets/recent-results/", ".widget"),
     ("/admin/login/", "#login-form"),
-    ("/api/standings/", ".breadcrumb"),
+    ("/api/standings/", ".response-info pre"),
     ("/llm/?endpoint=/api/schools/", ".standalone-page pre"),
     ("/llm/", ".standalone-page h1"),
 ];
@@ -632,12 +952,12 @@ const STAFF: &[(&str, &str)] = &[
         "[data-duel-modes] a[href='#duel-penalty-personal'][aria-current]",
     ),
     ("/DOTY", "caption"),
-    ("/core/admin-tools/", ".card"),
+    ("/core/admin-tools/", ".admin-tools nav"),
     ("/core/admin/scheduling/", ".card"),
     ("/core/schools/176/edit", ".card"),
     ("/core/debaters/1", ".card"),
-    ("/core/tournaments/269", ".card"),
-    ("/core/tournaments/import/", ".card"),
+    ("/core/tournaments/269", ".event-facts"),
+    ("/core/tournaments/import/", "h1"),
     ("/core/motions/create", "input[type='submit']"),
     ("/admin/", "#content-main"),
 ];

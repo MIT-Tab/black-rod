@@ -1,5 +1,7 @@
 {% extends "base/detail.html" %}
 {% block title %}Motion{% endblock title %}
+{% block record_class %}motion-record{% endblock %}
+{% block record_heading %}Motion{% endblock %}
 {% block detail_view %}
     <p class="lead">{{ object.text }}</p>
     <dl>
