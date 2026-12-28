@@ -81,7 +81,7 @@ fn week_start(day: NaiveDate) -> NaiveDate {
     day - Days::new(u64::from(day.weekday().num_days_from_monday()))
 }
 
-fn uncached(mut response: Response) -> Response {
+pub(super) fn uncached(mut response: Response) -> Response {
     response.headers_mut().insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("max-age=0, no-cache, no-store, must-revalidate, private"),
@@ -89,7 +89,7 @@ fn uncached(mut response: Response) -> Response {
     response
 }
 
-fn render(
+pub(super) fn render(
     state: &AppState,
     user: &session::User,
     uri: &Uri,
@@ -102,7 +102,7 @@ fn render(
     match web::render(template, context! { ..data, ..common }) {
         Ok(html) => uncached((status, [(header::VARY, "Cookie")], Html(html)).into_response()),
         Err(error) => {
-            eprintln!("Immaculate Grid template failed: {error}");
+            eprintln!("Game template {template} failed: {error}");
             StatusCode::INTERNAL_SERVER_ERROR.into_response()
         }
     }
@@ -189,7 +189,7 @@ async fn guesses(pool: &AnyPool, board: u128, user: i64) -> Result<Vec<Guess>, A
         .unwrap_or_default())
 }
 
-fn player_name(row: &sqlx::any::AnyRow, id: i64) -> Result<String, sqlx::Error> {
+pub(super) fn player_name(row: &sqlx::any::AnyRow, id: i64) -> Result<String, sqlx::Error> {
     if row
         .try_get::<Option<&str>, _>("grid_incognito_key")?
         .is_some()
@@ -1058,7 +1058,7 @@ async fn write_guess(
     Ok(query.execute(pool).await?.rows_affected() == 1)
 }
 
-fn redirect_with_message(
+pub(super) fn redirect_with_message(
     path: &str,
     message: Option<&str>,
     headers: &HeaderMap,

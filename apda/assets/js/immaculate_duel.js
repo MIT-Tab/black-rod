@@ -41,14 +41,45 @@ function setupInvite(grid, link) {
   }
 }
 
+export function updateDuelKey(grid) {
+  const key = grid.querySelector(".duel-key-picks");
+  if (!key) return;
+  const cell = grid.querySelector("#immaculate-answer-cell").value;
+  const own = grid.querySelector(`[data-duel-own][data-review-cell="${cell}"]`);
+  const other = grid.querySelector(
+    `[data-duel-square="${cell}"] [data-duel-pick]`,
+  );
+  key.querySelector("[data-key-own]").textContent = own.dataset.duelOwn || "—";
+  key.querySelector("[data-key-opponent]").textContent =
+    other.textContent || "—";
+}
+
+function updateSquares(grid, squares) {
+  squares.forEach(({ points, penalty, name }, index) => {
+    const cell = grid.querySelector(`[data-duel-square="${index}"]`);
+    if (!cell) return;
+    const pick = cell.querySelector("[data-duel-pick]");
+    if (pick) pick.textContent = name || "";
+    const score = cell.querySelector("[data-duel-points]");
+    const blank = penalty ? "" : "—";
+    score.textContent = points == null ? blank : `+${points}`;
+    const lost = cell.querySelector("[data-duel-penalty]");
+    lost.hidden = !penalty;
+    lost.textContent = `−${penalty}`;
+  });
+  updateDuelKey(grid);
+}
+
 function watchRoom(grid) {
   const { duelRoom, version, phase } = grid.dataset;
   const clock = grid.querySelector("[data-duel-clock]");
   const pickerClock = grid.querySelector("[data-picker-clock]");
   const error = grid.querySelector("[data-duel-error]");
+  const reviewing = () => grid.querySelector("dialog[data-answer-key][open]");
   const start = Number(grid.dataset.start);
   const end = Number(grid.dataset.end);
   let offset = Number(grid.dataset.now) - performance.now();
+  let { seen } = grid.dataset;
   let navigating = false;
   let timer;
   let pending = false;
@@ -75,7 +106,7 @@ function watchRoom(grid) {
       clock.textContent = display;
       if (pickerClock) pickerClock.textContent = display;
     }
-    if (end && now >= end) reload();
+    if (end && now >= end && !reviewing()) reload();
   }
 
   function put(selector, value) {
@@ -88,7 +119,7 @@ function watchRoom(grid) {
     if (document.hidden || pending || navigating) return;
     pending = true;
     try {
-      const response = await fetch(`${duelRoom}?state=1`, {
+      const response = await fetch(`${duelRoom}?state=1&seen=${seen}`, {
         cache: "no-store",
         signal: AbortSignal.timeout(10000),
       });
@@ -98,12 +129,12 @@ function watchRoom(grid) {
       }
       if (!response.ok) throw new Error("Room unavailable");
       const state = await response.json();
-      // Let a player finish reviewing answers when a rematch is offered.
-      const reviewing =
-        phase === "finished" &&
-        state.phase === "finished" &&
-        grid.querySelector("dialog[open]");
-      if (state.version !== version && !reviewing) {
+      // Finishing the round or offering a rematch can wait until the
+      // player closes the key. Active guess dialogs still close at timeout.
+      if (
+        state.version !== version &&
+        !(state.phase === "finished" && reviewing())
+      ) {
         reload();
         return;
       }
@@ -114,6 +145,10 @@ function watchRoom(grid) {
       put("[data-opponent-score]", state.opponent.score);
       put("[data-opponent-penalty]", state.opponent.penalty);
       put("[data-opponent-solved]", state.opponent.solved);
+      if (state.opponent.squares) {
+        updateSquares(grid, state.opponent.squares);
+        seen = state.other_moves;
+      }
       const locked = grid.querySelector("[data-opponent-locked]");
       if (locked) locked.hidden = !state.opponent.locked;
     } catch {

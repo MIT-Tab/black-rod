@@ -527,6 +527,14 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/motion_fields.html"),
     ),
     (
+        "link_race/lobby.html",
+        include_str!("../templates/link_race/lobby.html"),
+    ),
+    (
+        "link_race/room.html",
+        include_str!("../templates/link_race/room.html"),
+    ),
+    (
         "immaculate_grid/guess_dialog.html",
         include_str!("../templates/immaculate_grid/guess_dialog.html"),
     ),

@@ -616,6 +616,10 @@ pub(super) async fn public_page_cache(
     next: axum::middleware::Next,
 ) -> Response {
     let method = request.method().clone();
+    // A race click only changes a private game, never the public results it links.
+    if method == Method::POST && request.uri().path().starts_with(crate::link_race::LOBBY) {
+        return next.run(request).await;
+    }
     if matches!(
         method,
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE

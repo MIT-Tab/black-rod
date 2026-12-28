@@ -809,3 +809,128 @@
     font-size: 1.13rem;
   }
 }
+
+// Keep the opponent's three scores aligned with the same three clues. The
+// row has space for both a correct pick and the cost of earlier misses.
+.duel-board {
+  --duel-loss: #9c2736;
+
+  th {
+    text-wrap: pretty;
+  }
+
+  @media (max-width: 575px) {
+    thead td {
+      width: 26%;
+    }
+
+    th {
+      padding-inline: 0.15rem;
+      letter-spacing: -0.01em;
+    }
+
+    .immaculate-square {
+      padding-inline: 0.2rem;
+    }
+
+    .immaculate-square small {
+      font-size: 0.72rem;
+    }
+  }
+
+  @media (max-width: 379px) {
+    width: calc(100% + 1.5rem);
+    margin-inline: -0.75rem;
+    border-spacing: 0.15rem 0.25rem;
+
+    thead td {
+      width: 27%;
+    }
+
+    th {
+      font-size: clamp(0.71rem, 3.3vw, 0.76rem);
+    }
+  }
+
+  .duel-opponent-row {
+    th,
+    td {
+      padding: 0.35rem 0.2rem;
+      border-radius: 0.35rem;
+      background: var(--duel-selected);
+      font-size: 0.82rem;
+      line-height: 1.2;
+      vertical-align: middle;
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+
+    th {
+      font-weight: 600;
+      color: var(--grid-blue);
+    }
+
+    td:has(button) {
+      padding: 0;
+    }
+
+    button {
+      border: 0;
+      border-radius: inherit;
+      padding: 0.45rem 0.2rem;
+      min-height: 44px;
+      width: 100%;
+      background: transparent;
+      color: var(--grid-ink);
+      font-weight: 600;
+      line-height: inherit;
+
+      &:is(:hover, :focus-visible) {
+        outline: 2px solid var(--grid-blue);
+      }
+    }
+
+    [data-duel-pick]:not(:empty) {
+      display: block;
+      margin-bottom: 0.2rem;
+    }
+  }
+}
+
+[data-theme="dark"] .duel-board {
+  --duel-loss: #ffb3b9;
+}
+
+.duel-cell-score {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 0.4rem;
+  color: var(--grid-blue);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+
+  [data-duel-points]:empty {
+    display: none;
+  }
+
+  [data-duel-penalty] {
+    color: var(--duel-loss);
+  }
+}
+
+.duel-key-picks {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: var(--duel-selected);
+  padding: 0.65rem 0.8rem;
+  border-radius: 0.4rem;
+  gap: 0.5rem;
+  overflow-wrap: anywhere;
+
+  span {
+    display: block;
+    font-size: 0.85rem;
+    color: var(--grid-blue);
+  }
+}

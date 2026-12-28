@@ -140,6 +140,26 @@ pub(super) fn missed(guesses: &[Guess]) -> BTreeMap<usize, Vec<&Guess>> {
     cells
 }
 
+// A live duel exposes square totals, never the underlying guesses or IDs.
+// When the viewer can no longer play, include only the successful pick.
+pub(super) fn duel_squares(guesses: &[Guess], reveal: bool) -> Value {
+    let correct = solved(guesses);
+    let misses = missed(guesses);
+    let squares: Vec<_> = (0..CELLS)
+        .map(|i| {
+            let pick = correct.get(&i);
+            let penalty = misses.get(&i).map_or(0, Vec::len) as i64 * WRONG_GUESS_PENALTY;
+            let mut square =
+                json!({"points":pick.and_then(|guess| guess.score), "penalty":penalty});
+            if reveal && let Some(guess) = pick {
+                square["name"] = json!(guess.name);
+            }
+            square
+        })
+        .collect();
+    json!(squares)
+}
+
 #[derive(Clone, Copy, Serialize)]
 pub(super) struct Score {
     pub(super) attempts: usize,

@@ -42,6 +42,7 @@ mod forum_publication;
 pub use forum_publication::ForumPublication;
 mod generated_code;
 mod immaculate;
+mod link_race;
 mod live;
 mod login;
 mod memberships;
@@ -267,6 +268,7 @@ pub struct AppState {
     home: Cache<(uuid::Uuid, i32), Arc<standings::Boards>>,
     home_html: Cache<HomeHtmlKey, Arc<CachedHtml>>,
     page_html: Cache<PageHtmlKey, Arc<CachedHtml>>,
+    link_race: Cache<u64, Arc<link_race::Graph>>,
     page_html_generation: Arc<AtomicU64>,
     stats: Cache<(), Arc<stats::CachedStats>>,
     recent_results: Cache<bool, Arc<String>>,
@@ -344,6 +346,10 @@ impl AppState {
                 .time_to_live(lifetime)
                 .weigher(|_, html: &Arc<CachedHtml>| html.byte_weight())
                 .max_capacity(32 * 1024 * 1024)
+                .build(),
+            link_race: Cache::builder()
+                .time_to_live(lifetime.min(Duration::from_secs(300)))
+                .max_capacity(1)
                 .build(),
             page_html_generation: Arc::new(AtomicU64::new(1)),
             replay: Cache::builder()
@@ -493,6 +499,7 @@ impl AppState {
     pub(crate) fn invalidate_page_html(&self) {
         self.page_html_generation.fetch_add(1, Ordering::AcqRel);
         self.page_html.invalidate_all();
+        self.link_race.invalidate_all();
     }
 
     pub async fn refresh_tournament_sources(&self) -> Result<usize, &'static str> {
