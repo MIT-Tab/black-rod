@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     catalog::{
-        AWARD_WITHOUT_BREAK, CareerRarity, Catalog, Category, OTY_AWARDS, RECENT_TOP_SPEAKER,
-        TOP_FIVE_NOVICE_SPEAKER, TOP_SPEAKER_TEAM_FINALS, TOURNAMENT_WIN, WIN_WITHOUT_AWARD,
-        WON_FINAL,
+        AWARD_WITHOUT_BREAK, CareerRarity, Catalog, Category, OTY_AWARDS, PARTNERS_TOGETHER,
+        RECENT_TOP_SPEAKER, TOP_FIVE_NOVICE_SPEAKER, TOP_SPEAKER_TEAM_FINALS, TOURNAMENT_WIN,
+        WIN_WITHOUT_AWARD, WON_FINAL,
     },
     scoring::{Board, Clue, WIDTH},
 };
@@ -28,6 +28,7 @@ const BROAD: &[&str] = &[
     "speaker:Pro-Am:5",
     AWARD_WITHOUT_BREAK,
     WIN_WITHOUT_AWARD,
+    PARTNERS_TOGETHER,
     "novice_breaks:4",
     "winning_seasons:2",
 ];
@@ -63,13 +64,14 @@ const ONE_PER_BOARD: &[&[&str]] = &[
     ],
     // SOTY and TOTY.
     &["SOTY", "TOTY", "soty_climb", OTY_AWARDS],
-    // Number of partners or of their schools.
+    // Partners in general, not one named partner or school.
     &[
         "placed_partners",
         "partner_schools",
         "partnered_schools",
         "partner_count",
         "winning_partners",
+        PARTNERS_TOGETHER,
     ],
     // Attendance.
     &[
