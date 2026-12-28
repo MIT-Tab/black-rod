@@ -101,6 +101,7 @@ fn a_board_has_one_clue_from_each_group() {
         ("novice_awards:6", "event:Novice"),
         ("SOTY:10", "oty_awards:SOTY or TOTY:10:3"),
         ("partner_count:10", "partnered_schools:4"),
+        ("partnered_schools:4", PARTNERS_TOGETHER),
         ("attendance_year:10", "attendance_career:30"),
         ("winning_seasons:3", "speaks_seasons:4"),
         ("qualified:3", "qual_points:60"),

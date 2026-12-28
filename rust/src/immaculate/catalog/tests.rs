@@ -577,6 +577,69 @@ async fn career_counts_accept_either_division_and_combine_linked_profiles() {
 }
 
 #[tokio::test]
+async fn partners_who_teamed_up_are_counted_by_pair_and_by_person() {
+    let tournaments = [(1, "2025-10-04"), (2, "2026-11-07")];
+    let teams = [
+        // Debaters 1 to 4 have all partnered with each other.
+        (11, 1, 2),
+        (12, 1, 3),
+        (13, 1, 4),
+        (14, 2, 3),
+        (15, 2, 4),
+        (16, 3, 4),
+        // Debater 21 partnered with 8, and 22 with 9, who are the same person.
+        (17, 21, 22),
+        (18, 21, 8),
+        (19, 22, 9),
+        // To debater 23 they are one partner, not two.
+        (20, 23, 8),
+        (21, 23, 9),
+        (22, 8, 9),
+        // Debater 5's partners have only been together on an import and after the board's date.
+        (23, 5, 6),
+        (24, 5, 7),
+        (31, 6, 7),
+        (32, 6, 7),
+    ];
+    let mut sql = teams
+        .map(|(id, left, right)| {
+            format!(
+                "INSERT INTO core_team (id,name,short_name,synthetic) VALUES ({id},'Pair {id}','',{});
+                 INSERT INTO core_team_debaters (team_id,debater_id) VALUES ({id},{left}),({id},{right});",
+                id == 31
+            )
+        })
+        .concat();
+    sql += &placed(1, 1, &(11..=24).chain([31]).collect::<Vec<_>>());
+    sql += &placed(2, 1, &[32]);
+    let pool = small_circuit(&tournaments, &sql).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let day: NaiveDate = "2026-11-06".parse().unwrap();
+    let catalog = load(&mut conn, day, &[]).await.unwrap();
+    let clue = &catalog.clues[PARTNERS_TOGETHER];
+    assert_eq!(
+        people(&catalog, PARTNERS_TOGETHER),
+        BTreeSet::from(["a1", "d1", "d2", "d21", "d22", "d3", "d4"].map(str::to_owned))
+    );
+    assert_eq!(
+        clue.display.label,
+        "Two of their partners also partnered with each other"
+    );
+    assert_eq!(
+        ["d1", "a1", "d21"].map(|id| clue.frequency(id)),
+        [3., 1., 1.]
+    );
+
+    let next_day = load(&mut conn, day + chrono::Days::new(1), &[])
+        .await
+        .unwrap();
+    assert!(
+        BTreeSet::from(["d5", "d6", "d7"].map(str::to_owned))
+            .is_subset(&people(&next_day, PARTNERS_TOGETHER))
+    );
+}
+
+#[tokio::test]
 async fn season_awards_wait_for_the_season_to_end_and_count_every_toty_team() {
     // SOTY rows are season, debater and place. TOTY rows are season, team and place.
     let row = |table: &str, field: &str, (season, id, place): (i32, i64, i64)| {

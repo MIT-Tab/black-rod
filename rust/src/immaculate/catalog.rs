@@ -46,6 +46,7 @@ pub(super) const OTY_AWARDS: &str = "oty_awards";
 pub(super) const AWARD_WITHOUT_BREAK: &str = "award_without_break";
 pub(super) const WIN_WITHOUT_AWARD: &str = "win_without_award";
 pub(super) const WON_FINAL: &str = "won_final";
+pub(super) const PARTNERS_TOGETHER: &str = "partners_together";
 // Progress on the clues about what did not happen, for the near-miss hints.
 pub(super) const EVERY_TIME: i64 = 1;
 pub(super) const UNRECORDED: i64 = 2;
@@ -1533,6 +1534,26 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
             None,
         );
         catalog.set_minimum("multiple_finals", 2);
+    }
+    if let Some(partners) = history.partners.get(person) {
+        // Each pair turns up twice, once from either partner.
+        let pairs = partners
+            .keys()
+            .filter_map(|partner| history.partners.get(partner))
+            .flat_map(HashMap::keys)
+            .filter(|other| partners.contains_key(*other))
+            .count()
+            / 2;
+        if pairs > 0 {
+            catalog.add_lazy(
+                PARTNERS_TOGETHER,
+                || "Two of their partners also partnered with each other".into(),
+                None,
+                person,
+                0..pairs as i64,
+                None,
+            );
+        }
     }
     // Distinct partners only need counting.
     let count = |people: usize| (0..people as i64).collect::<HashSet<_>>();
