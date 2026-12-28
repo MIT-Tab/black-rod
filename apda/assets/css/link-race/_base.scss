@@ -1,0 +1,175 @@
+.link-race {
+  --race-muted: #52627a;
+  --race-tint: #edf5ff;
+  --race-ink: #102f59;
+  --race-navy: #102d52;
+  --race-mint: #7cf4cb;
+  --race-success: #00654e;
+  --race-line: #cddbec;
+  color: var(--ink);
+  max-width: 800px;
+  margin: clamp(0.4rem, 2vw, 1.5rem) auto;
+  overflow-wrap: anywhere;
+
+  h1,
+  h2,
+  h3,
+  p {
+    margin: 0;
+  }
+
+  h1 {
+    margin: 0.7rem 0;
+    font-weight: 700;
+    font-size: clamp(1.8rem, 5vw, 2.65rem);
+    letter-spacing: -0.04em;
+    line-height: 1.18;
+  }
+
+  h2 {
+    font-size: 1.15rem;
+    letter-spacing: -0.02em;
+    font-weight: 600;
+  }
+
+  p {
+    color: var(--race-muted);
+    line-height: 1.6;
+    margin-bottom: 1rem;
+
+    a {
+      text-decoration: underline;
+      text-underline-offset: 0.15em;
+    }
+  }
+
+  .btn {
+    min-height: 44px;
+    font-weight: 600;
+    padding: 0.65rem 1rem;
+    border-radius: 0.5rem;
+    white-space: normal;
+  }
+
+  summary {
+    cursor: pointer;
+  }
+
+  :is(a, button, summary, input, select):focus-visible {
+    outline: 3px solid var(--link);
+    outline-offset: 3px;
+  }
+}
+
+[data-theme="dark"] .link-race {
+  --race-muted: #b4c3d9;
+  --race-tint: #182b43;
+  --race-ink: #e2efff;
+  --race-navy: #142f50;
+  --race-success: #7cf4cb;
+  --race-line: #364e6b;
+}
+
+.race-row,
+.race-actions,
+.race-copy,
+.race-shuffle,
+.race-next {
+  display: flex;
+  align-items: center;
+  gap: 0.8rem;
+}
+
+.race-row {
+  justify-content: space-between;
+}
+
+.race-actions,
+.race-copy {
+  flex-wrap: wrap;
+  margin-top: 1.25rem;
+}
+
+.race-copy input {
+  flex: 1 1 14rem;
+  min-width: 0;
+  height: 44px;
+}
+
+.link-race .race-wait {
+  margin-top: 1rem;
+}
+
+@media (max-width: 520px) {
+  .race-copy {
+    input {
+      flex-basis: 100%;
+    }
+
+    button {
+      flex: 1;
+    }
+  }
+}
+
+.race-actions > a,
+.race-next > a,
+.race-top a,
+.race-mast > a,
+.race-leaders header a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 500;
+}
+
+.race-top {
+  color: var(--race-muted);
+  font-size: 0.93rem;
+  margin-bottom: 0.4rem;
+
+  span {
+    text-align: right;
+  }
+}
+
+.race-error:not([hidden]) {
+  background: #fff0d2;
+  color: #6a3905;
+  border-radius: 0.4rem;
+  padding: 0.6rem;
+  margin: 0.5rem 0;
+  font-size: 0.94rem;
+
+  a {
+    color: #034c8c;
+  }
+}
+
+[data-copied]:not(:empty) {
+  margin-top: 0.8rem;
+  color: var(--race-success);
+}
+
+[data-copied] textarea {
+  min-height: 6.5rem;
+}
+
+// The same checkered flag marks the target in setup, play and the result.
+.race-stop:last-child::before,
+.race-find::before,
+.race-complete h1::before {
+  content: "";
+  flex: none;
+  width: 1.22em;
+  height: 1.4em;
+  border-left: 2px solid currentColor;
+  background: conic-gradient(
+      currentColor 25%,
+      transparent 0 50%,
+      currentColor 0 75%,
+      transparent 0
+    )
+    top left / 0.56em 0.56em;
+  clip-path: polygon(0 0, 100% 0, 100% 60%, 2px 60%, 2px 100%, 0 100%);
+}

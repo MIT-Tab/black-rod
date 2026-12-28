@@ -1,0 +1,292 @@
+// The same score colours follow a player from the start to the finish.
+.race-scoreboard,
+.race-target {
+  color: white;
+  background: var(--race-navy);
+  border-radius: 0.9rem;
+}
+
+.race-scoreboard {
+  padding: clamp(1.1rem, 4vw, 2rem);
+  margin-bottom: 1.2rem;
+
+  h1 {
+    margin: 0;
+    font-size: clamp(1.65rem, 5vw, 2.35rem);
+    text-wrap: balance;
+  }
+
+  h1:focus {
+    outline: none;
+  }
+
+  p {
+    color: #d7e7fa;
+    margin: 0.6rem 0 0;
+  }
+
+  a {
+    color: white;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 0.22em;
+
+    &:is(:hover, :focus-visible) {
+      color: var(--race-mint);
+      outline-color: var(--race-mint);
+    }
+  }
+}
+
+.race-finish {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.2rem 1rem;
+  margin-top: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  font-size: 1.1rem;
+  font-weight: 500;
+
+  strong {
+    font-size: clamp(2.45rem, 8vw, 3.75rem);
+    line-height: 1.12;
+    font-weight: 700;
+    letter-spacing: -0.045em;
+    color: var(--race-mint);
+  }
+}
+
+.race-result {
+  font-variant-numeric: tabular-nums;
+}
+
+.race-scoreboard .race-optimal {
+  display: flex;
+  align-items: baseline;
+  gap: 0.5rem;
+  color: var(--race-mint);
+  font-weight: 600;
+
+  &::before {
+    content: "";
+    flex: none;
+    width: 0.8rem;
+    height: 0.48rem;
+    border: solid currentColor;
+    border-width: 0 0 3px 3px;
+    transform: translateY(-0.18rem) rotate(-45deg);
+  }
+}
+
+.race-verdict {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.25rem 1rem;
+
+  span {
+    color: #d7e7fa;
+    font-variant-numeric: tabular-nums;
+    font-weight: 600;
+  }
+}
+
+.race-complete h1 {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.45em;
+
+  &::before {
+    margin-top: 0.19em;
+    font-size: 0.72em;
+    color: var(--race-mint);
+    transform-origin: left bottom;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .race-complete h1::before {
+    animation: race-arrival 320ms ease-out;
+  }
+
+  @keyframes race-arrival {
+    from {
+      transform: rotate(-22deg) scale(0.75);
+    }
+    60% {
+      transform: rotate(6deg);
+    }
+  }
+}
+
+.race-scores {
+  width: 100%;
+  margin-top: 0.9rem;
+  font-variant-numeric: tabular-nums;
+  color: #d7e7fa;
+
+  th,
+  td {
+    padding: 0.55rem 0 0.55rem clamp(1rem, 5vw, 3rem);
+    white-space: nowrap;
+    text-align: right;
+  }
+
+  th:first-child {
+    padding-left: 0;
+    text-align: left;
+    white-space: normal;
+    width: 100%;
+  }
+
+  th {
+    font-weight: 500;
+  }
+
+  thead {
+    font-size: 0.88rem;
+  }
+
+  tbody {
+    tr {
+      border-top: 1px solid #ffffff40;
+    }
+
+    td:nth-child(2) {
+      color: white;
+      font-weight: 700;
+      font-size: 1.2em;
+    }
+
+    .race-winner :is(th, td:nth-child(2)) {
+      font-weight: 700;
+      color: var(--race-mint);
+    }
+  }
+}
+
+.race-next {
+  flex-wrap: wrap;
+  justify-content: space-between;
+  row-gap: 0.4rem;
+
+  .race-actions {
+    margin: 0;
+  }
+
+  // Reserve room for both “Rematch” and an incoming “Accept rematch”.
+  button[value="ready"] {
+    min-width: 10.5em;
+  }
+
+  @media (max-width: 365px) {
+    &,
+    .btn {
+      font-size: 0.92rem;
+    }
+  }
+}
+
+.race-countdown {
+  text-align: center;
+  padding-block: 3rem;
+
+  strong {
+    display: block;
+    line-height: 1.15;
+    font-size: 6rem;
+    color: var(--race-mint);
+  }
+}
+
+.race-review {
+  margin-top: 1rem;
+  display: grid;
+  gap: 1rem 1.6rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+
+  h2 {
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--race-line);
+    line-height: 1.4;
+  }
+}
+
+.race-trail {
+  list-style: none;
+  padding: 0;
+  margin: 0.35rem 0 0;
+  --step: 1.55rem;
+
+  li {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    min-height: 2.75rem;
+    line-height: 1.3;
+  }
+
+  li::before {
+    position: absolute;
+    content: "";
+    top: 0;
+    bottom: 0;
+    left: calc(var(--step) / 2 - 1px);
+    border-left: 2px solid var(--race-line);
+  }
+
+  li:first-child::before {
+    top: 50%;
+  }
+
+  li:last-child::before {
+    bottom: 50%;
+  }
+
+  .race-step {
+    position: relative;
+    flex: none;
+    display: grid;
+    place-items: center;
+    min-width: var(--step);
+    height: var(--step);
+    border-radius: 1rem;
+    color: var(--race-ink);
+    background: var(--race-tint);
+    border: 1px solid var(--race-line);
+    font-size: 0.8rem;
+    font-weight: 600;
+  }
+
+  li:first-child .race-step {
+    color: transparent;
+    background: var(--page-background);
+    border: 0.28rem solid var(--link);
+  }
+
+  .race-arrival .race-step {
+    background: var(--race-success);
+    color: var(--page-background);
+    border-color: transparent;
+  }
+
+  a {
+    min-height: 44px;
+    padding: 0.68rem 0;
+    font-weight: 500;
+  }
+
+  small {
+    color: var(--race-muted);
+    white-space: nowrap;
+  }
+}
+
+@media (max-width: 450px) {
+  .race-scores {
+    font-size: 0.91rem;
+  }
+}

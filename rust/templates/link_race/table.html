@@ -12,7 +12,7 @@
     <tbody>
         {% for entry in board.entries %}
             <tr{% if entry.me and not board.personal %} class="race-me"{% endif %}>
-                <td>{{ entry.rank }}</td>
+                <td{% if entry.rank == 1 %} class="race-first"{% endif %}>{{ entry.rank }}</td>
                 <th scope="row">
                     {% if board.personal %}
                         <a href="{{ entry.url }}">{{ entry.day }} <span aria-hidden="true">→</span></a>

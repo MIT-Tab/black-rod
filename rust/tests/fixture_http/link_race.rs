@@ -106,6 +106,11 @@ impl Pair {
     }
 }
 
+pub(super) async fn practice_url(pool: &AnyPool) -> String {
+    let [from, to] = Pair::seed(pool).await.people;
+    format!("{LOBBY}?from={from}&to={to}")
+}
+
 #[tokio::test]
 async fn solo_links_reject_shortcuts_and_stale_clicks_and_restore_the_finished_route() {
     let (_dir, pool) = support::empty_sqlite().await;

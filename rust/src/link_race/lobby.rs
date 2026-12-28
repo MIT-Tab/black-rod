@@ -47,8 +47,12 @@ pub(super) async fn lobby_data(
         _ => "daily",
     };
     let mode = Mode::parse(query).unwrap_or_default();
-    let mut data = json!({"category":category,"section":category,"mode":mode,
-        "recent":store::recent(&state.pool,id,&graph).await?});
+    let mut recent = store::recent(&state.pool, id, &graph).await?;
+    if category == "daily" {
+        // Today's attempt already has a resume or review link above the standings.
+        recent.retain(|race| race["daily"] != key);
+    }
+    let mut data = json!({"category":category,"section":category,"mode":mode,"recent":recent});
     if category == "daily" {
         data["day"] = json!(day);
         data["date"] = json!(day.format("%A, %B %-d").to_string());

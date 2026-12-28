@@ -1,0 +1,93 @@
+<form method="post" class="race-board" data-board="{{ current.key }}">
+    {% csrf_token %}
+    <input type="hidden" name="round" value="{{ live.round }}">
+    <input type="hidden" name="clicks" value="{{ live.clicks }}">
+    <div class="race-sidebar">
+        <header class="race-target">
+            <div class="race-row">
+                <div class="race-find">
+                    <strong>Find {{ goal.name }}</strong>
+                    <span>{{ goal.detail }}</span>
+                </div>
+                <div class="race-time">
+                    {% if mode == "links" %}
+                        <strong>{{ clicks(live.clicks) }}</strong>
+                        <span data-clock role="timer">0:00</span>
+                    {% else %}
+                        <strong data-clock role="timer">0:00</strong>
+                        <span>{{ clicks(live.clicks) }}</span>
+                    {% endif %}
+                </div>
+            </div>
+            {% if not solo %}
+                <div class="race-opponent" role="status">
+                    <span>{{ opponent }}</span>
+                    <span><span data-other>{{ clicks(live.other_clicks) }}</span><span data-other-finished{% if not live.other_finished %} hidden{% endif %}> · Finished</span></span>
+                </div>
+            {% endif %}
+            <p class="race-error" data-error hidden role="status"></p>
+        </header>
+        <div class="race-tools">
+            {% if back %}
+                <button type="submit" name="go" value="{{ back.key }}" class="race-back"
+                        title="Back to {{ back.name }} (+1 {% if ranked %}link{% else %}click{% endif %})">← Back (+1)</button>
+            {% endif %}
+            <details class="race-history">
+                <summary>Your route</summary>
+                {{ trail(path) }}
+            </details>
+            <details class="race-concede">
+                <summary>{% if solo %}Give up{% else %}Concede{% endif %}</summary>
+                <button class="btn btn-outline-danger" name="action" value="concede">{% if daily %}Give up today’s only attempt{% elif solo %}End race and show route{% else %}Concede to {{ opponent }}{% endif %}</button>
+            </details>
+        </div>
+    </div>
+    <div class="race-record">
+        {% if unavailable %}
+            <p role="status">A record in this race is no longer available. <a href="/games/link-race/">Choose another pair</a></p>
+        {% else %}
+            <h1 tabindex="-1">{{ current.name }}</h1>
+            {% if current.schools or current.season %}
+                <div class="race-description">
+                    {% if current.tournament and current.schools %}Hosted by {% endif %}
+                    {% for school in current.schools %}
+                        <button name="go" value="{{ school.key }}">{{ school.name }}</button>
+                    {% endfor %}
+                    {% if current.season %}<span>{{ current.season }}</span>{% endif %}
+                </div>
+            {% endif %}
+            {% if current.sections|length > 1 %}
+                <nav aria-label="Jump to links" class="race-jump">
+                    <span>Jump to</span>
+                    {% for section in current.sections %}
+                        <a href="#links-{{ loop.index }}">{% if section.title == "Tournament results" %}Results{% elif section.title == "Hosted tournaments" %}Tournaments{% else %}{{ section.title }}{% endif %}</a>
+                    {% endfor %}
+                </nav>
+            {% endif %}
+            <div class="race-sections">
+                {% for section in current.sections %}
+                    <section id="links-{{ loop.index }}" tabindex="-1">
+                        <div class="race-row">
+                            <h2>{{ section.title }} <span>{{ section.items|length }}</span></h2>
+                            {% if section.by_year %}
+                                <label hidden>Last season <select data-season><option value="">All</option></select></label>
+                            {% endif %}
+                        </div>
+                        <div class="race-links">
+                            {% for item in section.items %}
+                                {% if section.by_year and (loop.first or item.season != loop.previtem.season) %}
+                                    <h3>{{ item.season or "Season unknown" }}</h3>
+                                {% endif %}
+                                <button name="go" value="{{ item.key }}">
+                                    <span>{{ item.name }}</span>
+                                    {% if item.detail and not section.by_year %}<small>{{ item.detail }}</small>{% endif %}
+                                    {% for award in item.awards %}<small>{{ award }}</small>{% endfor %}
+                                </button>
+                            {% endfor %}
+                        </div>
+                    </section>
+                {% endfor %}
+            </div>
+        {% endif %}
+    </div>
+</form>
