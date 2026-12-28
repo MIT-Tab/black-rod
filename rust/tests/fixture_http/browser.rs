@@ -135,6 +135,40 @@ impl Driver {
         .await;
     }
 
+    async fn visit_standings_and_check_ties(&self, base: &str) {
+        self.visit(&format!("{base}/?season=2025")).await;
+        let failures = self
+            .evaluate(
+                r#"return (async () => {
+                    const failures = [];
+                    for (const tab of ['soty', 'toty']) {
+                        document.getElementById(tab + '_button').click();
+                        await document.fonts.ready;
+                        const ranks = [...document.querySelectorAll(`#${tab} tbody td:first-child`)]
+                            .filter(cell => cell.textContent.trim().startsWith('T-'));
+                        if (!ranks.length) failures.push(`${tab}: no tied ranks`);
+                        for (const cell of ranks) {
+                            // A medal can have its own box below the rank. Measure just the label.
+                            const label = cell.textContent.trim();
+                            const text = [...cell.childNodes].find(node =>
+                                node.nodeType === Node.TEXT_NODE && node.data.trim() === label);
+                            if (!text) throw new Error(`Missing rank text for ${tab} ${label}`);
+                            const range = document.createRange();
+                            range.selectNodeContents(text);
+                            const rects = range.getClientRects();
+                            const bounds = cell.getBoundingClientRect();
+                            if (rects.length !== 1 || rects[0].left < bounds.left - 1 ||
+                                rects[0].right > bounds.right + 1) failures.push(`${tab}: ${label}`);
+                        }
+                    }
+                    return failures;
+                })();"#,
+                json!([]),
+            )
+            .await;
+        assert_eq!(failures, json!([]), "Tied ranks must fit on one line");
+    }
+
     async fn audit(&self, base: &str, axe: &str, pages: &[(&str, &str)]) {
         for (path, selector) in pages {
             self.visit(&format!("{base}{path}")).await;
@@ -201,7 +235,7 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     let axe = std::fs::read_to_string(root.join("node_modules/axe-core/axe.min.js")).unwrap();
 
     let desktop = Driver::start(false).await;
-    desktop.visit(&base).await;
+    desktop.visit_standings_and_check_ties(&base).await;
     desktop
         .evaluate("localStorage.setItem('theme', 'dark');", json!([]))
         .await;
@@ -211,7 +245,7 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     drop(desktop);
 
     let mobile = Driver::start(true).await;
-    mobile.visit(&format!("{base}/?season=2025")).await;
+    mobile.visit_standings_and_check_ties(&base).await;
     let standings = mobile
         .evaluate(
             r#"return (async () => {
@@ -264,12 +298,6 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                         }
                     }
                     if (tab !== 'coty') {
-                        for (const rank of board.querySelectorAll('tbody td:first-child')) {
-                            if (!rank.textContent.trim().startsWith('T-')) continue;
-                            const range = document.createRange();
-                            range.selectNodeContents(rank);
-                            if (range.getClientRects().length !== 1) misfitWords.push(rank.textContent.trim());
-                        }
                         for (const link of board.querySelectorAll('tbody td:nth-child(n+5) a')) {
                             const label = link.textContent.trim();
                             if (tab === 'soty' && hosts.has(link.href)) {
