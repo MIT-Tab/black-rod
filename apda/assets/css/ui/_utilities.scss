@@ -127,7 +127,7 @@ $sides: (
   white-space: nowrap;
 }
 
-.bg-primary { background-color: #045fb0 !important; }
+.bg-primary { background-color: var(--nav-background) !important; }
 .bg-warning { background-color: #f4d788 !important; }
 .text-info { color: var(--ui-ink) !important; }
 .text-body { color: var(--ui-ink) !important; }

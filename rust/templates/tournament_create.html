@@ -1,4 +1,5 @@
 {% extends "base/create.html" %}
+{% block form_heading %}Create tournament{% endblock %}
 {% block form %}
     <form action="" method="POST" novalidate>
         <input type="hidden" name="csrfmiddlewaretoken" value="{{ csrf }}">

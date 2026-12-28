@@ -2,109 +2,123 @@
 {% block jquery %}
     {% if tag_filters %}<script src="/static/admin/js/vendor/jquery/jquery.min.js"></script>{% endif %}
 {% endblock jquery %}
-{% block content %}
-    <div class="directory row mt-lg-5 ml-lg-2 mr-lg-2 mb-lg-5 m-1">
-        <div class="col-lg-3">
-            {% for message in messages %}<div class="alert alert-info m-2">{{ message }}</div>{% endfor %}
-            {% if warning %}<div class="alert {% if motion_warning %}alert-info{% else %}alert-warning{% endif %} m-2" role="alert">{{ warning }}</div>{% endif %}
-            <div class="card m-2">
-                <div class="card-body">
-                    <h5 class="card-title">Search</h5>
-                    <form action="" method="GET">
-                        {% if tag_filters %}{% include "autocomplete_media.html" %}{% endif %}
-                        {% for field in fields %}
-                            <div id="div_id_{{ field.name }}" class="form-group">
-                                <label for="id_{{ field.name }}" class="">{{ field.label }}</label>
-                                <div>
-                                    {% if field.autocomplete %}
-                                        <select name="{{ field.name }}" id="id_{{ field.name }}" class="taggitselect2 form-control" data-autocomplete-light-language="en" data-autocomplete-light-url="{{ field.autocomplete }}" data-autocomplete-light-function="select2" data-tags="," multiple>
-                                            {% for value, label in field.options %}<option value="{{ value }}" selected>{{ label }}</option>{% endfor %}
-                                        </select>
-                                    {% elif field.options %}
-                                        <select name="{{ field.name }}" class="select form-control" id="id_{{ field.name }}">
-                                            {% for value, label in field.options %}<option value="{{ value }}"{% if field.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
-                                        </select>
-                                    {% elif field.date %}
-                                        <input type="date" name="{{ field.name }}" class="dateinput form-control" id="id_{{ field.name }}"{% if field.value %} value="{{ field.value }}"{% endif %}>
-                                    {% elif field.numeric %}
-                                        <input type="number" name="{{ field.name }}" step="any" class="numberinput form-control" id="id_{{ field.name }}"{% if field.value %} value="{{ field.value }}"{% endif %}>
-                                    {% else %}
-                                        <input type="text" name="{{ field.name }}" class="textinput textInput form-control" id="id_{{ field.name }}"{% if field.value %} value="{{ field.value }}"{% endif %}>
-                                    {% endif %}
-                                </div>
-                            </div>
-                        {% endfor %}
-                        {% if season_filters %}
-                            <div id="div_id_season_filter" class="form-group">
-                                <label class="">Season Filter</label>
-                                <div>
-                                    {% for field in season_filters %}
-                                        <select name="{{ field.name }}" class="form-control select" id="id_{{ field.name }}">
-                                            {% for value, label in field.options %}<option value="{{ value }}"{% if field.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
-                                        </select>
-                                    {% endfor %}
-                                </div>
-                            </div>
-                        {% endif %}
-                        <div class="d-flex flex-wrap align-items-center">
-                            <input type="submit" class="btn btn-info" value="Search">
-                            {% if random_url %}<button type="submit" class="btn btn-secondary ml-2" formaction="{{ random_url }}">Random</button>{% endif %}
-                            {% if clear_url %}<a class="btn btn-outline-secondary ml-2" href="{{ clear_url }}">Clear</a>{% endif %}
-                        </div>
-                    </form>
-                </div>
-            </div>
-        </div>
-        <div class="col-lg-9">
-            <div class="card m-2">
-                <div class="card-body">
-                    <h5 class="card-title">{{ title }}{% include "base/_buttons.html" %}</h5>
-                    {% set standings = request.path in ['/core/toty', '/core/soty', '/core/noty'] %}
-                    {% if standings %}<script type="application/json" id="school-abbreviations">{{ school_abbreviations|html_json }}</script>{% endif %}
-                    <div class="table-container">
-                        <div class="table-responsive{% if standings %} standings-scroll{% endif %}{% if request.path == '/core/toty' %} team-standings{% endif %}">
-                            <table class="table {% if striped %}table-striped{% else %}table-hover{% endif %}">
-                                <thead>
-                                    <tr>
-                                        {% for field in columns %}
-                                            <th{% if field.url %} class="{{ field.class }}"{% endif %}>
-                                                {% if field.url %}<a href="{{ field.url }}">{{ field.label }}{% if field.desc %} <span aria-label="Sorted descending">▾</span>{% elif field.asc %} <span aria-label="Sorted ascending">▴</span>{% endif %}</a>{% else %}{{ field.label }}{% endif %}
-                                            </th>
-                                        {% endfor %}
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for row in rows %}
-                                        <tr class="{{ loop.cycle('even', 'odd') }}">
-                                            {% for pieces in row %}
-                                                {% if standings and loop.index > 4 %}
-                                                    {% set result = pieces[0][0]|split(' ', 1) %}
-                                                    <td>{{ result.0 }}{% if result.1 %} <span class="marker-name">{{ result.1 }}</span>{% endif %}</td>
-                                                {% else %}
-                                                    <td{% if resource_rows and loop.index in [3, 5] %} style="white-space: nowrap;"{% endif %}>{% for piece in pieces %}{% if piece.1 %}<a href="{{ piece.1 }}">{{ piece.0 }}</a>{% else %}{{ piece.0 }}{% endif %}{% if not loop.last %}{% if comma_cells %}, {% elif standings %}<span class="partner-separator"> and </span>{% else %} and {% endif %}{% endif %}{% endfor %}</td>
-                                                {% endif %}
-                                            {% endfor %}
-                                        </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
-                        </div>
-                        {% if pagination %}
-                            <nav aria-label="Table navigation">
-                                <ul class="pagination justify-content-left">
-                                    {% if previous %}<li class="previous page-item"><a href="{{ previous }}" class="page-link"><span aria-hidden="true">&laquo;</span></a></li>{% endif %}
-                                    {% for page in pagination %}
-                                        <li class="page-item{% if page.active %} active{% endif %}">
-                                            <a class="page-link"{% if page.url %} href="{{ page.url }}"{% endif %}>{{ page.label }}</a>
-                                        </li>
-                                    {% endfor %}
-                                    {% if next %}<li class="next page-item"><a href="{{ next }}" class="page-link"><span aria-hidden="true">&raquo;</span></a></li>{% endif %}
-                                </ul>
-                            </nav>
-                        {% endif %}
-                    </div>
-                </div>
-            </div>
+{% block title %}{{ title }} · APDA Results{% endblock title %}
+{% macro search_field(field) %}
+    <div id="div_id_{{ field.name }}" class="form-group">
+        <label for="id_{{ field.name }}">{{ field.label }}</label>
+        <div>
+            {% if field.autocomplete %}
+                <select name="{{ field.name }}" id="id_{{ field.name }}" class="taggitselect2 form-control" data-autocomplete-light-language="en" data-autocomplete-light-url="{{ field.autocomplete }}" data-autocomplete-light-function="select2" data-tags="," multiple>
+                    {% for value, label in field.options %}<option value="{{ value }}" selected>{{ label }}</option>{% endfor %}
+                </select>
+            {% elif field.options %}
+                <select name="{{ field.name }}" class="select form-control" id="id_{{ field.name }}">
+                    {% for value, label in field.options %}<option value="{{ value }}"{% if field.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                </select>
+            {% elif field.date %}
+                <input type="date" name="{{ field.name }}" class="dateinput form-control" id="id_{{ field.name }}"{% if field.value %} value="{{ field.value }}"{% endif %}>
+            {% elif field.numeric %}
+                <input type="number" name="{{ field.name }}" step="any" class="numberinput form-control" id="id_{{ field.name }}"{% if field.value %} value="{{ field.value }}"{% endif %}>
+            {% else %}
+                <input type="text" name="{{ field.name }}" class="textinput textInput form-control" id="id_{{ field.name }}"{% if field.value %} value="{{ field.value }}"{% endif %}>
+            {% endif %}
         </div>
     </div>
+{% endmacro %}
+{% block content %}
+<main class="directory" data-directory="{{ request.path }}">
+    <header class="results-heading">
+        <h1>{{ title }}</h1>
+        {% include "base/_buttons.html" %}
+        {% if count %}
+            <span class="result-count">
+                {% if pagination %}{{ first|intcomma }}–{{ last|intcomma }} of {% endif %}{{ count|intcomma }}
+                {% if not pagination %}result{% if count != 1 %}s{% endif %}{% endif %}
+            </span>
+        {% endif %}
+    </header>
+    <form method="get" class="directory-search" role="search" aria-label="{{ title }}">
+        <h2>Search</h2>
+        {% if tag_filters %}{% include "autocomplete_media.html" %}{% endif %}
+        <div class="quick-fields">
+            {% for field in quick_fields %}{{ search_field(field) }}{% endfor %}
+        </div>
+        {% if more_fields or season_filters %}
+            <details class="more-fields"{% if show_more %} open{% endif %}>
+                <summary>More filters</summary>
+                <div class="extra-fields">
+                    {% for field in more_fields %}{{ search_field(field) }}{% endfor %}
+                    {% if season_filters %}
+                        <div id="div_id_season_filter" class="form-group">
+                            <label for="id_{{ season_filters[0].name }}">Season activity</label>
+                            <div>
+                                {% for field in season_filters %}
+                                    <select name="{{ field.name }}" class="form-control select" id="id_{{ field.name }}"{% if not loop.first %} aria-label="Season"{% endif %}>
+                                        {% for value, label in field.options %}<option value="{{ value }}"{% if field.value == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+                                    </select>
+                                {% endfor %}
+                            </div>
+                        </div>
+                    {% endif %}
+                </div>
+            </details>
+        {% endif %}
+        <div class="filter-actions">
+            <input type="submit" class="btn btn-primary" value="Search">
+            {% if random_url %}<button type="submit" class="btn btn-outline-primary" formaction="{{ random_url }}">Random</button>{% endif %}
+            {% if clear_url %}<a href="{{ clear_url }}">Clear</a>{% endif %}
+        </div>
+    </form>
+    <section class="directory-results" aria-label="Results">
+        {% for message in messages %}<div class="alert alert-info">{{ message }}</div>{% endfor %}
+        {% if warning %}<div class="alert {% if motion_warning %}alert-info{% else %}alert-warning{% endif %}" role="alert">{{ warning }}</div>{% endif %}
+        {% set standings = request.path in ['/core/toty', '/core/soty', '/core/noty'] %}
+        {% if standings %}<script type="application/json" id="school-abbreviations">{{ school_abbreviations|html_json }}</script>{% endif %}
+        <div class="table-container">
+            <div class="table-responsive{% if standings %} standings-scroll{% endif %}{% if request.path == '/core/toty' %} team-standings{% endif %}">
+                <table aria-label="{{ title }}" class="table {% if striped %}table-striped{% else %}table-hover{% endif %}">
+                    <thead>
+                        <tr>
+                            {% for field in columns %}
+                                <th scope="col"{% if field.desc %} aria-sort="descending"{% elif field.asc %} aria-sort="ascending"{% endif %}{% if field.url %} class="{{ field.class }}"{% endif %}>
+                                    {% if field.url %}<a href="{{ field.url }}">{{ field.label }}{% if field.desc %} <span aria-label="Sorted descending">▾</span>{% elif field.asc %} <span aria-label="Sorted ascending">▴</span>{% endif %}</a>{% else %}{{ field.label }}{% endif %}
+                                </th>
+                            {% endfor %}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in rows %}
+                            <tr class="{{ loop.cycle('even', 'odd') }}">
+                                {% for pieces in row %}
+                                    {% if standings and loop.index > 4 %}
+                                        {% set result = pieces[0][0]|split(' ', 1) %}
+                                        <td>{{ result.0 }}{% if result.1 %} <span class="marker-name">{{ result.1 }}</span>{% endif %}</td>
+                                    {% else %}
+                                        <td{% if resource_rows and loop.index in [3, 5] %} style="white-space: nowrap;"{% endif %}>{% for piece in pieces %}{% if piece.1 %}<a href="{{ piece.1 }}">{{ piece.0 }}</a>{% else %}{{ piece.0 }}{% endif %}{% if not loop.last %}{% if comma_cells %}, {% elif standings %}<span class="partner-separator"> and </span>{% else %} and {% endif %}{% endif %}{% endfor %}</td>
+                                    {% endif %}
+                                {% endfor %}
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+            {% if not rows %}
+                <p class="directory-empty">No results{% if clear_url %} match these filters{% endif %}.</p>
+            {% endif %}
+            {% if pagination %}
+                <nav aria-label="Table navigation">
+                    <ul class="pagination justify-content-left">
+                        {% if previous %}<li class="previous page-item"><a href="{{ previous }}" class="page-link" aria-label="Previous page"><span aria-hidden="true">&laquo;</span></a></li>{% endif %}
+                        {% for page in pagination %}
+                            <li class="page-item{% if page.active %} active{% endif %}">
+                                <a class="page-link"{% if page.active %} aria-current="page"{% endif %}{% if page.url %} href="{{ page.url }}"{% endif %}>{{ page.label }}</a>
+                            </li>
+                        {% endfor %}
+                        {% if next %}<li class="next page-item"><a href="{{ next }}" class="page-link" aria-label="Next page"><span aria-hidden="true">&raquo;</span></a></li>{% endif %}
+                    </ul>
+                </nav>
+            {% endif %}
+        </div>
+    </section>
+</main>
 {% endblock content %}

@@ -1,3 +1,11 @@
+use std::{
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
 use axum::{
     extract::{OriginalUri, Path, Request, State},
     http::{HeaderMap, Method, StatusCode},
@@ -7,12 +15,12 @@ use chrono::NaiveDate;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{AnyConnection, AnyPool, Row};
-use tokio_stream::StreamExt;
+use sqlx::{AnyConnection, AnyPool, AssertSqlSafe, Row, any::AnyRow};
 
 use crate::{
     AppState, flash, login,
     session::{self, StoredSession},
+    standings,
 };
 
 use super::{
@@ -43,10 +51,148 @@ fn seed() -> Result<u128, ring::error::Unspecified> {
     Ok(u128::from_be_bytes(bytes))
 }
 
+/// A prepared board can be this old. Some staff edits do not announce a results change.
+const PREPARED_LIFETIME: Duration = Duration::from_secs(300);
+
+struct Prepared {
+    day: NaiveDate,
+    results: uuid::Uuid,
+    since: Instant,
+    board: Board,
+}
+
+/// One unplayed board, built after the last one was handed out so the next
+/// player does not wait for it.
+pub(crate) struct NextBoard {
+    enabled: bool,
+    slot: Mutex<Option<Prepared>>,
+    preparing: Arc<tokio::sync::Mutex<()>>,
+    /// Held by the one player who waits for the board being prepared.
+    waiting: tokio::sync::Mutex<()>,
+    /// Players building their own board.
+    building: AtomicUsize,
+}
+
+struct Building<'a>(&'a AtomicUsize);
+
+impl<'a> Building<'a> {
+    fn start(count: &'a AtomicUsize) -> Self {
+        count.fetch_add(1, Ordering::AcqRel);
+        Self(count)
+    }
+}
+
+impl Drop for Building<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+impl NextBoard {
+    pub(crate) fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            slot: Mutex::default(),
+            preparing: Arc::default(),
+            waiting: tokio::sync::Mutex::default(),
+            building: AtomicUsize::new(0),
+        }
+    }
+
+    fn slot(&self) -> std::sync::MutexGuard<'_, Option<Prepared>> {
+        self.slot
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Removes the board, so no two players are given the same one.
+    fn take(&self, day: NaiveDate, results: uuid::Uuid) -> Option<Board> {
+        self.slot()
+            .take()
+            .filter(|next| {
+                next.day == day
+                    && next.results == results
+                    && next.since.elapsed() < PREPARED_LIFETIME
+            })
+            .map(|next| next.board)
+    }
+}
+
 pub(super) async fn generate(
     state: &AppState,
     day: NaiveDate,
 ) -> Result<Option<Board>, crate::ApiError> {
+    let results = if state.next_board.enabled {
+        standings::generation(state).await
+    } else {
+        None
+    };
+    let Some(results) = results else {
+        return build(state, day).await;
+    };
+    let board = match prepared(state, day, results).await? {
+        Some(board) => Some(board),
+        None => {
+            let _building = Building::start(&state.next_board.building);
+            build(state, day).await?
+        }
+    };
+    prepare(state, day, results);
+    Ok(board)
+}
+
+async fn prepared(
+    state: &AppState,
+    day: NaiveDate,
+    results: uuid::Uuid,
+) -> Result<Option<Board>, crate::ApiError> {
+    let next = &state.next_board;
+    let mut board = next.take(day, results);
+    if board.is_none()
+        && next.preparing.try_lock().is_err()
+        && let Ok(_first) = next.waiting.try_lock()
+    {
+        drop(next.preparing.lock().await);
+        board = next.take(day, results);
+    }
+    // Someone may have been hidden from the grid since it was built.
+    if let Some(board) = board
+        && clues_visible(&state.pool, &board).await?
+    {
+        return Ok(Some(board));
+    }
+    Ok(None)
+}
+
+/// Builds the next board in the background. Skipped while players are building
+/// their own, so a rush never costs more builds than it has players.
+fn prepare(state: &AppState, day: NaiveDate, results: uuid::Uuid) {
+    if state.next_board.building.load(Ordering::Acquire) > 0 {
+        return;
+    }
+    let Ok(preparing) = state.next_board.preparing.clone().try_lock_owned() else {
+        return;
+    };
+    let state = state.clone();
+    tokio::spawn(async move {
+        let since = Instant::now();
+        match build(&state, day).await {
+            Ok(Some(board)) => {
+                *state.next_board.slot() = Some(Prepared {
+                    day,
+                    results,
+                    since,
+                    board,
+                });
+            }
+            Ok(None) => {}
+            Err(error) => eprintln!("Could not prepare the next practice board: {error:?}"),
+        }
+        drop(preparing);
+    });
+}
+
+async fn build(state: &AppState, day: NaiveDate) -> Result<Option<Board>, crate::ApiError> {
     let id = seed().map_err(|_| crate::ApiError::Serialization)?;
     let mut conn = state.pool.acquire().await?;
     let catalog = catalog::load(&mut conn, day, &[]).await?;
@@ -315,38 +461,39 @@ async fn save(conn: &mut AnyConnection, play: &Play, user: i64) -> Result<(), cr
     Ok(())
 }
 
+fn consider_games(personal: &mut PersonalBests, rows: &[AnyRow]) -> Result<(), crate::ApiError> {
+    for row in rows {
+        let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
+        personal.consider(
+            row.try_get("completed_at")?,
+            Some(row.try_get("play_id")?),
+            scoring::breakdown(&guesses),
+            &guesses,
+        );
+    }
+    Ok(())
+}
+
 async fn personal_summary(
     pool: &AnyPool,
     viewer: i64,
     data: &mut Value,
 ) -> Result<(), crate::ApiError> {
-    // Only read this player's guesses here. Published boards can be much larger.
-    let mut rows = sqlx::query(
-        "SELECT CAST(id AS BIGINT) AS play_id, share_key, CAST(guesses AS TEXT) AS guesses,
-                CAST(completed_at AS TEXT) AS completed_at
-         FROM core_immaculategridinfiniteplay WHERE user_id=$1",
-    )
-    .bind(viewer)
-    .fetch(pool);
     let mut personal = PersonalBests::new(false);
-    let current = data["board_id"]
-        .as_str()
-        .and_then(|value| value.parse::<u128>().ok())
-        .map(|id| format!("{id:032x}"));
+    consider_games(&mut personal, &best_games(pool, 2, Some(viewer)).await?)?;
     let mut saved_id = None;
-    while let Some(row) = rows.next().await {
-        let row = row?;
-        let play_id = row.try_get("play_id")?;
-        if current.as_deref() == Some(row.try_get::<&str, _>("share_key")?) {
-            saved_id = Some(play_id);
-        }
-        let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
-        personal.consider(
-            row.try_get("completed_at")?,
-            Some(play_id),
-            scoring::breakdown(&guesses),
-            &guesses,
-        );
+    if data["finished"] == true
+        && let Some(board) = data["board_id"]
+            .as_str()
+            .and_then(|value| value.parse::<u128>().ok())
+    {
+        saved_id = sqlx::query_scalar::<_, i64>(
+            "SELECT CAST(id AS BIGINT) FROM core_immaculategridinfiniteplay WHERE share_key=$1 AND user_id=$2",
+        )
+        .bind(format!("{board:032x}"))
+        .bind(viewer)
+        .fetch_optional(pool)
+        .await?;
     }
     let scores = personal.rows()?;
     if let Some(best) = scores.first() {
@@ -371,38 +518,52 @@ pub(super) struct Rankings {
     pub personal: Vec<Value>,
 }
 
-pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Rankings, crate::ApiError> {
-    let mut rows = sqlx::query(
+/// The best finished games overall or for one player, with every game that ties the last.
+async fn best_games(
+    pool: &AnyPool,
+    count: usize,
+    player: Option<i64>,
+) -> Result<Vec<AnyRow>, sqlx::Error> {
+    let games = if player.is_some() {
+        "FROM core_immaculategridinfiniteplay p WHERE p.finished AND p.user_id = $1"
+    } else {
+        "FROM core_immaculategridinfiniteplay p WHERE p.finished"
+    };
+    let last = count - 1;
+    let sql = format!(
         "SELECT CAST(p.user_id AS BIGINT) AS id, p.share_key, CAST(p.id AS BIGINT) AS play_id,
         CAST(p.guesses AS TEXT) AS guesses, CAST(p.completed_at AS TEXT) AS completed_at,
         u.username, u.first_name, u.last_name, u.grid_incognito_key
-        FROM core_immaculategridinfiniteplay p JOIN core_user u ON u.id = p.user_id",
-    )
-    .fetch(pool);
+        FROM (SELECT p.* {games} AND p.score >= COALESCE(
+            (SELECT p.score {games} ORDER BY p.score DESC LIMIT 1 OFFSET {last}),
+            (SELECT MIN(p.score) {games}))) p
+        JOIN core_user u ON u.id = p.user_id ORDER BY p.id"
+    );
+    let mut query = sqlx::query(AssertSqlSafe(sql));
+    if let Some(player) = player {
+        query = query.bind(player);
+    }
+    query.fetch_all(pool).await
+}
+
+pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Rankings, crate::ApiError> {
     let mut leaders = Vec::new();
-    let mut personal = PersonalBests::new(true);
-    while let Some(row) = rows.next().await {
-        let row = row?;
+    for row in best_games(pool, 10, None).await? {
         let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
-        let score = scoring::breakdown(&guesses);
-        if !score.finished {
-            continue;
-        }
         let id = row.try_get("id")?;
         let completed: &str = row.try_get("completed_at")?;
-        if id == viewer {
-            personal.consider(completed, Some(row.try_get("play_id")?), score, &guesses);
-        }
-        let name = super::player_name(&row, id)?;
-        let mut entry = serde_json::to_value(score).map_err(|_| crate::ApiError::Serialization)?;
+        let mut entry = serde_json::to_value(scoring::breakdown(&guesses))
+            .map_err(|_| crate::ApiError::Serialization)?;
         entry["id"] = json!(id);
-        entry["name"] = json!(name);
+        entry["name"] = json!(super::player_name(&row, id)?);
         entry["share_key"] = json!(row.try_get::<&str, _>("share_key")?);
         entry["day"] = json!(completed.get(..10));
         leaders.push(entry);
-        super::rank(&mut leaders, viewer);
-        leaders.truncate(10);
     }
+    super::rank(&mut leaders, viewer);
+    leaders.truncate(10);
+    let mut personal = PersonalBests::new(true);
+    consider_games(&mut personal, &best_games(pool, 10, Some(viewer)).await?)?;
     Ok(Rankings {
         leaders,
         personal: personal.rows()?,

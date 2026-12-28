@@ -1,33 +1,68 @@
-[data-theme="dark"] body {
+body {
   background: var(--page-background);
   color: var(--ink);
+  font: 1.6rem/1.5 "PT Sans", system-ui, sans-serif;
 }
-
-[data-theme="dark"] a:not(.btn),
-[data-theme="dark"] .breadcrumb > .active > a {
-  color: var(--link);
-}
-
-[data-theme="dark"] .navbar,
-[data-theme="dark"] .navbar .dropdown-menu {
+a:not(.btn), .breadcrumb > .active > a { color: var(--link); }
+.navbar.navbar-inverse {
+  border: 0;
   background: var(--nav-background);
+  box-shadow: none;
 }
-
-[data-theme="dark"] :is(.breadcrumb, .dropdown-menu, .form-control, .modal-content, pre) {
+.navbar .container, .region {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+}
+.navbar .container { justify-content: space-between; min-height: 5.6rem; }
+.navbar .container::before, .navbar .container::after { display: none; }
+.navbar.navbar-inverse .container a { color: #fff; }
+.navbar .container .navbar-brand {
+  font-size: 2rem;
+  font-weight: 700;
+  margin-left: 0;
+  padding-inline: 0;
+}
+.region { margin: 2rem 0 1.5rem; }
+.region h1 {
+  color: var(--heading);
+  margin: 0 auto 0 0;
+  font-size: clamp(2.6rem, 5vw, 3.4rem);
+  font-weight: 700;
+}
+.region form { margin: 0; }
+.btn-primary, .btn-primary:is(:hover, :focus) {
+  background: var(--nav-background);
+  border-color: var(--section-rule);
+}
+.breadcrumb:has(> li:only-child) { display: none; }
+.content-main > .pull-left { float: none !important; }
+.content-main { overflow-wrap: anywhere; }
+:is(.breadcrumb, .dropdown-menu, .form-control, .well, pre.prettyprint) {
   background: var(--surface);
   color: var(--ink);
   border-color: var(--line);
+  border-radius: 3px;
+  box-shadow: none;
 }
-
-[data-theme="dark"] .dropdown-menu > li > a:is(:hover, :focus) {
-  background: var(--surface-hover);
+.request-info pre.prettyprint {
+  background: var(--section-fill);
+  border: 0;
+  border-top: 3px solid var(--section-rule);
+  margin: 1.25rem 0 0;
 }
-
-[data-theme="dark"] .prettyprint span,
-[data-theme="dark"] .muted {
-  color: var(--muted-ink);
-}
-
-[data-theme="dark"] .prettyprint :is(.str, .kwd, .lit) {
-  color: var(--link);
+.response-info pre.prettyprint { font-size: 1.35rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.dropdown-menu > li > a:is(:hover, :focus) { background: var(--surface-hover); color: var(--link); }
+[data-theme="dark"] .prettyprint span, [data-theme="dark"] .muted { color: var(--muted-ink); }
+[data-theme="dark"] .prettyprint :is(.str, .kwd, .lit) { color: var(--link); }
+footer { padding-block: 1.5rem; }
+.wrapper { margin: 0; padding: 0; }
+.wrapper .navbar { position: static; }
+#content { padding-bottom: 0; }
+.wrapper footer { position: static; width: auto; margin: 0; }
+/* The framework forces gray in bootstrap-tweaks.css, including in dark mode. */
+.wrapper footer a { color: var(--link) !important; text-decoration: underline; }
+@media (max-width: 575px) {
+  .region h1 { width: 100%; }
 }

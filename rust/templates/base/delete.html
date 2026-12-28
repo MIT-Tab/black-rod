@@ -1,28 +1,13 @@
 {% extends "base/base.html" %}
+{% block title %}Delete {{ object }} · APDA Results{% endblock title %}
 {% block content %}
-    <div class="row m-lg-5 m-1">
-        <div class="col-lg-12">
-            <div class="card">
-                <div class="card-body">
-                    <h5 class="card-title">Delete</h5>
-                    <form action="" method="POST" novalidate>
-                        {% csrf_token %}
-                        <p>Are you sure you want to delete "{{ object }}"?</p>
-                        <p>
-                            Be very <b>VERY</b> careful with this power.  <i>Related objects may be deleted as well.</i>
-                        </p>
-                        <p>This is worth restating.</p>
-                        <p>
-                            <i>Related objects <b>may</b> be <u>deleted</u> as well.</i>
-                        </p>
-                        <p>
-                            If you are <b>at all</b> unsure, please <b>DO NOT</b> click the red button.
-                        </p>
-                        <input type="submit" class="btn btn-danger" value="Delete">
-                        <a class="btn btn-info" href="{{ object.get_absolute_url }}">No</a>
-                    </form>
-                </div>
-            </div>
-        </div>
-    </div>
+<main class="edit-form">
+    <h1>Delete {{ object }}?</h1>
+    <p><strong>Related records may also be deleted.</strong> This action cannot be undone.</p>
+    <form action="" method="POST" novalidate>
+        {% csrf_token %}
+        <a class="btn btn-outline-secondary" href="{{ object.get_absolute_url }}">Cancel</a>
+        <input type="submit" class="btn btn-danger" value="Delete">
+    </form>
+</main>
 {% endblock content %}

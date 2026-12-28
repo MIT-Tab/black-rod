@@ -13,17 +13,17 @@
 {% endblock extra_head %}
 
 {% block content %}
-    <div class="row mt-lg-5 ml-lg-2 mr-lg-2 mb-lg-5 m-1">
+    <div class="work-page row editor-width">
         <div class="col-lg-12">
             <div class="card m-2">
                 <div class="card-body">
-                    <h5 class="card-title">
+                    <h1 class="card-title">
                         {% if is_create %}
                             Create Debater for {{ school.name }}
                         {% else %}
                             Edit {{ object.name }}
                         {% endif %}
-                    </h5>
+                    </h1>
 
                     {% if messages %}
                         {% for message in messages %}

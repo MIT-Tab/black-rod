@@ -11,6 +11,46 @@ use crate::support::{self, Browser};
 
 const LOBBY: &str = "/immaculate-grid/infinite/1v1/";
 
+fn assert_duel_boards(page: &str, can_review: bool) {
+    let html = Html::parse_document(page);
+    let selector = |css| Selector::parse(css).unwrap();
+    let boards: Vec<_> = html.select(&selector("table.immaculate-board")).collect();
+    assert_eq!(boards.len(), 2);
+    let (mine, theirs) = (boards[0], boards[1]);
+    let clues = |board: scraper::ElementRef<'_>| {
+        board
+            .select(&selector("th[scope]"))
+            .map(|th| th.text().collect::<String>())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(clues(mine).len(), 6);
+    assert_eq!(clues(mine), clues(theirs));
+    for board in boards {
+        assert_eq!(board.select(&selector("tbody > tr")).count(), 3);
+        assert_eq!(board.select(&selector("td .immaculate-square")).count(), 9);
+    }
+    assert!(
+        mine.select(&selector("[data-duel-square]"))
+            .next()
+            .is_none()
+    );
+    let squares: Vec<_> = theirs
+        .select(&selector("td[data-duel-square]"))
+        .map(|td| td.attr("data-duel-square").unwrap())
+        .collect();
+    assert_eq!(squares, ["0", "1", "2", "3", "4", "5", "6", "7", "8"]);
+    assert_eq!(theirs.select(&selector("[data-duel-points]")).count(), 9);
+    assert_eq!(theirs.select(&selector("[data-duel-penalty]")).count(), 9);
+    let review_count = if can_review { 9 } else { 0 };
+    assert_eq!(theirs.select(&selector("button")).count(), review_count);
+    assert_eq!(
+        theirs
+            .select(&selector("[data-review-cell] [data-duel-pick]"))
+            .count(),
+        review_count
+    );
+}
+
 async fn snapshot(app: &Router, url: &str, browser: &Browser) -> Value {
     let (status, headers, body) = browser.get(app, &format!("{url}?state=1")).await;
     assert_eq!(status, StatusCode::OK, "{body}");
@@ -169,7 +209,23 @@ pub(super) async fn exercise(pool: &AnyPool) {
         let live = snapshot(&app, url, &b).await;
         assert_eq!(live["opponent"]["solved"], 1);
         assert_eq!(live["me"]["solved"], 0);
-        assert!(!b.get(&app, url).await.2.contains("DuelAnswer"));
+        let squares = live["opponent"]["squares"].as_array().unwrap();
+        assert_eq!(squares.len(), 9);
+        assert_eq!(squares[0], json!({"points":40,"penalty":0}));
+        assert!(
+            squares[1..]
+                .iter()
+                .all(|s| s == &json!({"points":null,"penalty":0}))
+        );
+        let their_page = b.get(&app, url).await.2;
+        assert_duel_boards(&their_page, false);
+        assert!(!their_page.contains("DuelAnswer") && !their_page.contains("data-answer-key"));
+        let unchanged = b.get(&app, &format!("{url}?state=1&seen=1")).await.2;
+        assert!(!unchanged.contains("squares"));
+        assert_eq!(
+            observer.get(&app, &format!("{url}?state=1&seen=0")).await.0,
+            StatusCode::FORBIDDEN
+        );
         let lock = [
             ("action", "lock"),
             ("board", "123"),
@@ -217,13 +273,51 @@ pub(super) async fn exercise(pool: &AnyPool) {
             _ => {
                 assert_eq!(live["opponent"]["score"], 34);
                 a.submit(&app, url, &lock).await;
-                assert_eq!(a.get(&app, &review).await.0, StatusCode::NOT_FOUND);
+                // Only the player who can no longer guess gets the key and picks.
+                assert_eq!(a.get(&app, &review).await.0, StatusCode::OK);
+                assert_eq!(b.get(&app, &review).await.0, StatusCode::NOT_FOUND);
+                let locked = a.get(&app, url).await.2;
+                assert_duel_boards(&locked, true);
+                assert!(locked.contains("data-answer-key") && locked.contains("data-duel-key"));
+                assert!(!locked.contains("data-cell="));
+                let active = b.get(&app, url).await.2;
+                assert_duel_boards(&active, false);
+                assert!(!active.contains("DuelAnswer") && !active.contains("data-answer-key"));
+                let forged = b
+                    .get(&app, &format!("{url}?state=1&reveal=1&locked=1"))
+                    .await
+                    .2;
+                assert!(!forged.contains("DuelAnswer") && !forged.contains("debater_id"));
                 submit(&app, url, &a, "1", 1, &ids[1]).await;
-                submit(&app, url, &b, "0", 1, &ids[0]).await;
-                b.submit(&app, url, &lock).await;
+                assert_eq!(snapshot(&app, url, &a).await["me"]["solved"], 1);
+                submit(&app, url, &b, "0", 1, &ids[2]).await;
+                let first = snapshot(&app, url, &a).await;
+                assert_eq!(first["opponent"]["score"], -11);
+                assert_eq!(
+                    first["opponent"]["squares"][1],
+                    json!({"points":null,"penalty":5})
+                );
+                submit(&app, url, &b, "1", 1, &ids[3]).await;
+                submit(&app, url, &b, "2", 1, &ids[1]).await;
+                let update = snapshot(&app, url, &a).await;
+                assert_eq!(update["phase"], "playing");
+                assert_eq!(
+                    update["opponent"]["squares"][1],
+                    json!({"points":40, "penalty":10, "name":"DuelAnswer Number1", "tier":"rare"})
+                );
+                let view = a.get(&app, url).await.2;
+                assert_duel_boards(&view, true);
+                assert!(view.contains("DuelAnswer Number1") && view.contains("−10"));
+                assert!(
+                    !view.contains("DuelAnswer Number2") && !view.contains("DuelAnswer Number3")
+                );
+                assert_eq!(b.get(&app, &review).await.0, StatusCode::NOT_FOUND);
+                let mut last = lock;
+                last[3].1 = "3";
+                b.submit(&app, url, &last).await;
                 let final_state = snapshot(&app, url, &b).await;
                 assert_eq!(final_state["opponent"]["score"], 34);
-                assert_eq!(final_state["me"]["score"], -11);
+                assert_eq!(final_state["me"]["score"], 24);
             }
         }
         assert_eq!(snapshot(&app, url, &a).await["phase"], "finished");
@@ -232,14 +326,20 @@ pub(super) async fn exercise(pool: &AnyPool) {
         assert!(winner.contains(&format!("#duel-{mode}-personal")));
         let other = b.get(&app, url).await.2;
         assert!(other.contains("You lost") && other.contains("DuelAnswer Number0"));
+        assert!(other.contains("data-duel-key") && other.contains("data-answer-key"));
+        assert_duel_boards(&other, true);
         assert_eq!(a.get(&app, &review).await.0, StatusCode::OK);
         assert_eq!(observer.get(&app, &review).await.0, StatusCode::NOT_FOUND);
         let (status, _, archived) = a.get(&app, &saved).await;
         assert_eq!(status, StatusCode::OK);
         assert!(archived.contains("DuelAnswer Number0"));
         assert!(archived.contains(&format!("#duel-{mode}-personal")));
-        assert_eq!(archived.matches("data-review-cell=").count(), 9);
+        assert_eq!(archived.matches("data-duel-own=").count(), 9);
+        assert_duel_boards(&archived, true);
+        assert!(archived.contains("DuelGuest") && archived.contains("data-duel-key"));
         if mode == "penalty" {
+            assert!(archived.contains("DuelAnswer Number1"));
+            assert!(!archived.contains("DuelAnswer Number2"));
             assert!(archived.contains("34 total points"));
             assert!(archived.contains("6 time penalty"));
         }
@@ -294,4 +394,36 @@ pub(super) async fn exercise(pool: &AnyPool) {
             .await
             .unwrap();
     assert_eq!(solo, 0);
+
+    // Completing nine squares in points mode locks only the finisher. They
+    // can review immediately even if the other player has not locked.
+    let (_, headers, _) = a.submit(&app, LOBBY, &[("mode", "points")]).await;
+    let url = headers[header::LOCATION].to_str().unwrap();
+    let code = url.strip_prefix(LOBBY).unwrap().trim_end_matches('/');
+    b.submit(&app, url, &[("action", "join")]).await;
+    seed_round(pool, code, &board, 5, None).await;
+    submit(&app, url, &b, "0", 5, &ids[5]).await;
+    for (cell, id) in ids.iter().enumerate() {
+        submit(&app, url, &a, &cell.to_string(), cell, id).await;
+    }
+    let mine = snapshot(&app, url, &a).await;
+    let theirs = snapshot(&app, url, &b).await;
+    assert_eq!(mine["phase"], "playing");
+    assert_eq!(mine["me"]["locked"], true);
+    assert_eq!(mine["opponent"]["squares"][5]["name"], "DuelAnswer Number5");
+    assert_eq!(theirs["me"]["locked"], false);
+    assert_duel_boards(&a.get(&app, url).await.2, true);
+    assert_duel_boards(&b.get(&app, url).await.2, false);
+    assert!(
+        theirs["opponent"]["squares"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|s| s == &json!({"points":40,"penalty":0}))
+    );
+    let key =
+        format!("/immaculate-grid/answers/?mode=duel&day=2026-04-25&board=123&room={code}&cell=1");
+    assert_eq!(a.get(&app, &key).await.0, StatusCode::OK);
+    assert_eq!(b.get(&app, &key).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(observer.get(&app, &key).await.0, StatusCode::NOT_FOUND);
 }

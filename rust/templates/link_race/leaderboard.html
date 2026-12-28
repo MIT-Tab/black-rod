@@ -1,0 +1,51 @@
+{% extends "base/base.html" %}
+{% block extra_head %}{% render_bundle 'link-race' %}{% endblock %}
+{% block title %}Leaderboards · APDA Link Race{% endblock %}
+{% block content %}
+<main class="link-race race-leaders">
+    <header>
+        <a href="/games/link-race/">← APDA Link Race</a>
+        <div class="race-row">
+            <h1>Leaderboards</h1>
+            <a href="{{ play_url }}{% if category != 'daily' %}?mode={{ mode }}{% endif %}">Play {% if category == "daily" %}Daily{% elif category == "infinite" %}Infinite{% else %}1v1{% endif %} →</a>
+        </div>
+    </header>
+    <nav class="race-switch" aria-label="Leaderboard">
+        <a href="?category=daily"{% if category == "daily" %} aria-current="page"{% endif %}>Daily</a>
+        <a href="?category=infinite&amp;mode={{ mode }}"{% if category == "infinite" %} aria-current="page"{% endif %}>Infinite</a>
+        <a href="?category=1v1&amp;mode={{ mode }}"{% if category == "1v1" %} aria-current="page"{% endif %}>1v1</a>
+    </nav>
+    <nav class="race-metrics" aria-label="Rank by">
+        <a href="?category={{ category }}&amp;mode=time&amp;period={{ period }}&amp;day={{ day }}"{% if mode == 'time' %} aria-current="page"{% endif %}>Fastest time</a>
+        <a href="?category={{ category }}&amp;mode=links&amp;period={{ period }}&amp;day={{ day }}"{% if mode == 'links' %} aria-current="page"{% endif %}>Fewest links</a>
+    </nav>
+    <p class="race-rules">{% if category == "daily" %}{% if mode == "time" %}Time decides your Daily rank. The same run also counts on Fewest links.{% else %}Daily is a time race. This second board ranks links, then time.{% endif %}{% elif category == "1v1" %}Wins in {{ board.label }}. Concessions don’t count.{% else %}Completed random races in {{ board.label }}. Practice runs don’t count.{% endif %}</p>
+    <div class="race-filters">
+        <nav class="race-periods" aria-label="Leaderboard period">
+            <a href="?category={{ category }}&amp;mode={{ mode }}&amp;period=today"{% if period == "today" and day == today %} aria-current="page"{% endif %}>Today</a>
+            <a href="?category={{ category }}&amp;mode={{ mode }}&amp;period=week"{% if period == "week" %} aria-current="page"{% endif %}>This week</a>
+            <a href="?category={{ category }}&amp;mode={{ mode }}&amp;period=all"{% if period == "all" %} aria-current="page"{% endif %}>All time</a>
+            <a href="?category={{ category }}&amp;mode={{ mode }}&amp;period=mine"{% if period == "mine" %} aria-current="page"{% endif %}>Your top 10</a>
+        </nav>
+        <details class="race-calendar">
+            <summary>{% if day != today %}{{ date }}{% else %}Date{% endif %}</summary>
+            <form class="race-by-date" method="get">
+                <input type="hidden" name="category" value="{{ category }}">
+                <input type="hidden" name="mode" value="{{ mode }}">
+                <input type="hidden" name="period" value="today">
+                <label>Race date <input type="date" name="day" max="{{ today }}" value="{{ day }}" required></label>
+                <button class="btn btn-outline-primary">Show</button>
+            </form>
+        </details>
+    </div>
+    {% include "link_race/table.html" %}
+    {% if board.entries and not board.personal %}
+        <p class="race-rules">Best run per player · {{ board.total }} player{% if board.total != 1 %}s{% endif %}{% if board.total > 10 %} · Top 10{% if board.own and board.own.rank > 10 %} and your rank{% endif %}{% endif %}</p>
+    {% endif %}
+    <form class="race-privacy" method="post" id="privacy">
+        {% csrf_token %}
+        <span>{% if incognito %}Your name is hidden{% else %}Your name is visible{% endif %} on Link Race and Grid leaderboards.</span>
+        <button name="incognito" value="{% if incognito %}off{% else %}on{% endif %}" class="btn btn-link">Turn incognito {% if incognito %}off{% else %}on{% endif %}</button>
+    </form>
+</main>
+{% endblock %}

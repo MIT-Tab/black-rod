@@ -140,6 +140,29 @@ pub(super) fn missed(guesses: &[Guess]) -> BTreeMap<usize, Vec<&Guess>> {
     cells
 }
 
+// A live duel exposes square totals, never the underlying guesses or IDs.
+// A review uses the frozen board to color successful picks like the player's own grid.
+pub(super) fn duel_squares(guesses: &[Guess], review: Option<&Board>) -> Value {
+    let correct = solved(guesses);
+    let misses = missed(guesses);
+    let squares: Vec<_> = (0..CELLS)
+        .map(|i| {
+            let pick = correct.get(&i);
+            let penalty = misses.get(&i).map_or(0, Vec::len) as i64 * WRONG_GUESS_PENALTY;
+            let mut square =
+                json!({"points":pick.and_then(|guess| guess.score), "penalty":penalty});
+            if let (Some(board), Some(guess)) = (review, pick)
+                && let Some(score) = guess.score
+            {
+                square["name"] = json!(guess.name);
+                square["tier"] = json!(tier(score, board.best(i)).key);
+            }
+            square
+        })
+        .collect();
+    json!(squares)
+}
+
 #[derive(Clone, Copy, Serialize)]
 pub(super) struct Score {
     pub(super) attempts: usize,

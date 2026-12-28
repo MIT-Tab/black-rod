@@ -301,8 +301,7 @@ html[data-theme="dark"] .apda-dropdown-menu {
   right: 0;
 }
 
-.apda-nav-item.has-dropdown:hover > .apda-dropdown-menu,
-.apda-nav-item.has-dropdown:focus-within > .apda-dropdown-menu,
+.apda-nav-item.has-dropdown:hover:not(.is-dismissed) > .apda-dropdown-menu,
 .apda-nav-item.is-open > .apda-dropdown-menu {
   display: block;
 }
@@ -367,6 +366,11 @@ html[data-theme="dark"] .apda-dropdown-menu {
 .apda-desktop-search input::placeholder {
   color: rgba(255, 255, 255, 0.72) !important;
   opacity: 1;
+}
+
+/* WebKit reserves space for the clear control even before a query is entered. */
+.apda-desktop-search input:placeholder-shown::-webkit-search-cancel-button {
+  display: none;
 }
 
 .apda-desktop-search input:focus {

@@ -137,3 +137,63 @@ async fn simultaneous_page_misses_share_only_cacheable_html() {
     assert_eq!(a, "a");
     assert_eq!(b, "b");
 }
+
+#[tokio::test]
+async fn playing_and_signing_in_keep_public_pages_cached() {
+    use axum::{
+        Router,
+        body::Body,
+        http::{Method, Request, StatusCode},
+        middleware,
+        response::Html,
+        routing::get,
+    };
+    use tower::ServiceExt;
+
+    sqlx::any::install_default_drivers();
+    let pool = sqlx::any::AnyPoolOptions::new()
+        .connect_lazy("sqlite::memory:")
+        .unwrap();
+    let state = crate::AppState::new(pool, 2026);
+    let app = Router::new()
+        .route("/games/", get(|| async { Html("page") }))
+        .fallback(|| async { StatusCode::NO_CONTENT })
+        .layer(middleware::from_fn_with_state(
+            state.clone(),
+            super::public_page_cache,
+        ));
+    let send = async |method: Method, path: &str| {
+        let request = Request::builder()
+            .method(method)
+            .uri(path)
+            .body(Body::empty())
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        matches!(response.extensions().get(), Some(crate::CacheStatus::Hit))
+    };
+    send(Method::GET, "/games/").await;
+    for path in [
+        "/auth/login/",
+        "/auth/logout/",
+        "/admin/logout/",
+        "/immaculate-grid/guess/",
+        "/immaculate-grid/infinite/",
+        "/immaculate-grid/infinite/1v1/abc/",
+    ] {
+        send(Method::POST, path).await;
+        assert!(
+            send(Method::GET, "/games/").await,
+            "{path} cleared the page"
+        );
+    }
+    for path in [
+        "/core/debaters/1/edit",
+        "/core/tournaments/1/import/",
+        "/admin/core/school/1/change/",
+        "/accounts/signup/",
+        "/immaculate-grid",
+    ] {
+        send(Method::POST, path).await;
+        assert!(!send(Method::GET, "/games/").await, "{path} kept the page");
+    }
+}

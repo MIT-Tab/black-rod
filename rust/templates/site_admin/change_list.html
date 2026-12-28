@@ -7,7 +7,7 @@
     {% for medium,asset in css %}<link href="/static/{{ asset }}" media="{{ medium }}" rel="stylesheet">{% endfor %}
 {% endblock %}
 {% block extrahead %}
-    <script defer src="/static/js/mobile_tables.js"></script>
+    <script defer src="/static/js/mobile_tables.js?v=2"></script>
     {{ super() }}
     {% for asset in js %}<script src="/static/{{ asset }}"></script>{% endfor %}
     <script src="/static/admin/js/filters.js" defer></script>
@@ -119,7 +119,7 @@
             {% for filter in filters %}
                 <details data-filter-title="{{ filter.title }}" open>
                     <summary> By {{ filter.title }} </summary>
-                    <ul>{% for choice in filter.choices %}<li{% if choice.selected %} class="selected"{% endif %}><a href="{{ choice.url }}">{{ choice.label }}</a></li>{% endfor %}</ul>
+                    <ul>{% for choice in filter.choices %}<li{% if choice.selected %} class="selected"{% endif %}><a href="{{ choice.url }}">{{ choice.label if choice.label|trim else "(blank)" }}</a></li>{% endfor %}</ul>
                 </details>
             {% endfor %}
         </nav>

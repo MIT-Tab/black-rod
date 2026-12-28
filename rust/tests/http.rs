@@ -641,6 +641,42 @@ async fn static_bundles_get_immutable_cache_headers_and_gzip() {
             .contains("cache;desc=\"hit\"")
     );
     assert_eq!(second.headers()[header::CONTENT_ENCODING], "gzip");
+
+    // A returning visitor's browser confirms its copy instead of downloading it again.
+    let tag = second.headers()[header::ETAG].to_str().unwrap().to_owned();
+    let revisit = |known: String, cookie: &'static str| {
+        router.clone().oneshot(
+            Request::get("/games/")
+                .header(header::HOST, "localhost")
+                .header(header::ACCEPT_ENCODING, "gzip")
+                .header(header::IF_NONE_MATCH, known)
+                .header(header::COOKIE, cookie)
+                .body(Body::empty())
+                .unwrap(),
+        )
+    };
+    let strong = tag.trim_start_matches("W/").to_owned();
+    for known in [tag.clone(), strong, format!("\"other\", {tag}")] {
+        let unchanged = revisit(known, "").await.unwrap();
+        assert_eq!(unchanged.status(), StatusCode::NOT_MODIFIED);
+        assert_eq!(unchanged.headers()[header::ETAG], tag.as_str());
+        assert_eq!(
+            unchanged.headers()[header::CACHE_CONTROL],
+            "public, max-age=0, must-revalidate"
+        );
+        let vary = unchanged.headers()[header::VARY].to_str().unwrap();
+        assert!(vary.contains("Cookie") && vary.contains("Accept-Encoding"));
+        assert!(!unchanged.headers().contains_key(header::CONTENT_ENCODING));
+        let body = unchanged.into_body().collect().await.unwrap().to_bytes();
+        assert!(body.is_empty());
+    }
+    let changed = revisit("W/\"older-copy\"".to_owned(), "").await.unwrap();
+    assert_eq!(changed.status(), StatusCode::OK);
+    assert_eq!(changed.headers()[header::ETAG], tag.as_str());
+    // A visitor who has signed in since never gets the signed-out copy confirmed.
+    let signed_in = revisit(tag, "sessionid=abcdefgh12345678").await.unwrap();
+    assert_eq!(signed_in.status(), StatusCode::OK);
+    assert!(!signed_in.headers().contains_key(header::ETAG));
 }
 
 #[tokio::test]

@@ -7,6 +7,90 @@ use sqlx::AnyPool;
 use crate::support::{self, Browser, profile, school, tournament};
 
 #[tokio::test]
+async fn short_name_audit_counts_each_award_once_and_keeps_schools_without_any() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    sqlx::raw_sql(
+        "INSERT INTO core_school (id,name,short_name,included_in_oty,temporary,synthetic)
+            VALUES (1,'Awarded College','',TRUE,FALSE,FALSE),
+                   (2,'Second College','second college',TRUE,FALSE,FALSE),
+                   (3,'Quiet College','',TRUE,FALSE,FALSE),
+                   (4,'Named College','Named',TRUE,FALSE,FALSE),
+                   (5,'Temporary College','',TRUE,TRUE,FALSE);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let mut people = Vec::new();
+    for (name, campus) in [
+        ("Ada One", 1),
+        ("Ben Two", 1),
+        ("Cal Three", 2),
+        ("Dee Four", 4),
+    ] {
+        people.push(profile(&pool, name, campus, None).await);
+    }
+    let team: i64 = sqlx::query_scalar(
+        "INSERT INTO core_team (name,short_name,synthetic) VALUES ('Pair','',FALSE)
+         RETURNING CAST(id AS BIGINT)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    // Two members from one school share the team's award, so it counts once there.
+    for person in &people[..3] {
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+            .bind(team)
+            .bind(person)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    let zero = "marker_one,marker_two,marker_three,marker_four,marker_five,marker_six,place,tied";
+    for (table, owner, id, season) in [
+        ("core_toty", "team_id", team, "2024"),
+        ("core_toty", "team_id", team, "2025"),
+        ("core_soty", "debater_id", people[0], "2025"),
+        ("core_soty", "debater_id", people[1], "2025"),
+        ("core_soty", "debater_id", people[3], "2025"),
+        ("core_noty", "debater_id", people[1], "2024"),
+    ] {
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            "INSERT INTO {table} (season,points,{owner},{zero}) VALUES ($1,5,$2,0,0,0,0,0,0,1,FALSE)"
+        )))
+        .bind(season)
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let app = support::router(pool);
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let (status, _, html) = admin.get(&app, "/core/admin/school-short-names/").await;
+    assert_eq!(status, StatusCode::OK);
+    let page = scraper::Html::parse_document(&html);
+    let cell = scraper::Selector::parse("td.text-center").unwrap();
+    let counts: Vec<Vec<i64>> = page
+        .select(&scraper::Selector::parse("tbody tr").unwrap())
+        .map(|row| {
+            row.select(&cell)
+                .filter_map(|cell| cell.text().collect::<String>().trim().parse().ok())
+                .collect()
+        })
+        .filter(|counts: &Vec<i64>| !counts.is_empty())
+        .collect();
+    // TOTY, SOTY, NOTY, online quals, COTY, total. Most appearances first.
+    assert_eq!(
+        counts,
+        [
+            vec![2, 2, 1, 0, 0, 5],
+            vec![2, 0, 0, 0, 0, 2],
+            vec![0, 0, 0, 0, 0, 0],
+        ]
+    );
+}
+
+#[tokio::test]
 async fn canonical_export_selects_current_results_and_preserves_related_identities() {
     let (files, pool) = support::empty_sqlite().await;
     sqlx::raw_sql(
@@ -987,6 +1071,123 @@ async fn award_rebuilds_select_eligible_markers_for_each_ranking() {
             .await
             .contains(&without_results)
     );
+}
+
+type SavedAward = (i64, f64, f64, f64, f64, Option<i64>, i64, i64);
+
+async fn saved_teams(pool: &AnyPool) -> Vec<SavedAward> {
+    sqlx::query_as(
+        "SELECT CAST(team_id AS BIGINT),points,marker_one,marker_two,marker_three,
+         CAST(tournament_three_id AS BIGINT),CAST(place AS BIGINT),CAST(CASE WHEN tied THEN 1 ELSE 0 END AS BIGINT)
+         FROM core_toty WHERE season='2025' ORDER BY team_id",
+    )
+    .fetch_all(pool)
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn team_rebuild_keeps_the_order_dependent_rules_and_rolls_back_whole() {
+    let (_files, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let home = school(&pool, "Home School").await;
+    let away = school(&pool, "Away School").await;
+    let barred = school(&pool, "Barred School").await;
+    sqlx::query("UPDATE core_school SET included_in_oty=FALSE WHERE id=$1")
+        .bind(barred)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut events = Vec::new();
+    for name in ["One", "Two", "Three", "Four", "Five", "Six", "Seven"] {
+        events.push(tournament(&pool, &format!("Order {name}"), home).await);
+    }
+    let local = profile(&pool, "Local Speaker", home, Some("2025")).await;
+    let visitor = profile(&pool, "Visiting Speaker", away, Some("2025")).await;
+    let outsider = profile(&pool, "Barred Speaker", barred, Some("2025")).await;
+
+    // The barred team clears every team with a barred member, so a three-school team
+    // survives only if it is recalculated afterwards.
+    let before = team(&pool, "Three Schools Before", local).await;
+    let barred_team = team(&pool, "Barred Team", outsider).await;
+    let after = team(&pool, "Three Schools After", local).await;
+    let mixed = team(&pool, "Two Schools", local).await;
+    let shrunk = team(&pool, "Fewer Results", local).await;
+    let ghost = team(&pool, "Ghost Points", local).await;
+    let emptied = team(&pool, "Deleted Results", local).await;
+    for (roster, member) in [
+        (before, visitor),
+        (before, outsider),
+        (after, visitor),
+        (after, outsider),
+        (mixed, visitor),
+    ] {
+        sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+            .bind(roster)
+            .bind(member)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+    for (roster, event, place, ghosted) in [
+        (before, 0, 1, false),
+        (barred_team, 1, 2, false),
+        (after, 2, 1, false),
+        (mixed, 3, 1, false),
+        // Equal points: the first result entered takes the first slot.
+        (shrunk, 5, 1, false),
+        (shrunk, 4, 1, false),
+        (ghost, 6, 2, true),
+    ] {
+        sqlx::query("INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+            VALUES ($1,$2,1,$3,$4,TRUE)")
+            .bind(roster).bind(events[event]).bind(place).bind(ghosted).execute(&pool).await.unwrap();
+    }
+    for roster in [before, barred_team, after, mixed, shrunk, emptied] {
+        sqlx::query("INSERT INTO core_toty (season,team_id,points,place,tied,marker_one,marker_two,marker_three,
+            marker_four,marker_five,marker_six,tournament_three_id) VALUES ('2025',$1,9,7,FALSE,5,3,1,0,0,0,$2)")
+            .bind(roster).bind(events[6]).execute(&pool).await.unwrap();
+    }
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let recompute = async || {
+        let fields = [("season", "2025"), ("ranking_type", "toty")];
+        let (_, _, body) = admin
+            .submit(&app, "/core/rankings-recompute/", &fields)
+            .await;
+        serde_json::from_str::<Value>(&body).unwrap()["success"] == json!(true)
+    };
+
+    // The row for Ghost Points is inserted after the deletions and updates.
+    let untouched = saved_teams(&pool).await;
+    sqlx::query("CREATE TRIGGER refuse_award BEFORE INSERT ON core_toty BEGIN SELECT RAISE(ABORT,'refused'); END")
+        .execute(&pool).await.unwrap();
+    assert!(!recompute().await);
+    assert_eq!(saved_teams(&pool).await, untouched);
+    sqlx::query("DROP TRIGGER refuse_award")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert!(recompute().await);
+    let saved = saved_teams(&pool).await;
+    let owners = saved.iter().map(|row| row.0).collect::<Vec<_>>();
+    assert_eq!(owners, [after, mixed, shrunk, ghost]);
+    // Its row was cleared first, so nothing is left over from the old one.
+    assert_eq!(saved[0], (after, 14.0, 14.0, 0.0, 0.0, None, 2, 0));
+    // An updated row keeps the slots its remaining results do not fill.
+    let leftover = Some(events[6]);
+    // A team from exactly two schools is left alone.
+    assert_eq!((saved[1].1, saved[1].2, saved[1].5), (9.0, 5.0, leftover));
+    assert_eq!(saved[2], (shrunk, 28.0, 14.0, 14.0, 1.0, leftover, 1, 0));
+    let slots: (i64, i64) = sqlx::query_as(
+        "SELECT CAST(tournament_one_id AS BIGINT),CAST(tournament_two_id AS BIGINT) FROM core_toty WHERE team_id=$1",
+    )
+    .bind(shrunk).fetch_one(&pool).await.unwrap();
+    assert_eq!(slots, (events[5], events[4]));
+
+    assert!(recompute().await);
+    assert_eq!(saved_teams(&pool).await, saved);
 }
 
 #[tokio::test]

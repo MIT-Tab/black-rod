@@ -239,13 +239,15 @@ async fn render_entry(
     } else {
         Vec::new()
     };
-    let shown = |kind| {
-        panels.iter().any(|panel| {
-            panel.tab.kind == kind && (!panel.rows.is_empty() || !panel.errors.is_empty())
-        })
-    };
+    // Keep management fields for empty imports, but only offer tabs with
+    // records to reconcile or results that can be entered by hand.
+    let (panels, empty_panels): (Vec<_>, Vec<_>) = panels.into_iter().partition(|panel| {
+        matches!(panel.tab.kind, "team" | "speaker")
+            || !panel.rows.is_empty()
+            || !panel.errors.is_empty()
+    });
     render.page("tournaments/data_entry.html",context!{tournament=>event,panels,people=>people.labels,schools=>schools.labels,autoquals,autoqual_errors,
-        active_tab,error_message,has_api_data=>review.is_some(),show_school_tab=>shown("school"),show_debater_tab=>shown("debater"),
+        active_tab,error_message,empty_panels,
         review_token=>review.map_or("",|item|item.token.as_str()),current_api_url=>review.map_or("",|item|item.url.as_str()),
         forum_publication_enabled=>render.state.forum_publication.is_some(),
         forum_publication_id=>render.publication_id.as_deref().or_else(|| event["forum_publication_id"].as_str()).unwrap_or_default(),

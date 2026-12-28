@@ -524,6 +524,7 @@ pub(crate) async fn page(
         return StatusCode::NOT_FOUND.into_response();
     }
     let page = context! {
+        count => results.len(),
         object_list => results.iter().skip(offset).take(PAGE_SIZE).map(|record| context!{object => record}).collect::<Vec<_>>(),
         has_previous => page_number > 1,
         has_next => offset + PAGE_SIZE < results.len(),

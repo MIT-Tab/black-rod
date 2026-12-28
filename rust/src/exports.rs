@@ -6,7 +6,7 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use serde_json::Value;
-use sqlx::{AnyConnection, AnyPool, Row};
+use sqlx::{AnyConnection, AnyPool, Row, any::AnyRow};
 use unicode_normalization::UnicodeNormalization;
 
 use crate::{
@@ -48,10 +48,10 @@ const STATS: &str = "
     ORDER BY s.round_id, s.score_index, s.id
 ";
 const MEMBERS: &str = "
-    SELECT CAST(d.id AS BIGINT) AS id, TRIM(d.first_name || ' ' || d.last_name) AS name,
+    SELECT CAST(t.team_id AS BIGINT) AS team_id, CAST(d.id AS BIGINT) AS id, TRIM(d.first_name || ' ' || d.last_name) AS name,
         CAST(CASE WHEN d.synthetic THEN 1 ELSE 0 END AS BIGINT) AS synthetic, s.name AS school
     FROM core_team_debaters t JOIN core_debater d ON d.id = t.debater_id
-    LEFT JOIN core_school s ON s.id = d.school_id WHERE t.team_id = $1 ORDER BY d.id
+    LEFT JOIN core_school s ON s.id = d.school_id WHERE t.team_id IN ({teams}) ORDER BY d.id
 ";
 const HEADERS: &[&str] = &[
     "debater_name",
@@ -230,27 +230,41 @@ impl Side {
     }
 }
 
-async fn roster(
+/// Everyone on both sides of the given rounds, by team.
+async fn rosters(
     cx: &mut AnyConnection,
-    teams: &mut HashMap<i64, Vec<Person>>,
-    id: i64,
-) -> Result<(), sqlx::Error> {
-    if let std::collections::hash_map::Entry::Vacant(entry) = teams.entry(id) {
-        let rows = sqlx::query(MEMBERS).bind(id).fetch_all(cx).await?;
-        let result = rows
-            .iter()
-            .map(|row| {
-                Ok(Person {
+    rounds: &[AnyRow],
+) -> Result<HashMap<i64, Vec<Person>>, sqlx::Error> {
+    let mut teams = HashMap::new();
+    for row in rounds {
+        teams.insert(row.try_get("gov")?, Vec::new());
+        teams.insert(row.try_get("opp")?, Vec::new());
+    }
+    let ids = teams.keys().copied().collect::<Vec<i64>>();
+    for group in ids.chunks(200) {
+        let placeholders = (1..=group.len())
+            .map(|position| format!("${position}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        let mut statement = sqlx::query(sqlx::AssertSqlSafe(
+            MEMBERS.replace("{teams}", &placeholders),
+        ));
+        for id in group {
+            statement = statement.bind(id);
+        }
+        for row in statement.fetch_all(&mut *cx).await? {
+            teams
+                .entry(row.try_get("team_id")?)
+                .or_default()
+                .push(Person {
                     id: row.try_get("id")?,
                     name: row.try_get("name")?,
                     school: row.try_get("school")?,
                     synthetic: row.try_get::<i64, _>("synthetic")? != 0,
-                })
-            })
-            .collect::<Result<Vec<_>, sqlx::Error>>()?;
-        entry.insert(result);
+                });
+        }
     }
-    Ok(())
+    Ok(teams)
 }
 
 fn school_names(people: &[Person]) -> String {
@@ -305,15 +319,13 @@ async fn export(pool: &AnyPool, subject: i64, display: &str) -> Result<String, A
         .bind(subject)
         .fetch_all(&mut *tx)
         .await?;
-    let mut teams = HashMap::new();
+    let teams = rosters(&mut tx, &rounds).await?;
     let mut output = String::new();
     csv_row(&mut output, HEADERS);
     for row in rounds {
         let id: i64 = row.try_get("id")?;
-        let gov_id = row.try_get("gov")?;
-        let opp_id = row.try_get("opp")?;
-        roster(&mut tx, &mut teams, gov_id).await?;
-        roster(&mut tx, &mut teams, opp_id).await?;
+        let gov_id: i64 = row.try_get("gov")?;
+        let opp_id: i64 = row.try_get("opp")?;
         let (gov, opp) = (&teams[&gov_id], &teams[&opp_id]);
         let mut alias = None;
         for (col, side) in [
@@ -457,7 +469,11 @@ pub(crate) async fn partner_breakdown(
                 WHERE h.team_id = r.opp_id AND h.tournament_id = r.tournament_id
             ) THEN 1 ELSE 0 END AS BIGINT) AS opp_hidden
         FROM core_round r JOIN core_tournament t ON t.id = r.tournament_id
-        WHERE EXISTS (SELECT 1 FROM teams WHERE teams.id IN (r.gov_id,r.opp_id))
+        WHERE r.id IN (
+            SELECT g.id FROM teams JOIN core_round g ON g.gov_id = teams.id
+            UNION
+            SELECT o.id FROM teams JOIN core_round o ON o.opp_id = teams.id
+        )
         ORDER BY t.date, r.round_number, r.id
     ";
     const COLORS: [&str; 12] = [
@@ -476,14 +492,12 @@ pub(crate) async fn partner_breakdown(
         .bind(subject)
         .fetch_all(&mut *tx)
         .await?;
-    let mut teams = HashMap::new();
+    let teams = rosters(&mut tx, &rows).await?;
     let mut counts = HashMap::<String, i64>::new();
     let mut total = 0;
     for row in rows {
-        let gov_id = row.try_get("gov")?;
-        let opp_id = row.try_get("opp")?;
-        roster(&mut tx, &mut teams, gov_id).await?;
-        roster(&mut tx, &mut teams, opp_id).await?;
+        let gov_id: i64 = row.try_get("gov")?;
+        let opp_id: i64 = row.try_get("opp")?;
         let gov = &teams[&gov_id];
         let opp = &teams[&opp_id];
         let (side, hidden) = if gov.iter().any(|person| ids.contains(&person.id)) {

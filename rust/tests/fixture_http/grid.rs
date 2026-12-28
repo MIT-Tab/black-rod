@@ -732,6 +732,43 @@ async fn exercise_infinite_history(pool: &AnyPool) {
     for n in 123..134 {
         save(owner, n, 170 - n, 9).await;
     }
+    let stored = async |id: i64| {
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT score, CAST(CASE WHEN finished THEN 1 ELSE 0 END AS BIGINT)
+             FROM core_immaculategridinfiniteplay WHERE id=$1",
+        )
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+    };
+    assert_eq!(stored(first).await, (481, 1));
+    // Correcting a saved game corrects its score.
+    let correct = async |guesses: &str| {
+        let sql = if sqlite {
+            "UPDATE core_immaculategridinfiniteplay SET guesses=$1 WHERE id=$2"
+        } else {
+            "UPDATE core_immaculategridinfiniteplay SET guesses=CAST($1 AS JSONB) WHERE id=$2"
+        };
+        sqlx::query(sql)
+            .bind(guesses)
+            .bind(unfinished)
+            .execute(pool)
+            .await
+            .unwrap();
+    };
+    let original: String = sqlx::query_scalar(
+        "SELECT CAST(guesses AS TEXT) FROM core_immaculategridinfiniteplay WHERE id=$1",
+    )
+    .bind(unfinished)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    assert_eq!(stored(unfinished).await, (759, 0));
+    correct(r#"[{"cell":0,"score":7},{"cell":0,"score":9},{"cell":1,"score":0},{"cell":0,"score":null}]"#).await;
+    assert_eq!(stored(unfinished).await, (4, 0));
+    correct(&original).await;
+    assert_eq!(stored(unfinished).await, (759, 0));
     let summary = player.get(&app, infinite).await.2;
     assert!(summary.contains("Your top 10 · Best 481"), "{summary}");
     let (status, _, page) = player.get(&app, leaders).await;

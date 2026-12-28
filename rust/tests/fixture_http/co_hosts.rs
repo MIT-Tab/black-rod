@@ -46,8 +46,7 @@ fn texts(markup: &str, selector: &str) -> Vec<String> {
 
 async fn host_row(app: &Router, event: i64) -> [String; 2] {
     let markup = page(app, &format!("/core/tournaments/{event}")).await;
-    let row = "table.table-bordered tr:nth-child(2)";
-    [format!("{row} th"), format!("{row} td")].map(|cell| texts(&markup, &cell).remove(0))
+    [".event-facts dt", ".event-facts dd"].map(|cell| texts(&markup, cell).remove(0))
 }
 
 #[tokio::test]

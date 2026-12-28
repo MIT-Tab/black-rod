@@ -95,7 +95,7 @@ pub(super) async fn exercise_profile_serialization(pool: &AnyPool) {
     let (status, _, html) = support::send(&app, "GET", &path, &[], "").await;
     assert_eq!(status, StatusCode::OK);
     let page = Html::parse_document(&html);
-    let headings = Selector::parse("h5.card-title").unwrap();
+    let headings = Selector::parse("h1").unwrap();
     assert!(
         page.select(&headings)
             .any(|heading| heading.text().collect::<String>().trim() == "Morgan Li"),

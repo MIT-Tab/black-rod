@@ -527,12 +527,36 @@ const VIEWS: &[(&str, &str)] = &[
         include_str!("../templates/motion_fields.html"),
     ),
     (
+        "link_race/lobby.html",
+        include_str!("../templates/link_race/lobby.html"),
+    ),
+    (
+        "link_race/nav.html",
+        include_str!("../templates/link_race/nav.html"),
+    ),
+    (
+        "link_race/leaderboard.html",
+        include_str!("../templates/link_race/leaderboard.html"),
+    ),
+    (
+        "link_race/table.html",
+        include_str!("../templates/link_race/table.html"),
+    ),
+    (
+        "link_race/room.html",
+        include_str!("../templates/link_race/room.html"),
+    ),
+    (
         "immaculate_grid/guess_dialog.html",
         include_str!("../templates/immaculate_grid/guess_dialog.html"),
     ),
     (
         "immaculate_grid/duel_lobby.html",
         include_str!("../templates/immaculate_grid/duel_lobby.html"),
+    ),
+    (
+        "immaculate_grid/duel_boards.html",
+        include_str!("../templates/immaculate_grid/duel_boards.html"),
     ),
     (
         "immaculate_grid/duel_room.html",
@@ -605,6 +629,10 @@ const VIEWS: &[(&str, &str)] = &[
     (
         "videos/detail.html",
         include_str!("../templates/videos/detail.html"),
+    ),
+    (
+        "videos/recordings.html",
+        include_str!("../templates/videos/recordings.html"),
     ),
     (
         "tournaments/tab_cards.html",
@@ -1152,11 +1180,11 @@ pub(crate) async fn show(
     } else {
         None
     };
-    let accepts_gzip = crate::routing::protocol::accepts_gzip(&headers);
+    let page_request = crate::PageRequest::new(&headers);
     if let Some(key) = &cache_key
         && let Some(cached) = state.home_html.get(key).await
     {
-        return cached.to_response(accepts_gzip, crate::CacheStatus::Hit);
+        return cached.to_response(&page_request, crate::CacheStatus::Hit);
     }
     let render = async {
         let home = if is_home {
@@ -1244,7 +1272,7 @@ pub(crate) async fn show(
         } else {
             crate::CacheStatus::Hit
         };
-        entry.value().to_response(accepts_gzip, status)
+        entry.value().to_response(&page_request, status)
     } else {
         match render.await {
             Some(html) => ([(header::VARY, "Cookie")], Html(html)).into_response(),

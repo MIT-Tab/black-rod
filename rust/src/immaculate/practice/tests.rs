@@ -409,6 +409,61 @@ async fn practice_rankings_limit_completed_games_and_apply_miss_penalties() {
 }
 
 #[tokio::test]
+async fn a_prepared_board_is_dealt_once_and_only_while_it_is_current() {
+    let next = NextBoard::new(true);
+    let day: NaiveDate = "2026-11-18".parse().unwrap();
+    let results = uuid::Uuid::from_u128(1);
+    let put = |since| {
+        *next.slot() = Some(Prepared {
+            day,
+            results,
+            since,
+            board: fixture_board(7),
+        });
+    };
+    let now = Instant::now();
+    put(now);
+    assert_eq!(next.take(day, results).unwrap().id, 7);
+    assert!(next.take(day, results).is_none());
+    put(now);
+    assert!(next.take(day.succ_opt().unwrap(), results).is_none());
+    put(now);
+    assert!(next.take(day, uuid::Uuid::from_u128(2)).is_none());
+    if let Some(stale) = now.checked_sub(PREPARED_LIFETIME) {
+        put(stale);
+        assert!(next.take(day, results).is_none());
+    }
+}
+
+#[tokio::test]
+async fn a_new_board_leaves_the_next_one_ready() {
+    let (_fixture, pool) = super::super::tests::archived_grid_database().await;
+    let state = AppState::new(pool, 2026);
+    let day = NaiveDate::from_ymd_opt(2026, 4, 25).unwrap();
+    let first = generate(&state, day).await.unwrap().unwrap();
+
+    // A second player arrives before the next board is ready and waits for it.
+    assert!(state.next_board.preparing.try_lock().is_err());
+    let second = generate(&state, day).await.unwrap().unwrap();
+    assert_ne!(second.id, first.id);
+
+    let done = state.next_board.preparing.lock().await;
+    let ready = state.next_board.slot().as_ref().unwrap().board.id;
+    drop(done);
+    assert_ne!(ready, second.id);
+    assert_eq!(generate(&state, day).await.unwrap().unwrap().id, ready);
+
+    // Nothing extra is built while a player is still building their own.
+    drop(state.next_board.preparing.lock().await);
+    state.next_board.slot().take();
+    let building = Building::start(&state.next_board.building);
+    generate(&state, day).await.unwrap().unwrap();
+    assert!(state.next_board.preparing.try_lock().is_ok());
+    assert!(state.next_board.slot().is_none());
+    drop(building);
+}
+
+#[tokio::test]
 async fn completed_games_survive_sessions_and_share_only_public_results() {
     install_default_drivers();
     let pool = AnyPoolOptions::new()
@@ -416,13 +471,15 @@ async fn completed_games_survive_sessions_and_share_only_public_results() {
         .connect("sqlite::memory:")
         .await
         .unwrap();
-    for sql in [
-        "CREATE TABLE core_user (id BIGINT, username TEXT, first_name TEXT, last_name TEXT, grid_incognito_key TEXT)",
-        "INSERT INTO core_user VALUES (1, 'Private player', '', '', 'hidden')",
-        "CREATE TABLE core_immaculategridinfiniteplay (id INTEGER PRIMARY KEY, share_key TEXT UNIQUE, user_id BIGINT, board TEXT, guesses TEXT, completed_at TEXT)",
-    ] {
-        sqlx::query(sql).execute(&pool).await.unwrap();
-    }
+    crate::migrations::migrate(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core_user (id,username,password,email,first_name,last_name,date_joined,
+            is_active,is_staff,is_superuser,can_view_private_videos,grid_incognito_key) VALUES
+            (1,'Private player','','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE,'hidden')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let mut play = Play {
         board: fixture_board(u128::MAX),
         guesses: Vec::new(),
@@ -474,4 +531,89 @@ async fn completed_games_survive_sessions_and_share_only_public_results() {
     assert!(!html.contains("Private player"));
     assert!(!html.contains("Private incorrect guess"));
     assert!(!html.contains("data-review-cell"));
+}
+
+#[tokio::test]
+async fn stored_scores_match_the_rules_and_every_tie_for_tenth_is_ranked_by_name() {
+    install_default_drivers();
+    let pool = AnyPoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    crate::migrations::migrate(&pool).await.unwrap();
+    // The last player saved has the first name.
+    for id in 1..=14_i64 {
+        sqlx::query(
+            "INSERT INTO core_user (id,username,password,email,first_name,last_name,date_joined,
+                is_active,is_staff,is_superuser,can_view_private_videos) VALUES
+                ($1,$2,'','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE)",
+        )
+        .bind(id)
+        .bind(format!("player {}", (b'z' - id as u8) as char))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let store = async |id: u128, user: i64, guesses: &[Guess]| {
+        sqlx::query("INSERT INTO core_immaculategridinfiniteplay (share_key,user_id,board,guesses,completed_at)
+                VALUES ($1,$2,'{}',$3,CURRENT_TIMESTAMP)")
+            .bind(format!("{id:032x}")).bind(user).bind(serde_json::to_string(guesses).unwrap())
+            .execute(&pool).await.unwrap();
+    };
+    let guess = |cell, score| Guess {
+        cell,
+        person: String::new(),
+        debater_id: None,
+        name: String::new(),
+        score,
+    };
+    let game = |points| {
+        (0..CELLS)
+            .map(|cell| guess(cell, Some(points)))
+            .collect::<Vec<_>>()
+    };
+    for user in 1..=14 {
+        store(user as u128, user, &game(if user < 9 { 60 } else { 50 })).await;
+    }
+    let leaders = rankings(&pool, 1).await.unwrap().leaders;
+    let ids: Vec<_> = leaders
+        .iter()
+        .map(|row| row["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [8, 7, 6, 5, 4, 3, 2, 1, 14, 13]);
+
+    // Misses, revealed squares, repeated squares, extra squares and games with no guesses.
+    let mut random = 7_u64;
+    let mut next = |limit: u64| {
+        random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
+        (random >> 33) % limit
+    };
+    for id in 100..400_u128 {
+        let mut guesses = if next(2) == 0 { game(9) } else { Vec::new() };
+        for _ in 0..next(12) {
+            let score = match next(4) {
+                0 => None,
+                1 => Some(0),
+                _ => Some(next(100) as i64),
+            };
+            guesses.push(guess(next(10) as usize, score));
+        }
+        store(id, 1, &guesses).await;
+        let row = sqlx::query(
+            "SELECT score, CAST(finished AS BIGINT) AS finished
+             FROM core_immaculategridinfiniteplay WHERE share_key=$1",
+        )
+        .bind(format!("{id:032x}"))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let expected = scoring::breakdown(&guesses);
+        assert_eq!(
+            row.get::<Option<i64>, _>("score"),
+            (!guesses.is_empty()).then_some(expected.score),
+            "{guesses:?}"
+        );
+        assert_eq!(row.get::<i64, _>("finished") == 1, expected.finished);
+    }
 }

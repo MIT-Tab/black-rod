@@ -150,6 +150,11 @@ impl Room {
         }
     }
 
+    // Locking a score is irreversible, even if the opponent is still playing.
+    fn can_review(&self, now: i64) -> bool {
+        self.phase(now) == "finished" || self.me.locked.is_some()
+    }
+
     fn summary(&self, player: &Player, now: i64) -> Value {
         let end = player
             .locked
@@ -178,6 +183,7 @@ impl Room {
         json!({
             "phase":phase, "round":self.round, "version":version, "now":now,
             "starts":self.starts, "ends":self.ends, "ready":ready, "other_ready":other_ready,
+            "other_moves":self.opponent.moves,
             "me":self.summary(&self.me, now), "opponent":self.summary(&self.opponent, now),
         })
     }
@@ -228,14 +234,38 @@ async fn handle(
             return Ok(StatusCode::NOT_FOUND.into_response());
         };
         let member = room.participant(id);
-        let poll = parts.uri.query() == Some("state=1");
+        let query = login::form_values(parts.uri.query().unwrap_or_default().as_bytes());
+        let poll = field(&query, "state") == "1";
         if !member && (room.guest.is_some() || poll) {
             return Ok(uncached(
                 (StatusCode::FORBIDDEN, "This 1v1 room is full or private.").into_response(),
             ));
         }
         if poll && parts.method == Method::GET {
-            return Ok(uncached(Json(room.snapshot(id, now_ms())).into_response()));
+            let now = now_ms();
+            let mut live = room.snapshot(id, now);
+            // Most polls need only the small room summary. The client can skip
+            // an unchanged grid, but only the server decides whether to reveal.
+            if matches!(room.phase(now), "playing" | "finished")
+                && field(&query, "seen").parse::<i64>() != Ok(room.opponent.moves)
+            {
+                let other = room.opponent_id(id).ok_or(ApiError::Serialization)?;
+                live["opponent"]["squares"] = if room.can_review(now) {
+                    let Some((board, guesses)) =
+                        store::play(&state.pool, code, room.round, other).await?
+                    else {
+                        return Ok(uncached(StatusCode::NOT_FOUND.into_response()));
+                    };
+                    if !clues_visible(&state.pool, &board).await? {
+                        return Ok(uncached(StatusCode::NOT_FOUND.into_response()));
+                    }
+                    scoring::duel_squares(&guesses, Some(&board))
+                } else {
+                    let guesses = store::opponent_guesses(&state.pool, &room, other).await?;
+                    scoring::duel_squares(&guesses, None)
+                };
+            }
+            return Ok(uncached(Json(live).into_response()));
         }
         current = Some(room);
     }
@@ -414,12 +444,13 @@ async fn room_data(pool: &AnyPool, room: &Room, user: i64) -> Result<Value, ApiE
         data["history"] = store::history(pool, room, user, now).await?;
     }
     data["finished"] = json!(finished);
-    data["read_only"] = json!(finished || room.me.locked.is_some());
+    let reveal = room.can_review(now);
+    data["read_only"] = json!(reveal);
     data["own_board"] = json!(true);
+    let other = room.opponent_id(user).ok_or(ApiError::Serialization)?;
+    let other_guesses = store::opponent_guesses(pool, room, other).await?;
+    data["opponent_squares"] = scoring::duel_squares(&other_guesses, reveal.then_some(&board));
     if finished {
-        let other = room.opponent_id(user).ok_or(ApiError::Serialization)?;
-        let other_guesses = store::opponent_guesses(pool, room, other).await?;
-        data["opponent_rows"] = scoring::grid(&board, &other_guesses, true)["rows"].take();
         data["outcome"] = data["history"]["results"][0]["outcome"].clone();
     }
     Ok(data)
@@ -436,7 +467,7 @@ pub(super) async fn review(
     let Some(room) = store::load(pool, code, user).await? else {
         return Ok(None);
     };
-    if !room.participant(user) || room.phase(now_ms()) != "finished" {
+    if !room.participant(user) || !room.can_review(now_ms()) {
         return Ok(None);
     }
     Ok(store::play(pool, code, room.round, user)
@@ -466,9 +497,14 @@ pub(super) async fn saved(
 ) -> Result<Option<super::history::Saved>, ApiError> {
     let Some(row) = sqlx::query(
         "SELECT p.score,g.ends_ms,COALESCE(p.locked_ms,g.ends_ms)-g.starts_ms AS elapsed,
-        s.mode,s.time_limit_seconds,s.penalty_points,s.penalty_interval_seconds
+        s.mode,s.time_limit_seconds,s.penalty_points,s.penalty_interval_seconds,
+        o.user_id AS opponent_id, CAST(o.guesses AS TEXT) AS opponent_guesses,
+        u.username,u.first_name,u.last_name,u.grid_incognito_key
         FROM core_immaculategridduelplay p JOIN core_immaculategridduelgame g USING(invite_code,round_number)
         JOIN core_immaculategridduelseries s ON s.invite_code=g.invite_code
+        JOIN core_immaculategridduelplay o ON o.invite_code=g.invite_code AND o.round_number=g.round_number
+            AND o.user_id=CASE WHEN s.host_id=p.user_id THEN s.guest_id ELSE s.host_id END
+        JOIN core_user u ON u.id=o.user_id
         WHERE p.user_id=$1 AND p.invite_code=$2 AND p.round_number=$3 AND g.ends_ms<=$4
             AND p.moves>0 AND (s.mode<>'race' OR p.solved=9)",
     ).bind(user).bind(code).bind(round).bind(now_ms()).fetch_optional(pool).await? else {
@@ -480,6 +516,9 @@ pub(super) async fn saved(
     let rules = Rules::from_row(&row)?;
     let elapsed = row.try_get("elapsed")?;
     let mode: &str = row.try_get("mode")?;
+    let other = super::player_name(&row, row.try_get("opponent_id")?)?;
+    let other_guesses: Vec<Guess> = serde_json::from_str(row.try_get("opponent_guesses")?)?;
+    let squares = scoring::duel_squares(&other_guesses, Some(&board));
     Ok(Some(super::history::Saved {
         board,
         guesses,
@@ -488,7 +527,8 @@ pub(super) async fn saved(
         section: format!("duel-{mode}-personal"),
         duel: Some(
             json!({"label":rules.label(),"number":round,"score":row.try_get::<i64,_>("score")?,
-            "elapsed":duration(elapsed),"time_penalty":rules.penalty(elapsed)}),
+            "elapsed":duration(elapsed),"time_penalty":rules.penalty(elapsed),
+            "opponent_name":other, "squares":squares}),
         ),
     }))
 }

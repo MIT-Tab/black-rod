@@ -551,6 +551,13 @@ fn cacheable_public_html_path(path: &str) -> bool {
     false
 }
 
+/// Signing in or out and playing the grid write sessions, sign-in times and
+/// grid scores. No cached public page shows any of them.
+fn changes_only_the_player(path: &str) -> bool {
+    matches!(path, "/auth/login/" | "/auth/logout/" | "/admin/logout/")
+        || path.starts_with("/immaculate-grid/")
+}
+
 fn compressible_content_type(headers: &HeaderMap) -> bool {
     headers
         .get(header::CONTENT_TYPE)
@@ -616,12 +623,18 @@ pub(super) async fn public_page_cache(
     next: axum::middleware::Next,
 ) -> Response {
     let method = request.method().clone();
+    // A race click only changes a private game, never the public results it links.
+    if method == Method::POST && request.uri().path().starts_with(crate::link_race::LOBBY) {
+        return next.run(request).await;
+    }
     if matches!(
         method,
         Method::POST | Method::PUT | Method::PATCH | Method::DELETE
     ) {
+        let private = changes_only_the_player(request.uri().path());
         let response = next.run(request).await;
-        if !response.status().is_client_error() && !response.status().is_server_error() {
+        if !private && !response.status().is_client_error() && !response.status().is_server_error()
+        {
             state.invalidate_page_html();
         }
         return response;
@@ -641,14 +654,14 @@ pub(super) async fn public_page_cache(
     if !anonymous || wants_json || !cacheable_public_html_path(path) {
         return next.run(request).await;
     }
-    let wants_gzip = accepts_gzip(headers);
+    let page_request = crate::PageRequest::new(headers);
     let uri_key = request
         .uri()
         .path_and_query()
         .map_or_else(|| path.to_owned(), |pq| pq.as_str().to_owned());
     let key = (state.page_html_generation(), uri_key, state.bundles());
     if let Some(cached) = state.page_html.get(&key).await {
-        return cached.to_response(wants_gzip, crate::CacheStatus::Hit);
+        return cached.to_response(&page_request, crate::CacheStatus::Hit);
     }
     // Moka runs one initializer per key. Only share responses that passed all
     // cache checks. A rejected response belongs solely to the originating request.
@@ -678,9 +691,9 @@ pub(super) async fn public_page_cache(
         };
     };
     let Some(headers) = original_headers else {
-        return cached.to_response(wants_gzip, crate::CacheStatus::Hit);
+        return cached.to_response(&page_request, crate::CacheStatus::Hit);
     };
-    let mut out = cached.to_response(wants_gzip, crate::CacheStatus::Miss);
+    let mut out = cached.to_response(&page_request, crate::CacheStatus::Miss);
     // Preserve any non-conflicting headers set by inner layers.
     for (name, value) in &headers {
         if !matches!(

@@ -96,6 +96,7 @@ class SchedulingBrowserRunner {
       safeTotal > 0 ? Math.floor((completed / safeTotal) * 100) : 0;
     this.progressCountNode.textContent = `${completed} / ${safeTotal}`;
     this.progressBar.style.width = `${percent}%`;
+    this.progressBar.setAttribute("aria-valuenow", percent);
     this.progressBar.textContent = `${percent}%`;
   }
 
@@ -186,8 +187,8 @@ class SchedulingBrowserRunner {
         </table>
       </div>
       <div>
-        <strong class="d-block mb-2">Copyable Text Output</strong>
-        <textarea class="form-control" rows="12" readonly>${escapeHtml(
+        <label for="schedule-output" class="d-block font-weight-bold mb-2">Schedule text</label>
+        <textarea id="schedule-output" class="form-control" rows="12" readonly>${escapeHtml(
           result.output_text,
         )}</textarea>
       </div>
@@ -234,7 +235,7 @@ class SchedulingBrowserRunner {
     return Math.max(
       1,
       Math.min(
-        64,
+        65536,
         Math.ceil(
           this.workspace.summary.scenario_count / Math.max(1, workerCount * 8),
         ),
@@ -290,13 +291,17 @@ class SchedulingBrowserRunner {
     if (message.type === "batchComplete") {
       currentWorker.busy = false;
       this.runState.completed += message.payload.completedSeeds;
+      const { bestResult } = message.payload;
+      const current = this.runState.bestResult;
+      // Equal scores go to the first scenario, whichever worker finishes first.
       if (
-        message.payload.bestResult &&
-        (!this.runState.bestResult ||
-          message.payload.bestResult.best_penalty >
-            this.runState.bestResult.best_penalty)
+        bestResult &&
+        (!current ||
+          bestResult.best_penalty > current.best_penalty ||
+          (bestResult.best_penalty === current.best_penalty &&
+            bestResult.best_seed < current.best_seed))
       ) {
-        this.runState.bestResult = message.payload.bestResult;
+        this.runState.bestResult = bestResult;
         this.bestPenaltyNode.textContent =
           this.runState.bestResult.best_penalty;
         this.renderBestResult(this.runState.bestResult);

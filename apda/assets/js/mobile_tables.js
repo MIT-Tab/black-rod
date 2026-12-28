@@ -2,12 +2,26 @@
 (() => {
   function initTables() {
     const narrow = window.matchMedia("(max-width: 991.98px)");
+    // Native Tab navigation can leave part of a result clipped at either edge.
+    document
+      .querySelectorAll(".table-responsive, #changelist .results")
+      .forEach((region) => {
+        region.addEventListener("focusin", ({ target }) => {
+          if (
+            target.matches("a:focus-visible") &&
+            region.scrollWidth > region.clientWidth
+          ) {
+            target.scrollIntoView({ block: "nearest", inline: "nearest" });
+          }
+        });
+      });
     const findTables = () =>
       [...document.querySelectorAll("table.table, #result_list")].filter(
         (table) =>
           table.tHead?.rows.length === 1 &&
           !table.closest(
-            ".standings-scroll, .marker-standings, .formset-table, .speaks-statistics-table, .infinite-rankings",
+            `.standings-scroll, .marker-standings, .team-places, .speaker-places,
+             .formset-table, .speaks-statistics-table, .infinite-rankings`,
           ),
       );
     const schedule = document.getElementById("scheduling-latest-schedule-body");
@@ -17,7 +31,7 @@
     function labelRows(table) {
       const headers = [...table.tHead.rows[0].cells].map((cell) =>
         (cell.querySelector(".text") || cell).textContent
-          .replace(/[▴▾▲▼]/g, "")
+          .replace(/[▴▾▲▼↑↓]/g, "")
           .trim()
           .replace(/\s+/g, " "),
       );
@@ -36,14 +50,7 @@
     // Measure the original layout together, including newly opened tabs and dialogs.
     const widths = new WeakMap();
     const labelled = new WeakSet();
-    const observer = new ResizeObserver((entries) => {
-      const changed = entries.filter(({ target, contentRect }) => {
-        const previous = widths.get(target);
-        widths.set(target, contentRect.width);
-        return previous !== contentRect.width;
-      });
-      if (!changed.length) return;
-      const parents = new Set(changed.map(({ target }) => target));
+    function fitTables(parents) {
       const affected = tables.filter((table) =>
         parents.has(table.parentElement),
       );
@@ -64,7 +71,21 @@
         }
         table.classList.add("stacked-table");
       });
+    }
+
+    const observer = new ResizeObserver((entries) => {
+      const changed = entries.filter(({ target, contentRect }) => {
+        const previous = widths.get(target);
+        widths.set(target, contentRect.width);
+        return previous !== contentRect.width;
+      });
+      if (!changed.length) return;
+      const parents = new Set(changed.map(({ target }) => target));
+      // Reflowing rows changes the observed container's height. Let the
+      // current batch of resize notifications finish before changing it.
+      requestAnimationFrame(() => fitTables(parents));
     });
+
     function observeTables() {
       observer.disconnect();
       tables.forEach((table) => {

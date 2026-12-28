@@ -14,3 +14,5 @@ worktree="$root-$slug"
 git -C "$root" fetch origin master
 git -C "$root" worktree add --no-track -b "$branch" "$worktree" origin/master
 printf 'Worktree: %s\nBranch: %s\n' "$worktree" "$branch"
+"$(dirname "$0")/warm-rust" "$worktree" ||
+  echo "Could not prepare the Rust dependencies. The first build will compile them." >&2

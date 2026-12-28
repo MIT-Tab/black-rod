@@ -203,11 +203,13 @@ pub(super) async fn page(
     data["read_only"] = json!(true);
     data["section"] = json!(saved.section);
     data["saved_query"] = json!(saved.query);
-    if let Some(round) = saved.duel {
+    if let Some(mut round) = saved.duel {
         // A timed round can finish with blank squares. Its stored score already includes time penalties.
         data["duel"] = json!(true);
         data["finished"] = json!(true);
         data["score"] = round["score"].clone();
+        data["opponent_name"] = round["opponent_name"].take();
+        data["opponent_squares"] = round["squares"].take();
         data["saved_round"] = round;
     }
     render(

@@ -1,4 +1,5 @@
 import $ from "jquery";
+import labelAutocomplete from "./autocomplete_labels";
 
 const selector = "select[data-rust-tag-url], select[data-rust-select-url]";
 
@@ -48,6 +49,7 @@ async function initTagFilters(root = document) {
         }),
       },
     });
+    labelAutocomplete(field);
     if (field.hasAttribute("data-rust-tag-create")) {
       $(field).on("select2:selecting", (event) => {
         const item = event.params.args.data;

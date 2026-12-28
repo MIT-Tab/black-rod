@@ -1,24 +1,28 @@
 {% extends "base/base.html" %}
-{% block title %}
-    Games · APDA Standings
-{% endblock title %}
+{% block title %}Games · APDA Standings{% endblock title %}
 {% block content %}
-    <main class="container py-4 py-md-5">
-        <h1 class="mb-4">Games</h1>
-        <div class="row">
-            <div class="col-md-7 col-lg-5">
-                <article class="card shadow-sm">
-                    <div class="card-body p-4">
-                        <div class="d-flex align-items-center flex-wrap mb-3">
-                            <h2 class="h4 mb-0 mr-2">Immaculate Grid</h2>
-                            <span class="badge badge-light">Beta</span>
-                        </div>
-                        <p>Match debaters to both clues in each square of a new daily grid.</p>
-                        <a class="btn btn-primary" href="{% url 'core:immaculate_grid' %}">Play today</a>
-                        {% if not request.user.is_authenticated %}<p class="small text-muted mt-2 mb-0">Sign in to play.</p>{% endif %}
-                    </div>
-                </article>
-            </div>
-        </div>
-    </main>
+<main class="games-list">
+    <h1>Games</h1>
+    {% if not request.user.is_authenticated %}<p class="text-muted">Sign in to play either game.</p>{% endif %}
+    <article>
+        <h2 id="grid-title">Immaculate Grid</h2>
+        <p>Fill nine squares with debaters who match both clues. Use each name once.</p>
+        <nav aria-labelledby="grid-title">
+            <a class="btn btn-primary" href="{% url 'core:immaculate_grid' %}">Play Daily</a>
+            <a href="{% url 'core:immaculate_grid_infinite' %}">Infinite</a>
+            <a href="/immaculate-grid/infinite/1v1/">1v1</a>
+            <a href="{% url 'core:immaculate_grid_leaderboard' %}">Leaderboards</a>
+        </nav>
+    </article>
+    <article>
+        <h2 id="race-title">APDA Link Race</h2>
+        <p>Follow results links from one debater to another. Race the clock or find the shortest route.</p>
+        <nav aria-labelledby="race-title">
+            <a class="btn btn-primary" href="/games/link-race/">Play Daily</a>
+            <a href="/games/link-race/infinite/">Infinite</a>
+            <a href="/games/link-race/1v1/">1v1</a>
+            <a href="/games/link-race/leaderboard/">Leaderboards</a>
+        </nav>
+    </article>
+</main>
 {% endblock content %}

@@ -15,11 +15,7 @@
                     <tr>
                         <td>{{ forloop.counter }}</td>
                         <td>
-                            {% if item.debaters.all %}
-                                <a href="{{ item.get_absolute_url }}">{{ item.name }}</a>
-                            {% else %}
-                                <a href="{{ item.get_absolute_url }}">{{ item.name }}</a>
-                            {% endif %}
+                            <a href="{{ item.get_absolute_url }}">{{ item.name }}</a>
                         </td>
                         <td>
                             {% if item.debaters.all %}

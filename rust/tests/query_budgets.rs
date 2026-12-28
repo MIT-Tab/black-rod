@@ -363,6 +363,76 @@ async fn bulk_qualification_rebuild_handles_a_hundred_members_and_corrected_resu
     assert_eq!(points().await, 6.0);
 }
 
+async fn recompute_awards_in_a_fixed_number_of_queries(statements: &AtomicUsize) {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let host = support::school(&pool, "Award Budget University").await;
+    let add = async |range: std::ops::Range<i64>| {
+        for index in range {
+            let event =
+                support::tournament(&pool, &format!("Award Budget Open {index}"), host).await;
+            sqlx::query("UPDATE core_tournament SET season='2026',num_teams=128 WHERE id=$1")
+                .bind(event)
+                .execute(&pool)
+                .await
+                .unwrap();
+            let person =
+                support::profile(&pool, &format!("Budget Speaker{index}"), host, Some("2026"))
+                    .await;
+            let team: i64 = sqlx::query_scalar("INSERT INTO core_team (name,short_name,synthetic) VALUES ($1,'',FALSE) RETURNING CAST(id AS BIGINT)")
+                .bind(format!("Budget Team {index}")).fetch_one(&pool).await.unwrap();
+            for insert in [
+                "INSERT INTO core_team_debaters (debater_id,team_id) VALUES ($1,$2)",
+                "INSERT INTO core_teamresult (tournament_id,team_id,type_of_place,place,counts_for_points,ghost_points) VALUES ($1,$2,1,1,TRUE,FALSE)",
+                "INSERT INTO core_speakerresult (tournament_id,debater_id,type_of_place,place,tie,counts_for_points,hidden_from_profile) VALUES ($1,$2,1,1,FALSE,TRUE,FALSE)",
+            ] {
+                let owner = if insert.contains("speakerresult") {
+                    person
+                } else {
+                    team
+                };
+                let first = if insert.contains("team_debaters") {
+                    person
+                } else {
+                    event
+                };
+                sqlx::query(insert)
+                    .bind(first)
+                    .bind(owner)
+                    .execute(&pool)
+                    .await
+                    .unwrap();
+            }
+        }
+    };
+    let router = support::router(pool.clone());
+    let (admin, _) = support::Browser::signin(&router, false, "/").await;
+    let recompute = async |ranking: &str| {
+        let fields = [("season", "2026"), ("ranking_type", ranking)];
+        let request = admin.submit(&router, "/core/rankings-recompute/", &fields);
+        let (queries, (_, _, body)) = measure(&pool, statements, request).await;
+        assert!(body.contains("Successfully"), "{ranking}: {body}");
+        queries
+    };
+    add(0..2).await;
+    let small = [recompute("toty").await, recompute("soty").await];
+    add(2..60).await;
+    let large = [recompute("toty").await, recompute("soty").await];
+    assert_eq!(
+        sqlx::query_as::<_, (i64, i64)>(
+            "SELECT (SELECT COUNT(*) FROM core_toty),(SELECT COUNT(*) FROM core_soty)"
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        (60, 60)
+    );
+    assert!(
+        large[0] <= small[0] + 1 && large[1] <= small[1] + 1,
+        "60 owners took {large:?} statements after {small:?} for two"
+    );
+}
+
 async fn rank_tied_awards_in_a_fixed_number_of_queries(statements: &AtomicUsize) {
     let (_directory, pool) = support::empty_sqlite().await;
     let state = AppState::new(pool.clone(), 2026);
@@ -686,6 +756,163 @@ async fn elo_keeps_imported_ballot_provenance_reads_batched(statements: &AtomicU
     );
 }
 
+async fn round_history_pages_read_every_team_in_a_fixed_number_of_queries(
+    statements: &AtomicUsize,
+) {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let home = support::school(&pool, "Home University").await;
+    let away = support::school(&pool, "Away University").await;
+    let event = support::tournament(&pool, "Round History Open", home).await;
+    let other = support::tournament(&pool, "Unrelated Open", home).await;
+    let create_team = async |id: i64| {
+        sqlx::query("INSERT INTO core_team (id,name,short_name,synthetic) VALUES ($1,$2,'',FALSE)")
+            .bind(id)
+            .bind(format!("Team {id}"))
+            .execute(&pool)
+            .await
+            .unwrap();
+        let first = support::profile(&pool, &format!("First Speaker{id}"), home, None).await;
+        let second = support::profile(&pool, &format!("Second Speaker{id}"), away, None).await;
+        // The higher debater id joins first, so roster order cannot come from insertion.
+        for person in [second, first] {
+            sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES ($1,$2)")
+                .bind(id)
+                .bind(person)
+                .execute(&pool)
+                .await
+                .unwrap();
+        }
+        [first, second]
+    };
+    let create_round = async |tournament: i64, number: i64, victor: i64, gov: i64, opp: i64| {
+        sqlx::query_scalar::<_, i64>(
+            "INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,import_key,
+            import_origin,metadata,round_label,stage) VALUES ($1,$2,$3,$4,$5,'','','{}','','prelim')
+            RETURNING CAST(id AS BIGINT)",
+        )
+        .bind(number)
+        .bind(victor)
+        .bind(gov)
+        .bind(opp)
+        .bind(tournament)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let speakers = [create_team(1).await, create_team(2).await];
+    let later = create_round(event, 2, 1, 2, 1).await;
+    let opener = create_round(event, 1, 1, 1, 2).await;
+    // A bad import can list one team on both sides. It is still one round.
+    let repeated = create_round(event, 3, 2, 1, 1).await;
+    create_round(other, 1, 1, 1, 2).await;
+    let [first, second] = speakers[0];
+    for (round, person, role, speaks, index) in [
+        (opener, first, Some("pm"), 25.5, 0),
+        (opener, first, Some("lo"), 20.0, 1),
+        (opener, second, None, 26.0, 0),
+        (opener, speakers[1][0], Some("lo"), 24.0, 0),
+    ] {
+        sqlx::query(
+            "INSERT INTO core_roundstats (round_id,debater_id,debater_role,speaks,ranks,
+            score_index,metadata,source_status,stage) VALUES ($1,$2,$3,$4,1,$5,'{}','','prelim')",
+        )
+        .bind(round)
+        .bind(person)
+        .bind(role)
+        .bind(speaks)
+        .bind(index)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let router = || {
+        app(support::state(pool.clone())
+            .with_tournament_tab_card_search(true)
+            .with_debater_profile_features(false, true))
+    };
+    let paths = [
+        format!("/api/tournaments/{event}/detail/"),
+        format!("/core/tournaments/{event}"),
+        format!("/core/debaters/{first}"),
+    ];
+    let load = async || {
+        let router = router();
+        let (viewer, _) = support::Browser::signin(&router, false, "/").await;
+        let mut results = Vec::new();
+        for path in &paths {
+            let (count, (status, _, body)) =
+                measure(&pool, statements, viewer.get(&router, path)).await;
+            assert_eq!(status, StatusCode::OK, "{path}");
+            results.push((count, body));
+        }
+        results
+    };
+    let few = load().await;
+    let detail: Value = serde_json::from_str(&few[0].1).unwrap();
+    let entries = detail["team_tab_cards"].as_array().unwrap();
+    assert_eq!(entries.len(), 2);
+    let roster = |entry: &Value| {
+        entry["team"]["debaters"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|person| person["id"].as_i64().unwrap())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(roster(&entries[0]), speakers[0]);
+    assert_eq!(roster(&entries[1]), speakers[1]);
+    let summary = |entry: &Value| {
+        entry["tab_card"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|round| {
+                (
+                    round["round_id"].as_i64().unwrap(),
+                    round["opponent"]["id"].as_i64().unwrap(),
+                    round["opponent_side"].as_str().unwrap().to_owned(),
+                    round["result"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect::<Vec<_>>()
+    };
+    let round =
+        |id, opponent, side: &str, result: &str| (id, opponent, side.to_owned(), result.to_owned());
+    assert_eq!(
+        summary(&entries[0]),
+        [
+            round(opener, 2, "OPP", "W"),
+            round(later, 2, "GOV", "L"),
+            round(repeated, 1, "OPP", "W"),
+        ]
+    );
+    assert_eq!(
+        summary(&entries[1]),
+        [round(opener, 1, "GOV", "L"), round(later, 1, "OPP", "W")]
+    );
+    let opening = &entries[0]["tab_card"][0];
+    assert_eq!(opening["opponent"]["name"], "Team 2");
+    assert_eq!(opening["opponent"]["hybrid"], true);
+    assert_eq!(opening["stats"][0]["role"], "PM");
+    assert_eq!(opening["stats"][0]["speaks"], 25.5);
+    assert_eq!(opening["stats"][0]["debater"]["id"], first);
+    assert_eq!(opening["stats"][1]["role"], "");
+    assert!(few[1].1.contains("Team 2"));
+    assert!(few[2].1.contains("Total partnered rounds: 4"));
+
+    for id in 3..=12 {
+        create_team(id).await;
+        create_round(event, id + 1, 1, 1, id).await;
+    }
+    let many = load().await;
+    assert!(many[2].1.contains("Total partnered rounds: 14"));
+    for (path, (before, after)) in paths.iter().zip(few.iter().zip(&many)) {
+        assert!(before.0 > 0);
+        assert_eq!(after.0, before.0, "{path} should not query per team");
+    }
+}
+
 #[tokio::test]
 async fn standings_directories_and_result_entry_keep_database_queries_bounded() {
     // This integration test has its own process so unrelated SQLx events cannot affect the count.
@@ -736,8 +963,10 @@ async fn standings_directories_and_result_entry_keep_database_queries_bounded() 
     }
     import_results_within_the_query_budget(&statements).await;
     bulk_qualification_rebuild_handles_a_hundred_members_and_corrected_results(&statements).await;
+    recompute_awards_in_a_fixed_number_of_queries(&statements).await;
     rank_tied_awards_in_a_fixed_number_of_queries(&statements).await;
     doty_preview_is_read_only_and_keeps_the_same_query_count(&statements).await;
     denied_speaks_statistics_do_not_load_the_report(&pool, &statements).await;
     elo_keeps_imported_ballot_provenance_reads_batched(&statements).await;
+    round_history_pages_read_every_team_in_a_fixed_number_of_queries(&statements).await;
 }

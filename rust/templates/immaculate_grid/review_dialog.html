@@ -20,6 +20,12 @@
             </select>
             <p class="small mt-2 mb-0" data-answer-clue></p>
             {% if finished %}
+                {% if opponent_squares %}
+                    <div class="duel-key-picks mt-3">
+                        <div><span>You</span><strong data-key-own></strong></div>
+                        <div><span>{{ opponent_name }}</span><strong data-key-opponent></strong></div>
+                    </div>
+                {% endif %}
                 <section class="mt-3" aria-label="Valid answers">
                     <h3 class="h6 mb-2" aria-live="polite" data-answer-status></h3>
                     <ul class="list-group immaculate-answer-results" data-answer-results></ul>

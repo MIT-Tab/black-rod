@@ -598,8 +598,9 @@ pub(super) fn build(
             let (minimum, recent) = minimums(partner(clue));
             !blocked_clues.contains(clue.display.key.as_str())
                 && clue.people.len() >= minimum
-                // This all-time clue can be broad, but its individual squares still cap overlap.
-                && (clue.people.len() <= 500 || clue.display.key == TOP_SPEAKER_TEAM_FINALS)
+                // These all-time clues can be broad. The 100-answer cap still applies per square.
+                && (clue.people.len() <= 500
+                    || matches!(clue.display.key.as_str(), TOP_SPEAKER_TEAM_FINALS | "speaker:Pro-Am:5"))
                 && clue
                     .people
                     .intersection(&catalog.recent)

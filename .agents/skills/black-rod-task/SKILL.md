@@ -7,7 +7,7 @@ description: Implement Black Rod features and fixes in isolated worktrees, verif
 
 ## Start
 
-From the starting checkout, run `.agents/skills/black-rod-task/scripts/start-task <slug>` to fetch `origin/master` and create a sibling worktree on `codex/<slug>`. Reuse the worktree if the task already has one. Use Rust 1.94.0 and the Node version in `.nvmrc`. Run `npm ci` when frontend dependencies are needed.
+From the starting checkout, run `.agents/skills/black-rod-task/scripts/start-task <slug>` to fetch `origin/master` and create a sibling worktree on `codex/<slug>`. It also copies in compiled Rust dependencies. The first run after `Cargo.lock` changes compiles them, which takes a few minutes. Reuse the worktree if the task already has one. Use Rust 1.94.0 and the Node version in `.nvmrc`. Run `npm ci` when frontend dependencies are needed.
 
 Resolve helpers after changing to the task worktree.
 

@@ -7,38 +7,31 @@
 {% block title %}
     {{ object }}
 {% endblock title %}
-{% block extra_buttons %}
+{% block staff_actions %}
     {% if request.user.is_staff %}
         {% if perms.core.change_teamresult %}
             <a href="{% url 'admin:core_teamresult_changelist' %}?q={{ object.name|urlencode }}"
-               class="btn btn-sm mr-1 btn-outline-secondary float-right">Manage Team Results</a>
+               class="dropdown-item">Manage Team Results</a>
         {% endif %}
         {% if perms.core.change_speakerresult %}
             <a href="{% url 'admin:core_speakerresult_changelist' %}?q={{ object.name|urlencode }}"
-               class="btn btn-sm mr-1 btn-outline-secondary float-right">Manage Speaker Results</a>
+               class="dropdown-item">Manage Speaker Results</a>
         {% endif %}
     {% endif %}
+{% endblock staff_actions %}
+{% block extra_buttons %}
     {% if can_download_tab_cards_csv %}
         <a href="{% url 'core:debater_tab_cards_csv' pk=object.id %}"
-           class="btn btn-sm mr-1 btn-outline-secondary float-right">Download Career Tab Cards CSV</a>
+           class="btn btn-sm btn-outline-secondary">Download Career Tab Cards CSV</a>
+    {% endif %}
+    {% if object.user == request.user or request.user.is_superuser %}
+        <a href="{% url 'core:debater_profile_edit' object.pk %}" class="btn btn-primary btn-sm">Edit Profile</a>
     {% endif %}
 {% endblock extra_buttons %}
 {% block detail_view %}
-    {% if object.user == request.user or request.user.is_superuser %}
-        <div class="mb-3">
-            <a href="{% url 'core:debater_profile_edit' object.pk %}" class="btn btn-primary btn-sm">
-                Edit Profile
-            </a>
-        </div>
-    {% endif %}
-    
-    <div class="table-responsive" tabindex="0" role="region" aria-label="Tournament results">
+    <div class="table-responsive" tabindex="0" role="region" aria-label="Debater details">
         <table class="table table-bordered">
             <tbody>
-                <tr>
-                    <th scope="row">Name</th>
-                    <td>{{ object.name }}</td>
-                </tr>
                 <tr>
                     <th scope="row">School</th>
                     <td>
@@ -108,11 +101,12 @@
         </div>
     {% endif %}
 {% endblock detail_view %}
+{% block jump_label %}results{% endblock %}
 {% block left_column %}
     {% if totys|length > 0 or sotys|length > 0 or notys|length > 0 %}
         <div class="card mt-3 mb-3">
             <div class="card-body">
-                <h5 class="card-title pb-2">
+                <h2 class="card-title pb-2">
                     <ul class="nav nav-pills nav-fill" id="otys_pills" role="tablist">
                         {% if totys|length > 0 %}
                             <li class="nav-item">
@@ -136,7 +130,7 @@
                             </li>
                         {% endif %}
                     </ul>
-                </h5>
+                </h2>
                 <div class="tab-content" id="otys">
                     <div class="tab-pane fade {% if totys|length > 0 %}active show{% endif %}"
                          id="toty"
@@ -238,7 +232,7 @@
     {% endif %}
     <div class="card mb-2">
         <div class="card-body">
-            <h5 class="card-title">Partners</h5>
+            <h2 class="card-title">Partners</h2>
             <hr />
             <ul>
                 {% for team in teams %}
@@ -285,17 +279,17 @@
 {% block added_information_view %}
     <div class="card mb-3">
         <div class="card-body">
-            <h5 class="card-title pb-2">
-                Results
-                <ul class="nav nav-pills float-right">
+            <div class="section-heading">
+                <h2>Results</h2>
+                <ul class="nav nav-pills">
                     {% if user.is_authenticated %}
                         {% if not 'all' in request.GET %}
-                            <li clas="nav-item">
+                            <li class="nav-item">
                                 <a class="nav-link"
                                    href="{{ request.path }}?season={{ current_season }}&all=1">All Results</a>
                             </li>
                         {% else %}
-                            <li clas="nav-item">
+                            <li class="nav-item">
                                 <a class="nav-link"
                                    href="{{ request.path }}?season={{ current_season }}">Awards Only</a>
                             </li>
@@ -315,13 +309,12 @@
                         <div class="dropdown-menu dropdown-menu-right">
                             {% for season in seasons %}
                                 <a class="dropdown-item {% if season.0 == current_season %}active{% endif %}"
-                                   href="{{ request.path }}?season={{ season.0 }}">{{ season.1 }}</a>
+                                   href="{{ request.path }}?season={{ season.0 }}{% if 'all' in request.GET %}&amp;all=1{% endif %}">{{ season.1 }}</a>
                             {% endfor %}
                         </div>
                     </li>
                 </ul>
-            </h5>
-            <hr />
+            </div>
             {% if results and results.0.tournament.recovered and not object.recovered %}
                 <p class="text-muted small">Recovered from old records and matched to this profile by name.</p>
             {% endif %}
@@ -374,20 +367,27 @@
                 <table class="table table-bordered">
                     <tbody>
                         {% for tournament in results %}
+                            {% set has_card = tournament.tab_card and user.is_authenticated %}
                             <tr class="shaded">
                                 <td colspan="2">
                                     <a href="{{ tournament.tournament.get_absolute_url }}">{{ tournament.tournament.name }}</a>
                                 </td>
-                                <td>{% if tournament.tournament.season < "1996" %}{{ tournament.tournament.date|half_season }}{% else %}{{ tournament.tournament.date|date:'M j' }}{% endif %}</td>
-                                <td {% if not tournament.team and not tournament.tab_card %}colspan="3"{% elif not tournament.team %}colspan="2"{% endif %}>
+                                <td>
+                                    {% if tournament.tournament.season < "1996" %}
+                                        {{ tournament.tournament.date|half_season }}
+                                    {% else %}
+                                        <time datetime="{{ tournament.tournament.date }}">{{ tournament.tournament.date|date:"M j" }}<span class="round-year">, {{ tournament.tournament.date|calendar_date("%Y") }}</span></time>
+                                    {% endif %}
+                                </td>
+                                <td class="round-season"{% if not tournament.team %} colspan="{% if has_card %}2{% else %}3{% endif %}"{% endif %}>
                                     {{ tournament.tournament.get_season_display }}
                                 </td>
                                 {% if tournament.team %}
-                                    <td {% if not tournament.tab_card or not user.is_authenticated %}colspan="2"{% endif %}>
+                                    <td{% if not has_card %} colspan="2"{% endif %}>
                                         Partner: {{ tournament.team|partner_display:object }}
                                     </td>
                                 {% endif %}
-                                {% if tournament.tab_card and user.is_authenticated %}
+                                {% if has_card %}
                                     <td>
                                         <button type="button"
                                                 class="btn btn-link"
@@ -402,8 +402,7 @@
                                         <td></td>
                                         <td class="short-row">{{ award.get_type_of_place_display }} Team Award</td>
                                         <td class="short-row">{{ award.place|place_as_round_filter:award.ghost_points }}</td>
-                                        <td colspan="{% if tournament.tab_card and user.is_authenticated %}4{% else %}3{% endif %}"
-                                            class="short-row">
+                                        <td colspan="3" class="short-row">
                                             {% if tournament.team %}
                                                 <a href="{{ award.team.get_absolute_url }}">{{ award.team }}</a>
                                             {% endif %}
@@ -413,75 +412,18 @@
                                         <td></td>
                                         <td class="short-row">{{ award.get_type_of_place_display }} Speaker Award</td>
                                         <td class="short-row">{{ award.place }}</td>
-                                        <td class="short-row"
-                                            colspan="{% if tournament.tab_card and user.is_authenticated %}4{% else %}3{% endif %}">
-                                        </td>
+                                        <td colspan="3" class="short-row"></td>
                                     {% endif %}
-                                {% endif %}
                                 </tr>
+                                {% endif %}
                             {% endfor %}
-                        {% endfor %}
-                    </tbody>
-                </table>
-            </div>
-        </div>
-    </div>
-    <div class="card">
-        <div class="card-body">
-            <h5 class="card-title pb-2">Videos</h5>
-            <div class="table-responsive" tabindex="0" role="region" aria-label="Judged rounds">
-                <table class="table table-bordered">
-                    <thead>
-                        <th>ID</th>
-                        <th>Tournament</th>
-                        <th>Round</th>
-                        <th>PM</th>
-                        <th>MG</th>
-                        <th>LO</th>
-                        <th>MO</th>
-                        <th>Tags</th>
-                    </thead>
-                    <tbody>
-                        {% for video in videos %}
-                            <tr>
-                                <td>
-                                    <a href="{{ video.get_absolute_url }}">{{ video.id }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.tournament.get_absolute_url }}">{{ video.tournament.name }}</a> ({{ video.tournament.get_season_display }})
-                                </td>
-                                <td>
-                                    <a href="{{ video.get_absolute_url }}">{{ video.get_round_display }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.pm.get_absolute_url }}">{{ video.pm }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.mg.get_absolute_url }}">{{ video.mg }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.lo.get_absolute_url }}">{{ video.lo }}</a>
-                                </td>
-                                <td>
-                                    <a href="{{ video.mo.get_absolute_url }}">{{ video.mo }}</a>
-                                </td>
-                                <td>
-                                    {% for tag in video.tags.all %}
-                                        <a href="{% url 'core:tag_detail' tag.name %}">{{ tag.name }}</a>
-                                        {% if not forloop.last %},{% endif %}
-                                    {% endfor %}
-                                </td>
-                            </tr>
                         {% empty %}
-                            <tr>
-                                <td colspan="8">
-                                    <center>There are no videos under this debater visible to you</center>
-                                </td>
-                            </tr>
+                            <tr><td colspan="6">No results recorded for this season.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>
             </div>
         </div>
     </div>
+    {% include "videos/recordings.html" %}
 {% endblock added_information_view %}

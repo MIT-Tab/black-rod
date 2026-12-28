@@ -18,6 +18,7 @@ module.exports = (env, argv = {}) => {
     entry: {
       main: "./apda/assets/js/index",
       "immaculate-grid": "./apda/assets/css/immaculate-grid.scss",
+      "link-race": "./apda/assets/css/link-race.scss",
       "tab-cards": "./apda/assets/css/tab-cards.scss",
     },
 

@@ -113,12 +113,26 @@
     const closeBtn = document.getElementById("apda-mobile-close");
     const drawer = document.getElementById("apda-mobile-drawer");
     const backdrop = document.getElementById("apda-mobile-backdrop");
+    let behindDrawer = [];
 
     function setDrawer(open) {
-      if (!drawer || !backdrop) return;
+      if (!drawer || !backdrop || drawer.classList.contains("is-open") === open)
+        return;
       drawer.classList.toggle("is-open", open);
       backdrop.classList.toggle("is-open", open);
       if (toggleBtn) toggleBtn.setAttribute("aria-expanded", String(open));
+      if (open) {
+        // Keep Tab out of the covered page, preserving any existing inert regions.
+        behindDrawer = [...drawer.parentElement.children].filter(
+          (el) => el !== drawer && el !== backdrop && !el.inert,
+        );
+        behindDrawer.forEach((el) => (el.inert = true));
+        closeBtn?.focus({ preventScroll: true });
+      } else {
+        behindDrawer.forEach((el) => (el.inert = false));
+        behindDrawer = [];
+        toggleBtn?.focus({ preventScroll: true });
+      }
     }
 
     function closeDesktopDropdowns(exceptItem) {
@@ -149,6 +163,10 @@
     }
 
     if (drawer) {
+      window.addEventListener("resize", () => {
+        // Signed-in users see the drawer at wider breakpoints.
+        if (toggleBtn && !toggleBtn.getClientRects().length) setDrawer(false);
+      });
       drawer.querySelectorAll(".apda-dr-toggle").forEach((btn) => {
         if (btn.getAttribute("data-apda-bound") === "1") return;
         btn.setAttribute("data-apda-bound", "1");
@@ -169,12 +187,25 @@
           link.setAttribute("data-apda-bound", "1");
           const href = link.getAttribute("href") || "";
           if (href === "#" || link.hasAttribute("data-apda-dropdown-toggle")) {
+            const item = link.closest(".apda-nav-item");
+            if (!item) return;
+            item.addEventListener("pointerleave", () => {
+              item.classList.remove("is-dismissed");
+            });
+            link.addEventListener("keydown", (event) => {
+              if (event.key === " " && link.tagName === "A") {
+                event.preventDefault();
+                link.click();
+              }
+            });
             link.addEventListener("click", (event) => {
               event.preventDefault();
-              const item = link.closest(".apda-nav-item");
-              if (!item) return;
               const willOpen = !item.classList.contains("is-open");
               closeDesktopDropdowns(item);
+              item.classList.toggle(
+                "is-dismissed",
+                !willOpen && item.matches(":hover"),
+              );
               item.classList.toggle("is-open", willOpen);
               link.setAttribute("aria-expanded", String(willOpen));
             });
@@ -182,14 +213,21 @@
         });
     }
 
-    document.addEventListener("click", (event) => {
-      if (nav && !nav.contains(event.target)) {
-        closeDesktopDropdowns(null);
-      }
-    });
+    function closeOtherMenus(event) {
+      closeDesktopDropdowns(event.target.closest(".apda-nav-item"));
+    }
+    document.addEventListener("focusin", closeOtherMenus);
+    document.addEventListener("click", closeOtherMenus);
 
     document.addEventListener("keydown", (event) => {
       if (event.key === "Escape") {
+        const focused = nav?.querySelector(
+          ".has-dropdown.is-open:focus-within",
+        );
+        if (focused) focused.querySelector(".apda-nav-link")?.focus();
+        nav
+          ?.querySelector(".has-dropdown:hover")
+          ?.classList.add("is-dismissed");
         setDrawer(false);
         closeDesktopDropdowns(null);
       }

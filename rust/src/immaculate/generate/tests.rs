@@ -63,33 +63,29 @@ fn catalog(keys: [&str; 6], overlap: usize, recent: usize, scores: [f64; 2]) -> 
 }
 
 #[test]
-fn the_all_time_finals_clue_can_exceed_the_category_cap_but_not_the_square_cap() {
+fn broad_all_time_clues_can_exceed_the_category_cap_but_not_the_square_cap() {
     let date = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
-    let mut keys = CLUES;
-    keys[0] = TOP_SPEAKER_TEAM_FINALS;
-    let mut broad = catalog(keys, 15, 10, [20., 15.]);
-    for index in 0..500 {
-        let person = format!("extra-{index}");
-        broad
-            .rarity
-            .insert(person.clone(), CareerRarity::with_base(10.0));
-        broad.plain(
-            TOP_SPEAKER_TEAM_FINALS.into(),
-            TOP_SPEAKER_TEAM_FINALS.into(),
-            Some("top_speaker_team_round"),
-            &person,
-            [],
+    for key in [TOP_SPEAKER_TEAM_FINALS, "speaker:Pro-Am:5"] {
+        let mut keys = CLUES;
+        keys[0] = key;
+        let mut broad = catalog(keys, 15, 10, [20., 15.]);
+        for index in 0..500 {
+            let person = format!("extra-{index}");
+            broad
+                .rarity
+                .insert(person.clone(), CareerRarity::with_base(10.0));
+            broad.plain(key.into(), key.into(), None, &person, []);
+        }
+        let board = build(date, broad, &[], Some(1)).unwrap();
+        assert!(
+            board
+                .rows
+                .iter()
+                .chain(&board.columns)
+                .any(|clue| clue.key == key)
         );
+        assert!(build(date, catalog(keys, 101, 101, [20., 15.]), &[], Some(1)).is_none());
     }
-    let board = build(date, broad, &[], Some(1)).unwrap();
-    assert!(
-        board
-            .rows
-            .iter()
-            .chain(&board.columns)
-            .any(|clue| clue.key == TOP_SPEAKER_TEAM_FINALS)
-    );
-    assert!(build(date, catalog(keys, 101, 101, [20., 15.]), &[], Some(1)).is_none());
 }
 
 #[test]
@@ -215,6 +211,24 @@ fn board_allows_two_partnerships_and_a_repeated_type() {
         "partner:d1",
     ];
     assert!(build(date, catalog(too_few_types, 15, 15, [35., 30.]), &[], None).is_none());
+}
+
+#[test]
+fn shared_topics_block_a_whole_board_even_if_the_clues_would_be_on_the_same_axis() {
+    let date = "2026-12-25".parse().unwrap();
+    let mut keys = CLUES;
+    keys[0] = "qualified:3";
+    keys[1] = "qualified_consecutive:3";
+    // All six are individually viable, so failing to find a board requires the shared topic.
+    for seed in [None, Some(1)] {
+        let make = || catalog(keys, 15, 15, [35., 30.]);
+        assert!(build(date, make(), &[], seed).is_some());
+        let mut gated = make();
+        for key in &keys[..2] {
+            gated.clues.get_mut(*key).unwrap().topic = "qualified".into();
+        }
+        assert!(build(date, gated, &[], seed).is_none());
+    }
 }
 
 #[test]

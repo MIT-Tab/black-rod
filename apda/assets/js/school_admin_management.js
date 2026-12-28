@@ -1,3 +1,5 @@
+import labelAutocomplete from "./autocomplete_labels";
+
 function initSchoolAdminManagement() {
   if (!document.getElementById("school-admin-management")) {
     return;
@@ -231,6 +233,9 @@ function initSchoolAdminManagement() {
     width: "100%",
     dropdownAutoWidth: true,
   });
+  $container
+    .find(".user-autocomplete")
+    .each((_, field) => labelAutocomplete(field));
 
   $container.on("submit", ".add-admin-form", function handleAddAdminSubmit(e) {
     e.preventDefault();

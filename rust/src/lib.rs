@@ -42,6 +42,7 @@ mod forum_publication;
 pub use forum_publication::ForumPublication;
 mod generated_code;
 mod immaculate;
+mod link_race;
 mod live;
 mod login;
 mod memberships;
@@ -173,12 +174,49 @@ pub(crate) enum CacheStatus {
 pub(crate) struct CachedHtml {
     pub(crate) html: Bytes,
     pub(crate) gzip: Option<Bytes>,
+    etag: header::HeaderValue,
+}
+
+/// What a visitor's request says about the copy of a page it can accept.
+pub(crate) struct PageRequest {
+    gzip: bool,
+    known: Vec<header::HeaderValue>,
+}
+
+impl PageRequest {
+    pub(crate) fn new(headers: &HeaderMap) -> Self {
+        Self {
+            gzip: routing::protocol::accepts_gzip(headers),
+            known: headers
+                .get_all(header::IF_NONE_MATCH)
+                .iter()
+                .cloned()
+                .collect(),
+        }
+    }
+
+    fn has(&self, etag: &header::HeaderValue) -> bool {
+        let opaque = |tag: &str| tag.trim().trim_start_matches("W/").to_owned();
+        let Ok(etag) = etag.to_str().map(opaque) else {
+            return false;
+        };
+        self.known
+            .iter()
+            .filter_map(|value| value.to_str().ok())
+            .flat_map(|value| value.split(','))
+            .any(|tag| tag.trim() == "*" || opaque(tag) == etag)
+    }
 }
 
 impl CachedHtml {
     pub(crate) fn new(html: Bytes) -> Self {
         let gzip = (html.len() >= 1024).then(|| gzip_bytes(&html)).flatten();
-        Self { html, gzip }
+        // Weak, because the compressed and plain copies share it.
+        let digest = ring::digest::digest(&ring::digest::SHA256, &html);
+        let etag = format!("W/\"{}\"", hex::encode(&digest.as_ref()[..16]))
+            .parse()
+            .expect("a hexadecimal tag is a valid header");
+        Self { html, gzip, etag }
     }
 
     pub(crate) fn byte_weight(&self) -> u32 {
@@ -186,8 +224,25 @@ impl CachedHtml {
         u32::try_from(total).unwrap_or(u32::MAX)
     }
 
-    pub(crate) fn to_response(&self, accepts_gzip: bool, status: CacheStatus) -> Response {
-        let (body, compressed) = if accepts_gzip && let Some(gzip) = &self.gzip {
+    pub(crate) fn to_response(&self, request: &PageRequest, status: CacheStatus) -> Response {
+        if request.has(&self.etag) {
+            let mut response = (
+                StatusCode::NOT_MODIFIED,
+                [
+                    (header::CACHE_CONTROL, PUBLIC_HTML_CACHE_CONTROL),
+                    (header::VARY, "Cookie, Accept-Encoding"),
+                ],
+            )
+                .into_response();
+            response
+                .headers_mut()
+                .insert(header::ETAG, self.etag.clone());
+            response.extensions_mut().insert(status);
+            return response;
+        }
+        let (body, compressed) = if request.gzip
+            && let Some(gzip) = &self.gzip
+        {
             (gzip.clone(), true)
         } else {
             (self.html.clone(), false)
@@ -196,6 +251,7 @@ impl CachedHtml {
             .status(StatusCode::OK)
             .header(header::CONTENT_TYPE, "text/html; charset=utf-8")
             .header(header::CACHE_CONTROL, PUBLIC_HTML_CACHE_CONTROL)
+            .header(header::ETAG, self.etag.clone())
             .header(
                 header::VARY,
                 if compressed {
@@ -267,7 +323,9 @@ pub struct AppState {
     home: Cache<(uuid::Uuid, i32), Arc<standings::Boards>>,
     home_html: Cache<HomeHtmlKey, Arc<CachedHtml>>,
     page_html: Cache<PageHtmlKey, Arc<CachedHtml>>,
+    link_race: Cache<u64, Arc<link_race::Graph>>,
     page_html_generation: Arc<AtomicU64>,
+    next_board: Arc<immaculate::practice::NextBoard>,
     stats: Cache<(), Arc<stats::CachedStats>>,
     recent_results: Cache<bool, Arc<String>>,
     search_marker: Option<Arc<str>>,
@@ -345,7 +403,12 @@ impl AppState {
                 .weigher(|_, html: &Arc<CachedHtml>| html.byte_weight())
                 .max_capacity(32 * 1024 * 1024)
                 .build(),
+            link_race: Cache::builder()
+                .time_to_live(lifetime.min(Duration::from_secs(300)))
+                .max_capacity(1)
+                .build(),
             page_html_generation: Arc::new(AtomicU64::new(1)),
+            next_board: Arc::new(immaculate::practice::NextBoard::new(!lifetime.is_zero())),
             replay: Cache::builder()
                 .time_to_live(lifetime)
                 .max_capacity(12)
@@ -493,6 +556,7 @@ impl AppState {
     pub(crate) fn invalidate_page_html(&self) {
         self.page_html_generation.fetch_add(1, Ordering::AcqRel);
         self.page_html.invalidate_all();
+        self.link_race.invalidate_all();
     }
 
     pub async fn refresh_tournament_sources(&self) -> Result<usize, &'static str> {

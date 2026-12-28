@@ -1,4 +1,4 @@
-import initDuel from "./immaculate_duel";
+import initDuel, { updateDuelKey } from "./immaculate_duel";
 
 function initResultsSharing(grid) {
   const button = grid.querySelector("[data-copy-results]");
@@ -208,6 +208,7 @@ function initAnswerReview(grid, missNames) {
 
   async function loadAnswers() {
     clue.textContent = select.selectedOptions[0].dataset.clue;
+    updateDuelKey(grid);
     const misses = missNames[select.value] ?? [];
     clue.hidden = false;
     missSection.hidden = hasAnswerKey && !misses.length;
@@ -310,6 +311,8 @@ function initAnswerReview(grid, missNames) {
     .querySelector("[data-close-answers]")
     .addEventListener("click", () => modal.close());
   modal.addEventListener("close", () => {
+    // A different square may already be open when the previous close event fires.
+    if (modal.open) return;
     if (activeRequest) activeRequest.abort();
     if (opener) opener.focus();
   });
