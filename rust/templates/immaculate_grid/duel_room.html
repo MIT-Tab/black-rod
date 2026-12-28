@@ -9,7 +9,7 @@
           data-day="{{ day }}" data-board="{{ board_id }}"
           data-answers-url="{% url 'core:immaculate_grid_answers' %}?mode=duel&amp;room={{ code }}"
           {% if member %}
-              data-duel-room="{{ room_url }}" data-version="{{ live.version }}" data-phase="{{ live.phase }}"
+              data-duel-room="{{ room_url }}" data-seen="{{ live.other_moves }}" data-version="{{ live.version }}" data-phase="{{ live.phase }}"
               data-now="{{ live.now }}" data-start="{{ live.starts or 0 }}" data-end="{{ live.ends or 0 }}"
           {% endif %}>
         <nav class="duel-actions mb-3" aria-label="1v1">
@@ -104,15 +104,16 @@
                             {% if finished %}{% if live.other_ready %}Accept rematch{% else %}Rematch{% endif %}{% elif live.other_ready %}Start countdown{% else %}I’m ready{% endif %}
                         </button>
                     {% endif %}
+                    {% if finished and rows %}<button type="button" class="btn btn-outline-primary" data-review-cell="0" data-duel-key disabled>Answer key</button>{% endif %}
                 </form>
             {% endif %}
             {% if rows %}
-                {% if finished %}
-                    <h2 class="h5 mt-4">Your grid</h2>
-                    <p class="small">Select a square to review valid answers.</p>
-                {% elif live.me.locked %}
-                    <p role="status">Your score is locked. Waiting for {{ opponent_name }} to finish.</p>
-                {% else %}
+                {% if live.me.locked and not finished %}
+                    <div class="duel-actions mb-2">
+                        <p role="status" class="mb-0">{{ opponent_name }} is still playing.</p>
+                        <button type="button" class="btn btn-outline-primary" data-review-cell="0" data-duel-key disabled>Answer key</button>
+                    </div>
+                {% elif not read_only %}
                     <p class="small mb-1">Use each debater once. Wrong guesses cost 5 points.{% if not race %} Finish all nine squares or lock your score early.{% endif %}</p>
                     <div class="immaculate-feedback" aria-live="polite">
                         {% if latest_guess and not messages %}
@@ -122,7 +123,9 @@
                 {% endif %}
                 {% include "immaculate_grid/board_cells.html" %}
                 {{ miss_names|json_script:"immaculate-miss-names" }}
-                {% include "immaculate_grid/review_dialog.html" %}
+                {% with finished=read_only %}
+                    {% include "immaculate_grid/review_dialog.html" %}
+                {% endwith %}
                 {% if not read_only %}
                     {% include "immaculate_grid/guess_dialog.html" %}
                     {% if not race %}
@@ -134,12 +137,6 @@
                             <button class="btn btn-outline-primary" name="action" value="lock">Lock my score</button>
                         </form>
                     {% endif %}
-                {% endif %}
-                {% if finished %}
-                    <h2 class="h5 mt-4">{{ opponent_name }}’s grid</h2>
-                    {% with rows=opponent_rows, own_board=false %}
-                        {% include "immaculate_grid/board_cells.html" %}
-                    {% endwith %}
                 {% endif %}
             {% endif %}
             {% if history and history.results %}
