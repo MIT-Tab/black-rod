@@ -416,13 +416,15 @@ async fn completed_games_survive_sessions_and_share_only_public_results() {
         .connect("sqlite::memory:")
         .await
         .unwrap();
-    for sql in [
-        "CREATE TABLE core_user (id BIGINT, username TEXT, first_name TEXT, last_name TEXT, grid_incognito_key TEXT)",
-        "INSERT INTO core_user VALUES (1, 'Private player', '', '', 'hidden')",
-        "CREATE TABLE core_immaculategridinfiniteplay (id INTEGER PRIMARY KEY, share_key TEXT UNIQUE, user_id BIGINT, board TEXT, guesses TEXT, completed_at TEXT)",
-    ] {
-        sqlx::query(sql).execute(&pool).await.unwrap();
-    }
+    crate::migrations::migrate(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core_user (id,username,password,email,first_name,last_name,date_joined,
+            is_active,is_staff,is_superuser,can_view_private_videos,grid_incognito_key) VALUES
+            (1,'Private player','','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE,'hidden')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let mut play = Play {
         board: fixture_board(u128::MAX),
         guesses: Vec::new(),
