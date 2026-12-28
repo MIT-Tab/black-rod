@@ -3,13 +3,10 @@
 {% block title %}
     {{ object.title }}
 {% endblock title %}
+{% block record_heading %}{{ object.title }}{% endblock %}
 {% block detail_view %}
     <table class="table table-bordered">
         <tbody>
-            <tr>
-                <th scope="row">Title</th>
-                <td>{{ object.title }}</td>
-            </tr>
             <tr>
                 <th scope="row">Type</th>
                 <td>{{ object.get_resource_type_display }}</td>

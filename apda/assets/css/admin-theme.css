@@ -1,0 +1,73 @@
+/* Keep the admin's own light, dark and system setting. */
+html[data-theme], :root {
+  --font-family-primary: "PT Sans", system-ui, sans-serif;
+  --primary: #184679;
+  --secondary: #103466;
+  --accent: #fff;
+  --header-color: #fff;
+  --header-branding-color: #fff;
+  --header-bg: #103466;
+  --header-link-color: #fff;
+  --breadcrumbs-bg: light-dark(#dceaf8, #233b58);
+  --breadcrumbs-fg: light-dark(#354c68, #dceaf8);
+  --breadcrumbs-link-fg: light-dark(#103466, #edf4ff);
+  --link-fg: light-dark(#204282, #b6d1fc);
+  --link-hover-color: light-dark(#103466, #d2e6ff);
+  --link-selected-fg: var(--link-fg);
+  --body-fg: light-dark(#202b3a, #e5ebf4);
+  --body-bg: light-dark(#fff, #10151d);
+  --body-quiet-color: light-dark(#56667a, #aebccc);
+  --body-loud-color: light-dark(#103466, #e4efff);
+  --darkened-bg: light-dark(#f5f8fc, #19212c);
+  --selected-bg: light-dark(#e8f0fa, #233b58);
+  --selected-row: light-dark(#fff1c9, #503d17);
+  --hairline-color: light-dark(#d8e1ec, #3c4a5b);
+  --border-color: light-dark(#a8b8cc, #566b7c);
+  --button-bg: #31577d;
+  --button-hover-bg: #184679;
+  --default-button-bg: #103466;
+  --default-button-hover-bg: #204282;
+  --object-tools-bg: #31577d;
+  --object-tools-hover-bg: #184679;
+}
+body { font-size: 1rem; }
+#site-name { font-size: 1.4rem; font-weight: 700; }
+#header { min-height: 3.5rem; box-sizing: border-box; }
+#user-tools, #header #user-tools, .object-tools a,
+.module :is(h2, caption), .inline-group h2, #changelist-filter h2,
+thead th, tfoot td {
+  font-size: 0.9375rem;
+  letter-spacing: normal;
+  line-height: 1.35;
+  text-transform: none;
+}
+#content h1 { font-weight: 700; color: var(--body-loud-color); }
+.module :is(h2, caption), #changelist-filter > h2 {
+  background: var(--breadcrumbs-bg);
+  color: var(--body-loud-color);
+  font-weight: 700;
+  border-top: 2px solid var(--primary);
+}
+.module caption a.section:link, .module caption a.section:visited { color: inherit; }
+.module :is(td, th), .form-row :is(label, input, select, textarea),
+.submit-row input, .button, input[type="submit"] {
+  font-size: 0.9375rem;
+}
+.module td, .module th { vertical-align: middle; }
+#changelist .results { overflow-x: auto; }
+.breadcrumbs a { text-decoration: underline; text-underline-offset: 0.12em; }
+#changelist .paginator { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem; }
+.aligned .related-widget-wrapper,
+.aligned .related-widget-wrapper select { min-width: 0; max-width: 100%; }
+.object-tools a:link, .object-tools a:visited { border-radius: 3px; }
+#user-tools .theme-toggle { align-self: center; }
+a:focus-visible, button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+@media (max-width: 767px) {
+  #header #user-tools { font-size: 0.875rem; }
+  .form-row :is(input, select, textarea) { font-size: 1rem; }
+  .module td, .module th { padding-block: 0.625rem; }
+  .dashboard .module :is(td, th) { padding-inline: 0.375rem; }
+}
+#header { flex-shrink: 0; }
+#user-tools #logout-form button { font: inherit; text-transform: none; letter-spacing: inherit; }
+#header #user-tools { line-height: 1.65; }

@@ -1,10 +1,12 @@
 @media screen and (max-width: 991.98px) {
   // The staff DOTY comparison has up to twelve results per debater.
-  .marker-standings > .table {
-    display: block;
+  .doty .marker-standings > .table {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
     font-size: 0.875rem;
 
     > caption, > thead, > tbody { display: block; }
+    > caption { order: 1; text-align: left; }
     tr {
       display: grid;
       grid-template-columns: 2.6rem repeat(2, minmax(0, 1fr)) 4.5rem;
@@ -12,12 +14,14 @@
       gap: 0.25rem 0.45rem;
       border-top: 1px solid var(--line);
     }
-    tr > :is(th, td) {
+    > :is(thead, tbody) > tr > :is(th, td) {
       min-width: 0;
       padding: 0;
       border: 0;
       overflow-wrap: anywhere;
     }
+    thead > tr { background: var(--section-fill); border-top: 3px solid var(--section-rule); }
+    tr > :is(:first-child, :nth-child(4)):not([colspan]) { white-space: nowrap; }
     tr > :nth-child(2) { grid-column: 2 / 4; font-weight: 600; }
     tr > :only-child { grid-column: 1 / -1; }
     thead :is(th:nth-child(3), th:nth-child(n+5)) { display: none; }
@@ -31,7 +35,7 @@
     }
   }
 
-  .recorded-rounds > table {
+  .record .recorded-rounds > .table {
     display: block;
     tbody { display: block; }
     tr {
@@ -42,16 +46,19 @@
       gap: 0.25rem 0.75rem;
       border-top: 1px solid var(--line);
     }
-    td { border: 0; padding: 0; overflow-wrap: anywhere; }
-    tr.shaded td:first-child { flex-basis: 100%; font-weight: 600; }
-    tr:not(.shaded) td:first-child { display: none; }
+    > tbody > tr > td, > tbody > tr:not(.shaded) td {
+      border: 0;
+      padding: 0;
+      overflow-wrap: anywhere;
+    }
+    tr.shaded td:first-child { flex: 1 1 8rem; font-weight: 600; }
+    tr.shaded td:nth-child(n+3) { flex-basis: 100%; font-size: 0.875rem; }
+    tr:not(.shaded) td:first-child:empty { display: none; }
+    tr:not(.shaded) td:nth-child(2) { flex: 0 0 47%; }
+    tr:not(.shaded) td:nth-child(4) { flex: 1; }
   }
 
   .directory {
-    --gutter: 0px;
-
-    .card { margin-inline: 0 !important; }
-    .pagination { flex-wrap: wrap; }
     .stacked-table thead tr::before {
       content: "Sort by";
       color: var(--muted-ink);
@@ -92,14 +99,17 @@
     tbody { display: block; }
     tr.formset-row {
       display: grid;
-      grid-template-columns: 1fr 2.75rem 2.75rem;
+      grid-template-columns: minmax(0, 1fr) auto auto;
       align-items: center;
       border-top: 1px solid var(--line);
       padding-block: 0.5rem;
 
-      > td { border: 0; padding: 0.25rem; }
+      &:is(:hover, :focus-within) { background: var(--surface-hover); }
+      > :is(td, th) { border: 0; padding: 0.25rem; }
       .place-number { text-align: left !important; font-weight: 600; }
       .place-number::before { content: "Place "; }
+      .move-row, .delete-form { min-width: 2.75rem; min-height: 2.75rem; }
+
       .form-fields {
         grid-column: 1 / -1;
         grid-row: 2;

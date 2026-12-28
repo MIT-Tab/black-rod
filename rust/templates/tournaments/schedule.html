@@ -2,8 +2,8 @@
 {% block title %}Schedule {{ season_display }} · APDA Results{% endblock title %}
 {% block extra_head %}
     {% load static %}
-    <link rel="stylesheet" href="{% static 'css/schedule.css' %}">
-    <script src="{% static 'js/schedule.js' %}" defer></script>
+    <link rel="stylesheet" href="{% static 'css/schedule.css' %}?v=2">
+    <script src="{% static 'js/schedule.js' %}?v=2" defer></script>
 {% endblock extra_head %}
 {% block content %}
 <main id="schedule">
@@ -50,6 +50,9 @@
             <thead><tr><th scope="col">Date</th><th scope="col">Event</th><th scope="col">Format</th></tr></thead>
             {% for month in tournaments %}
                 <tbody data-month="{{ month.weeks.0.start_date }}">
+                    {% if days_recorded %}
+                        <tr class="month-label"><th scope="rowgroup" colspan="3">{{ month.display }} {{ month.year }}</th></tr>
+                    {% endif %}
                     {% for week in month.weeks %}
                         {% for item in week.tournaments %}
                             <tr class="apda-sched-item" data-end="{{ item.end_date }}" data-tags="{{ item.tag_slugs }}">
@@ -62,19 +65,20 @@
                                     {% endif %}
                                     {% if item.date_note %}{{ item.date_note }}{% endif %}
                                     {% if item.is_non_sanctioned %}<small>Non-sanctioned</small>{% endif %}
-                                    {% if item.has_results %}<small>{{ item.num_teams }} teams</small>{% endif %}
+                                    {% if item.has_results %}<small>{{ item.num_teams }} team{% if item.num_teams != 1 %}s{% endif %}</small>{% endif %}
                                     {% if item.secondary_invite_url %}
                                         <small><a class="apda-sched-invite-link" href="{{ item.secondary_invite_url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ item.name }} invite">Invite</a></small>
                                     {% endif %}
                                 </th>
-                                <td>{% if item.tags %}{% for tag in item.tags %}{% if not loop.first %}, {% endif %}{{ tag.label }}{% endfor %}{% else %}—{% endif %}</td>
+                                {% set in_name = item.tags|length == 1 and (item.name is endingwith(" " ~ item.tags.0.label) or item.name is endingwith("(" ~ item.tags.0.label ~ ")")) %}
+                                <td class="event-format{% if in_name %} in-name{% endif %}"{% if not item.tags %} aria-label="Format not listed"{% endif %}>{% for tag in item.tags %}{% if not loop.first %}, {% endif %}{{ tag.label }}{% endfor %}</td>
                             </tr>
                         {% endfor %}
                         {% for ev in week.weekend_events %}
                             <tr data-end="{{ week.end_date }}" data-tags="meeting">
                                 <td><time datetime="{{ week.start_date }}">{{ week.date_label }}</time></td>
                                 <th scope="row">{{ ev }}</th>
-                                <td>League business</td>
+                                <td class="event-format">League business</td>
                             </tr>
                         {% endfor %}
                     {% endfor %}
@@ -86,7 +90,7 @@
         <p>No events have been posted for this season yet.</p>
     {% endif %}
     <footer>
-        <span>{{ total_tournaments }} tournament{% if total_tournaments != 1 %}s{% endif %} · — Format not listed</span>
+        <span>{{ total_tournaments }} tournament{% if total_tournaments != 1 %}s{% endif %} this season</span>
         <a href="https://docs.google.com/document/d/1NDDpfFhQ90fU0hde_u3CmwyVTz8okVcLM9fJMU75hgQ/edit?usp=sharing" target="_blank" rel="noopener noreferrer">Motion wording guide</a>
         {% if can_manage %}<a href="{{ manage_url }}">Edit Schedule</a>{% endif %}
     </footer>

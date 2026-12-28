@@ -2,28 +2,15 @@ import "./mobile_tables";
 import "../css/mobile-tables.css";
 import "./ui";
 import "@fontsource-variable/source-sans-3";
+import "@fontsource/pt-sans-narrow/latin-400.css";
+import "@fontsource/pt-sans-narrow/latin-700.css";
 import "../css/app.scss";
-import "../css/navigation.scss";
 import "../css/dark-mode.scss";
 
 import initHoverPrefetch from "./prefetch";
 import initLeaderboard from "./grid_leaderboard";
 import initStandings from "./standings";
-
-function getCookie(name) {
-  let cookieValue = null;
-  if (document.cookie && document.cookie !== "") {
-    const cookies = document.cookie.split(";");
-    for (let i = 0; i < cookies.length; i += 1) {
-      const cookie = cookies[i].trim();
-      if (cookie.substring(0, name.length + 1) === `${name}=`) {
-        cookieValue = decodeURIComponent(cookie.substring(name.length + 1));
-        break;
-      }
-    }
-  }
-  return cookieValue;
-}
+import labelAutocomplete from "./autocomplete_labels";
 
 function teamSearch() {
   const input = document.getElementById("teams");
@@ -42,76 +29,48 @@ function teamSearch() {
   }
 }
 
-function initCreateDebaterWidget() {
-  const button = document.getElementById("create_debater");
-  if (!button) return;
-
-  const bindDeleteButtons = () => {
-    document.querySelectorAll(".delete_button").forEach((el) => {
-      if (el.getAttribute("data-bound-delete")) return;
-      el.setAttribute("data-bound-delete", "1");
-      el.addEventListener("click", async (event) => {
-        event.preventDefault();
-        const body = new URLSearchParams({
-          csrfmiddlewaretoken: getCookie("csrftoken") || "",
-        });
-        const response = await fetch(el.getAttribute("href"), {
-          method: "POST",
-          body,
-        });
-        if (response.ok) {
-          el.parentElement?.remove();
-        }
-      });
-    });
-  };
-
-  button.addEventListener("click", async (event) => {
-    event.preventDefault();
-    const form = document.getElementById("debater_create_form");
-    const nameInput = document.getElementById("id_name");
-    if (!form || !nameInput) return;
-    const parts = nameInput.value.split(" ");
-    const params = new URLSearchParams(new FormData(form));
-    params.set("first_name", parts[0] || "");
-    params.set("last_name", parts[1] || "");
-
-    const response = await fetch("/core/debaters/create", {
-      method: "POST",
-      body: params,
-    });
-    if (!response.ok) return;
-    const data = await response.text();
-    const schoolContainer = document.getElementById(
-      "select2-id_school-container",
-    );
-    const schoolLabel = schoolContainer?.innerHTML?.split("; ")[1] || "";
-    const list = document.getElementById("new_debaters");
-    if (list) {
-      const item = document.createElement("li");
-      const label = `${parts[0] || ""} ${parts[1] || ""} (${schoolLabel})`;
-      const href = `/core/debaters/${data}/delete`;
-      item.innerHTML = `${label} <a href="${href}" class="delete_button">Delete</a>`;
-      list.append(item);
-    }
-    nameInput.value = "";
-    if (window.jQuery) {
-      window.jQuery("#id_school").empty().trigger("change");
-    }
-    bindDeleteButtons();
-  });
-}
+document.addEventListener("dal-element-initialized", ({ detail }) => {
+  labelAutocomplete(detail.element);
+});
 
 function initPageModules() {
   initHoverPrefetch();
+  document
+    .querySelectorAll("select.select2-hidden-accessible")
+    .forEach(labelAutocomplete);
+  window.jQuery?.(() => {
+    document
+      .querySelectorAll("select.scoped-search, select.resolver-search")
+      .forEach(labelAutocomplete);
+  });
+  const filters = document.querySelector(".directory .more-fields");
+  if (filters) {
+    const desktop = window.matchMedia("(min-width: 992px)");
+    let mobileOpen = filters.open;
+    if (desktop.matches) filters.open = true;
+    desktop.addEventListener("change", () => {
+      if (desktop.matches) mobileOpen = filters.open;
+      filters.open =
+        desktop.matches || mobileOpen || filters.matches(":focus-within");
+    });
+    filters.addEventListener("input", () => {
+      mobileOpen = true;
+    });
+  }
   const leaderboard = document.querySelector(".immaculate-leaderboard");
   if (leaderboard) initLeaderboard(leaderboard);
-  initCreateDebaterWidget();
+  if (document.getElementById("debater_create_form")) {
+    import(/* webpackChunkName: "create-debater" */ "./create_debater");
+  }
   initStandings();
 
   const teamsInput = document.getElementById("teams");
   if (teamsInput) {
     teamsInput.addEventListener("keyup", teamSearch);
+  }
+
+  if (document.getElementById("debatersChart")) {
+    import(/* webpackChunkName: "statistics" */ "./stats");
   }
 
   if (document.getElementById("standings-replay-root")) {
@@ -128,10 +87,6 @@ function initPageModules() {
 
   if (document.getElementById("data-entry-form")) {
     import(/* webpackChunkName: "data-entry" */ "./data-entry");
-  }
-
-  if (document.querySelector("[data-form-type]")) {
-    import(/* webpackChunkName: "sortable-formset" */ "./sortable-formset");
   }
 
   if (document.getElementById("school-admin-management")) {

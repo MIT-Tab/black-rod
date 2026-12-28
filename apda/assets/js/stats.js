@@ -1,191 +1,155 @@
-/* global Chart */
+import {
+  Chart,
+  BarController,
+  BarElement,
+  CategoryScale,
+  LinearScale,
+  Tooltip,
+} from "chart.js";
 
-function getChartColors() {
-  const styles = window.getComputedStyle(document.documentElement);
-  const dark = document.documentElement.dataset.theme === "dark";
-  return {
-    primary: styles.getPropertyValue("--link").trim(),
-    success: "#70A363",
-    warning: dark ? "#9eb8bb" : "#668586",
-    purple: dark ? "#b695f3" : "#6f42c1",
-    teal: "#20c997",
-    text: styles.getPropertyValue("--muted-ink").trim(),
-    grid: dark
-      ? styles.getPropertyValue("--line").trim()
-      : "rgba(0, 0, 0, 0.05)",
-  };
+Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip);
+const metric = document.getElementById("season-metric");
+const canvas = document.getElementById("debatersChart");
+const table = document.querySelector(".season-data table");
+const styles = getComputedStyle(document.documentElement);
+const color = (token) => styles.getPropertyValue(token).trim();
+
+// Space the labels across the available plot, including both endpoints.
+function seasonTick(value, index, ticks) {
+  const last = ticks.length - 1;
+  const intervals = Math.max(1, Math.floor((this.chart.width - 95) / 78));
+  if (last <= intervals) return this.getLabelForValue(value);
+  const nearest = Math.round((index / last) * intervals);
+  return index === Math.round((nearest / intervals) * last)
+    ? this.getLabelForValue(value)
+    : "";
 }
 
-document.addEventListener("DOMContentLoaded", () => {
-  // Get data from window object (passed from Django template)
-  if (!window.statsData) {
-    return;
-  }
-
-  const debatersData = window.statsData.debaters;
-  const teamsData = window.statsData.teams;
-  const totyData = window.statsData.toty;
-  const tournamentsData = window.statsData.tournaments;
-  const medianStatsData = window.statsData.medianStats;
-
-  const tabPanes = document.querySelectorAll(".tab-pane");
-  tabPanes.forEach((pane) => {
-    pane.classList.add("show", "active");
-  });
-
-  let chartColors = getChartColors();
-  const charts = [];
-
-  const commonOptions = {
-    responsive: true,
-    maintainAspectRatio: true,
-    animation: false,
-    plugins: {
-      legend: {
-        display: false,
+const chart = new Chart(canvas, {
+  type: "bar",
+  data: { labels: [], datasets: [] },
+  plugins: [
+    {
+      id: "latestSeason",
+      afterDatasetsDraw(plot) {
+        const bar = plot.getDatasetMeta(0).data.at(-1);
+        const value = plot.data.datasets[0]?.data.at(-1);
+        if (!bar || value == null || plot.getActiveElements().length) return;
+        const { ctx } = plot;
+        ctx.save();
+        ctx.font = `600 14px ${styles.getPropertyValue("--site-font")}`;
+        ctx.textAlign = "center";
+        const text = value.toLocaleString();
+        const { width } = ctx.measureText(text);
+        const x = Math.min(bar.x, plot.width - width / 2 - 1);
+        ctx.fillStyle = color("--page-background");
+        ctx.fillRect(x - width / 2 - 2, bar.y - 18, width + 4, 16);
+        ctx.fillStyle = color("--heading");
+        ctx.fillText(text, x, bar.y - 6);
+        ctx.restore();
       },
     },
+  ],
+  options: {
+    responsive: true,
+    maintainAspectRatio: false,
+    animation: false,
+    interaction: { mode: "index", intersect: false },
+    layout: { padding: { top: 18 } },
     scales: {
       x: {
-        ticks: { color: () => chartColors.text },
-        grid: {
-          display: false,
+        ticks: {
+          color: () => color("--muted-ink"),
+          maxRotation: 0,
+          autoSkip: false,
+          callback: seasonTick,
         },
-        offset: true,
+        grid: { display: false },
       },
       y: {
-        ticks: { color: () => chartColors.text },
+        ticks: {
+          color: () => color("--muted-ink"),
+          precision: 0,
+          maxTicksLimit: 7,
+        },
         beginAtZero: true,
-        grid: {
-          color: () => chartColors.grid,
-        },
+        grid: { color: () => color("--line"), drawBorder: false },
       },
     },
-    layout: {
-      padding: {
-        left: 10,
-        right: 10,
-      },
-    },
-  };
-
-  const createChart = (elementId, config) => {
-    charts.push(new Chart(document.getElementById(elementId), config));
-  };
-
-  const formatSeasonLabel = (d) =>
-    `${d.season}-${(parseInt(d.season, 10) + 1).toString().slice(-2)}`;
-
-  createChart("debatersChart", {
-    type: "line",
-    data: {
-      labels: debatersData.map(formatSeasonLabel),
-      datasets: [
-        {
-          label: "Debaters",
-          data: debatersData.map((d) => d.count),
-          borderColor: () => chartColors.primary,
-          backgroundColor: () => `${chartColors.primary}20`,
-          fill: true,
-          tension: 0.4,
-        },
-      ],
-    },
-    options: commonOptions,
-  });
-
-  createChart("teamsChart", {
-    type: "line",
-    data: {
-      labels: teamsData.map(formatSeasonLabel),
-      datasets: [
-        {
-          label: "Unique Teams",
-          data: teamsData.map((d) => d.count),
-          borderColor: () => chartColors.warning,
-          backgroundColor: () => `${chartColors.warning}20`,
-          fill: true,
-          tension: 0.4,
-        },
-      ],
-    },
-    options: commonOptions,
-  });
-
-  createChart("totyChart", {
-    type: "bar",
-    data: {
-      labels: totyData.map(formatSeasonLabel),
-      datasets: [
-        {
-          label: "Total TOTY Points",
-          data: totyData.map((d) => d.total_points),
-          backgroundColor: () => chartColors.success,
-        },
-      ],
-    },
-    options: commonOptions,
-  });
-
-  createChart("tournamentsChart", {
-    type: "bar",
-    data: {
-      labels: tournamentsData.map(formatSeasonLabel),
-      datasets: [
-        {
-          label: "Tournaments",
-          data: tournamentsData.map((d) => d.tournament_count),
-          backgroundColor: () => chartColors.primary,
-        },
-      ],
-    },
-    options: commonOptions,
-  });
-
-  createChart("medianSizeChart", {
-    type: "line",
-    data: {
-      labels: medianStatsData.map(formatSeasonLabel),
-      datasets: [
-        {
-          label: "Median Tournament Size (teams)",
-          data: medianStatsData.map((d) => d.median_size),
-          borderColor: () => chartColors.teal,
-          backgroundColor: () => `${chartColors.teal}20`,
-          fill: true,
-          tension: 0.4,
-        },
-      ],
-    },
-    options: commonOptions,
-  });
-
-  createChart("medianNovicesChart", {
-    type: "line",
-    data: {
-      labels: medianStatsData.map(formatSeasonLabel),
-      datasets: [
-        {
-          label: "Median Novices per Tournament",
-          data: medianStatsData.map((d) => d.median_novices),
-          borderColor: () => chartColors.purple,
-          backgroundColor: () => `${chartColors.purple}20`,
-          fill: true,
-          tension: 0.4,
-        },
-      ],
-    },
-    options: commonOptions,
-  });
-
-  document.addEventListener("standings:themechange", () => {
-    chartColors = getChartColors();
-    charts.forEach((chart) => chart.update("none"));
-  });
-
-  tabPanes.forEach((pane, index) => {
-    if (index !== 0) {
-      pane.classList.remove("show", "active");
-    }
-  });
+  },
 });
+
+const { debaters, teams, toty, tournaments, medianStats } = window.statsData;
+const coverage = "Before 2025–26, results often omitted non-placing teams.";
+const sizes = "Per tournament, for events with a recorded count above zero.";
+const measures = {
+  debaters: [
+    debaters,
+    "count",
+    `Counts each debater from their first recorded season through their last. ${coverage}`,
+  ],
+  teams: [
+    teams,
+    "count",
+    `Counts teams with a recorded team result. ${coverage}`,
+  ],
+  toty: [
+    toty,
+    "total_points",
+    "Total Team of the Year points awarded each season.",
+  ],
+  tournaments: [
+    tournaments,
+    "tournament_count",
+    "Includes every tournament on record for the season.",
+  ],
+  median_size: [medianStats, "median_size", sizes],
+  median_novices: [medianStats, "median_novices", sizes],
+};
+
+function showMeasure() {
+  const label = metric.selectedOptions[0].text;
+  const [series, field, note] = measures[metric.value];
+  const labels = series.map(
+    ({ season }) => `${season}–${String(Number(season) + 1).slice(-2)}`,
+  );
+  // The source returns zero for an empty sample of positive field sizes.
+  const values = series.map((item) =>
+    series === medianStats && !item[field] ? null : item[field],
+  );
+  chart.data.labels = labels;
+  chart.data.datasets = [
+    {
+      label,
+      data: values,
+      backgroundColor: ({ dataIndex }) =>
+        color(
+          dataIndex === values.length - 1 ? "--section-rule" : "--chart-bar",
+        ),
+      hoverBackgroundColor: () => color("--heading"),
+    },
+  ];
+  canvas.setAttribute(
+    "aria-label",
+    `${label} by season. Values in Season data.`,
+  );
+  canvas.parentElement.hidden = !series.length;
+  chart.update();
+  document.getElementById("season-note").textContent = series.length
+    ? note
+    : "No seasons on record.";
+  table.closest("details").hidden = !series.length;
+  table.tHead.rows[0].cells[1].textContent = label;
+  const body = table.tBodies[0];
+  body.replaceChildren();
+  labels.forEach((season, index) => {
+    const row = body.insertRow(0);
+    row.insertCell().textContent = season;
+    const value = row.insertCell();
+    value.textContent = values[index]?.toLocaleString() ?? "No data";
+    value.classList.add("text-right");
+  });
+}
+metric.addEventListener("change", showMeasure);
+document.addEventListener("standings:themechange", () => chart.update());
+showMeasure();

@@ -1,7 +1,7 @@
-<h3 class="h5">{{ leaderboard.title }}</h3>
+<h2>{{ season_display }} · {{ leaderboard.title }}</h2>
 <p>{{ leaderboard.description }}</p>
 <p>{{ leaderboard.standings|length }} debater{{ leaderboard.standings|length|pluralize }}</p>
-<div class="table-responsive marker-standings">
+<div class="table-responsive marker-standings" role="region" aria-label="{{ leaderboard.title }}" tabindex="0">
     <table class="table table-striped table-sm">
         <caption>{{ leaderboard.title }} for {{ season_display }}. {% if leaderboard.separate %}Each marker is labeled SOTY or Qual.{% else %}Marker breakdowns show SOTY + qual points.{% endif %}</caption>
         <thead>

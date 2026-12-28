@@ -1,98 +1,47 @@
-{# ELO dashboard template with run controls, advanced tuning options, summary badges, and sortable ranking output from runtime pipeline results. #}
-
 {% extends "base/base.html" %}
 
 {% block title %}ELO{% endblock title %}
 
-{% block extra_head %}
-<style>
-    .elo-dashboard {
-        --elo-body-size: 0.98rem;
-        --elo-support-size: 0.95rem;
-        --elo-heading-size: 1.1rem;
-    }
-
-    .elo-dashboard .card-body,
-    .elo-dashboard .form-label,
-    .elo-dashboard .form-check-label,
-    .elo-dashboard .form-control,
-    .elo-dashboard .form-control-sm,
-    .elo-dashboard .form-range,
-    .elo-dashboard .btn,
-    .elo-dashboard .page-link,
-    .elo-dashboard summary {
-        font-size: var(--elo-body-size);
-    }
-
-    .elo-dashboard .card-title {
-        font-size: var(--elo-heading-size);
-    }
-
-    .elo-dashboard .text-muted,
-    .elo-dashboard .form-text,
-    .elo-dashboard small,
-    .elo-dashboard .badge,
-    .elo-dashboard .alert,
-    .elo-dashboard #elo-rankings-table,
-    .elo-dashboard .js-sort-rankings {
-        font-size: var(--elo-support-size) !important;
-        line-height: 1.45;
-    }
-
-    .elo-dashboard .badge {
-        font-weight: 500;
-    }
-
-    .elo-dashboard .section-note {
-        color: var(--muted-ink);
-    }
-
-    .elo-dashboard .range-meta {
-        color: var(--muted-ink);
-        font-size: var(--elo-support-size);
-    }
-</style>
-{% endblock extra_head %}
-
 {% block content %}
-<div class="row mt-lg-5 ml-lg-2 mr-lg-2 mb-lg-5 m-1 elo-dashboard">
-    <div class="col-lg-3">
+<main class="elo-dashboard{% if not result %} elo-setup{% endif %}">
+    <h1>ELO Rankings</h1>
+    <div>
         {% for error in errors %}
             <div class="alert alert-danger m-2" role="alert">{{ error }}</div>
         {% endfor %}
 
-        <div class="card m-2">
-            <div class="card-body">
-                <h5 class="card-title">Settings</h5>
+        <details class="ranking-settings"{% if not result or errors %} open{% endif %}>
+            <summary>Settings</summary>
+            <div>
                 <form method="post">
                     {% csrf_token %}
 
-                    <div class="mb-3 pb-3 border-bottom">
+                    <div class="season-range mb-3 pb-3 border-bottom">
                         <div class="mb-2">
-                            <label class="form-label d-block mb-0">Seasons to include</label>
+                            <strong class="d-block">Seasons to include</strong>
                             <small class="text-muted" id="compute-season-range-output">
                                 {{ compute_season_range_label }}
                             </small>
                         </div>
                         <div class="mb-2">
                             <div class="d-flex justify-content-between range-meta mb-1">
-                                <span>Start season</span>
+                                <label class="mb-0" for="{{ form.season_start.id_for_label }}">Start season</label>
                                 <span id="compute-season-start-output">{{ compute_season_start_label }}</span>
                             </div>
                             {{ form.season_start }}
                         </div>
                         <div class="mb-1">
                             <div class="d-flex justify-content-between range-meta mb-1">
-                                <span>End season</span>
+                                <label class="mb-0" for="{{ form.season_end.id_for_label }}">End season</label>
                                 <span id="compute-season-end-output">{{ compute_season_end_label }}</span>
                             </div>
                             {{ form.season_end }}
                         </div>
                     </div>
 
-                    <div class="mb-3 pb-3 border-bottom">
+                    <div class="season-range mb-3 pb-3 border-bottom">
                         <div class="mb-2">
-                            <label class="form-label d-block mb-0">Active seasons to show</label>
+                            <strong class="d-block">Active seasons to show</strong>
                             <small class="text-muted" id="active-season-range-output">
                                 {{ active_season_range_label }}
                             </small>
@@ -102,21 +51,21 @@
                         </div>
                         <div class="mb-2">
                             <div class="d-flex justify-content-between range-meta mb-1">
-                                <span>Start season</span>
+                                <label class="mb-0" for="{{ form.active_season_start.id_for_label }}">First active season</label>
                                 <span id="active-season-start-output">{{ active_season_start_label }}</span>
                             </div>
                             {{ form.active_season_start }}
                         </div>
                         <div class="mb-1">
                             <div class="d-flex justify-content-between range-meta mb-1">
-                                <span>End season</span>
+                                <label class="mb-0" for="{{ form.active_season_end.id_for_label }}">Last active season</label>
                                 <span id="active-season-end-output">{{ active_season_end_label }}</span>
                             </div>
                             {{ form.active_season_end }}
                         </div>
                     </div>
 
-                    <div class="row">
+                    <div class="row ranking-minimums">
                         <div class="col-6 mb-2">{{ form.min_rounds.label_tag }}{{ form.min_rounds }}</div>
                         <div class="col-6 mb-2">{{ form.min_outrounds.label_tag }}{{ form.min_outrounds }}</div>
                     </div>
@@ -130,7 +79,7 @@
                             <span class="range-meta">100%</span>
                         </div>
                         {% if form.higher_elo_win_share.help_text %}
-                            <div class="form-text section-note">{{ form.higher_elo_win_share.help_text }}</div>
+                            <div class="form-text section-note" id="{{ form.higher_elo_win_share.id_for_label }}_helptext">{{ form.higher_elo_win_share.help_text }}</div>
                         {% endif %}
                     </div>
 
@@ -143,7 +92,7 @@
                             <span class="range-meta">100%</span>
                         </div>
                         {% if form.higher_elo_loss_share.help_text %}
-                            <div class="form-text section-note">{{ form.higher_elo_loss_share.help_text }}</div>
+                            <div class="form-text section-note" id="{{ form.higher_elo_loss_share.id_for_label }}_helptext">{{ form.higher_elo_loss_share.help_text }}</div>
                         {% endif %}
                     </div>
 
@@ -173,104 +122,97 @@
                     </div>
                 </form>
             </div>
-        </div>
+        </details>
     </div>
 
-    <div class="col-lg-9">
-        {% if result %}
-            <div class="card m-2">
-                <div class="card-body">
-                    <div class="d-flex flex-wrap justify-content-between align-items-baseline mb-2">
-                        <h5 class="card-title mb-0">ELO Rankings</h5>
-                        {% if page_obj %}
-                            <span class="text-muted">
-                                Showing {{ page_obj.start_index }}-{{ page_obj.end_index }} of {{ page_obj.paginator.count }}
-                            </span>
-                        {% endif %}
-                    </div>
-                    <p class="text-muted mb-2">
-                        {{ result.matched_tournaments }} tournaments · {{ result.debates_processed }} debates ({{ result.prelims_processed }} prelims, {{ result.outrounds_processed }} outrounds)
-                    </p>
-                    <div class="alert alert-warning mb-3 py-2" role="alert">
-                        <strong>Beta:</strong> Underlying round data is incomplete and rankings may contain inaccuracies.
-                    </div>
-                    {% if table_rows %}
-                        <div class="table-responsive">
-                            <table class="table table-sm table-hover align-middle" id="elo-rankings-table">
-                                <thead>
-                                    <tr>
-                                        <th><button class="btn btn-link btn-sm p-0 text-decoration-none js-sort-rankings" type="button" data-sort-key="rank">Rank</button></th>
-                                        <th>Debater</th>
-                                        <th>School</th>
-                                        <th><button class="btn btn-link btn-sm p-0 text-decoration-none js-sort-rankings" type="button" data-sort-key="rounds">Rounds</button></th>
-                                        <th><button class="btn btn-link btn-sm p-0 text-decoration-none js-sort-rankings" type="button" data-sort-key="prelim_rounds">Inrounds</button></th>
-                                        <th><button class="btn btn-link btn-sm p-0 text-decoration-none js-sort-rankings" type="button" data-sort-key="outround_rounds">Outrounds</button></th>
-                                        <th><button class="btn btn-link btn-sm p-0 text-decoration-none js-sort-rankings" type="button" data-sort-key="elo">ELO</button></th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for row in table_rows %}
-                                        <tr>
-                                            <td data-sort-value="{{ row.rank }}">{{ row.rank }}</td>
-                                            <td>
-                                                {% if row.debater_id %}
-                                                    <a href="{% url 'core:debater_detail' pk=row.debater_id %}">{{ row.name|default:"-" }}</a>
-                                                {% else %}
-                                                    {{ row.name|default:"-" }}
-                                                {% endif %}
-                                            </td>
-                                            <td>
-                                                {% if row.schools %}
-                                                    {% for school in row.schools %}
-                                                        <a href="{% url 'core:school_detail' pk=school.id %}">{{ school.name }}</a>{% if not forloop.last %}, {% endif %}
-                                                    {% endfor %}
-                                                {% else %}
-                                                    {{ row.school_name|default:"-" }}
-                                                {% endif %}
-                                            </td>
-                                            <td data-sort-value="{{ row.rounds }}">{{ row.rounds }}</td>
-                                            <td data-sort-value="{{ row.prelim_rounds }}">{{ row.prelim_rounds }}</td>
-                                            <td data-sort-value="{{ row.outround_rounds }}">{{ row.outround_rounds }}</td>
-                                            <td data-sort-value="{{ row.elo }}">{{ row.elo|floatformat:2 }}</td>
-                                        </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
-                        </div>
-                        {% if page_obj and page_obj.has_other_pages %}
-                            <nav aria-label="ELO rankings pagination" class="mt-3">
-                                <ul class="pagination justify-content-center mb-0">
-                                    {% if page_obj.has_previous %}
-                                        <li class="page-item">
-                                            <a class="page-link" href="?page={{ page_obj.previous_page_number }}">Previous</a>
-                                        </li>
+    {% if result %}
+    <section aria-label="Rankings">
+        <div class="d-flex flex-wrap justify-content-between align-items-baseline mb-2">
+            <h2 class="mb-0">Debaters</h2>
+            {% if page_obj %}
+                <span class="text-muted">
+                    {{ page_obj.start_index }}–{{ page_obj.end_index }} of {{ page_obj.paginator.count }}
+                </span>
+            {% endif %}
+        </div>
+        <p class="text-muted mb-2">
+            {{ result.matched_tournaments }} tournament{% if result.matched_tournaments != 1 %}s{% endif %} ·
+            {{ result.debates_processed }} debate{% if result.debates_processed != 1 %}s{% endif %}
+            ({{ result.prelims_processed }} prelim{% if result.prelims_processed != 1 %}s{% endif %},
+            {{ result.outrounds_processed }} outround{% if result.outrounds_processed != 1 %}s{% endif %})
+        </p>
+        <p class="text-muted">Ratings use recorded rounds. Missing ballots can affect the order.</p>
+        {% if table_rows %}
+            <div class="table-responsive">
+                <table class="table table-sm table-hover align-middle" id="elo-rankings-table">
+                    <thead>
+                        <tr>
+                            <th><button class="btn btn-link btn-sm p-0 text-decoration-none js-sort-rankings" type="button" data-sort-key="rank">Rank</button></th>
+                            <th>Debater</th>
+                            <th>School</th>
+                            <th><button class="btn btn-link btn-sm p-0 text-decoration-none js-sort-rankings" type="button" data-sort-key="rounds">Rounds</button></th>
+                            <th><button class="btn btn-link btn-sm p-0 text-decoration-none js-sort-rankings" type="button" data-sort-key="prelim_rounds">Inrounds</button></th>
+                            <th><button class="btn btn-link btn-sm p-0 text-decoration-none js-sort-rankings" type="button" data-sort-key="outround_rounds">Outrounds</button></th>
+                            <th><button class="btn btn-link btn-sm p-0 text-decoration-none js-sort-rankings" type="button" data-sort-key="elo">ELO</button></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for row in table_rows %}
+                            <tr>
+                                <td data-sort-value="{{ row.rank }}">{{ row.rank }}</td>
+                                <td>
+                                    {% if row.debater_id %}
+                                        <a href="{% url 'core:debater_detail' pk=row.debater_id %}">{{ row.name|default:"-" }}</a>
+                                    {% else %}
+                                        {{ row.name|default:"-" }}
                                     {% endif %}
-                                    {% if page_obj.has_next %}
-                                        <li class="page-item">
-                                            <a class="page-link" href="?page={{ page_obj.next_page_number }}">Next</a>
-                                        </li>
+                                </td>
+                                <td>
+                                    {% if row.schools %}
+                                        {% for school in row.schools %}
+                                            <a href="{% url 'core:school_detail' pk=school.id %}">{{ school.name }}</a>{% if not forloop.last %}, {% endif %}
+                                        {% endfor %}
+                                    {% else %}
+                                        {{ row.school_name|default:"-" }}
                                     {% endif %}
-                                </ul>
-                            </nav>
-                        {% endif %}
-                    {% else %}
-                        <div class="text-muted">No debaters match these filters.</div>
-                    {% endif %}
-                </div>
+                                </td>
+                                <td data-sort-value="{{ row.rounds }}">{{ row.rounds }}</td>
+                                <td data-sort-value="{{ row.prelim_rounds }}">{{ row.prelim_rounds }}</td>
+                                <td data-sort-value="{{ row.outround_rounds }}">{{ row.outround_rounds }}</td>
+                                <td data-sort-value="{{ row.elo }}">{{ row.elo|floatformat:2 }}</td>
+                            </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
             </div>
+            {% if page_obj and page_obj.has_other_pages %}
+                <nav aria-label="ELO rankings pagination" class="mt-3">
+                    <ul class="pagination justify-content-center mb-0">
+                        {% if page_obj.has_previous %}
+                            <li class="page-item">
+                                <a class="page-link" href="?page={{ page_obj.previous_page_number }}">Previous</a>
+                            </li>
+                        {% endif %}
+                        {% if page_obj.has_next %}
+                            <li class="page-item">
+                                <a class="page-link" href="?page={{ page_obj.next_page_number }}">Next</a>
+                            </li>
+                        {% endif %}
+                    </ul>
+                </nav>
+            {% endif %}
         {% else %}
-            <div class="card m-2">
-                <div class="card-body">
-                    <h5 class="card-title">ELO Rankings</h5>
-                    <p class="text-muted mb-0">Select settings and choose Update rankings to view results.</p>
-                </div>
-            </div>
+            <div class="text-muted">No debaters match these filters.</div>
         {% endif %}
-    </div>
-</div>
+    </section>
+    {% endif %}
+</main>
 
 <script>
 (() => {
+    if (window.matchMedia("(min-width: 992px)").matches) {
+        document.querySelector(".ranking-settings").open = true;
+    }
     const formatSeasonLabel = (value) => {
         const year = Number(value);
         if (!Number.isFinite(year)) {
@@ -305,6 +247,8 @@
                 }
             }
             output.textContent = formatSeasonRangeLabel(start.value, end.value);
+            start.setAttribute("aria-valuetext", formatSeasonLabel(start.value));
+            end.setAttribute("aria-valuetext", formatSeasonLabel(end.value));
             if (startOutput) {
                 startOutput.textContent = formatSeasonLabel(start.value);
             }
@@ -346,6 +290,7 @@
         }
         const update = () => {
             output.textContent = `${Number(slider.value).toFixed(0)}%`;
+            slider.setAttribute("aria-valuetext", output.textContent);
         };
         update();
         slider.addEventListener("input", update);
@@ -356,27 +301,20 @@
     if (table) {
         const tbody = table.querySelector("tbody");
         const buttons = table.querySelectorAll(".js-sort-rankings");
-        const columnIndexByKey = {
-            rank: 0,
-            rounds: 3,
-            prelim_rounds: 4,
-            outround_rounds: 5,
-            elo: 6,
-        };
-        const baseLabelByKey = {
-            rank: "Rank",
-            rounds: "Rounds",
-            prelim_rounds: "Inrounds",
-            outround_rounds: "Outrounds",
-            elo: "ELO",
-        };
-        let activeKey = null;
-        let ascending = false;
+        const labels = new Map(Array.from(buttons, button => [button, button.textContent]));
+        let activeKey = "rank";
+        let ascending = true;
 
         const updateLabels = () => {
             buttons.forEach((button) => {
                 const key = button.dataset.sortKey;
-                const baseLabel = baseLabelByKey[key] || key;
+                const baseLabel = labels.get(button);
+                const header = button.closest("th");
+                if (key === activeKey) {
+                    header.setAttribute("aria-sort", ascending ? "ascending" : "descending");
+                } else {
+                    header.removeAttribute("aria-sort");
+                }
                 button.textContent = key === activeKey ? `${baseLabel} ${ascending ? "↑" : "↓"}` : baseLabel;
             });
         };
@@ -384,15 +322,12 @@
         buttons.forEach((button) => {
             button.addEventListener("click", () => {
                 const key = button.dataset.sortKey;
-                const columnIndex = columnIndexByKey[key];
-                if (columnIndex === undefined) {
-                    return;
-                }
+                const columnIndex = button.closest("th").cellIndex;
                 if (activeKey === key) {
                     ascending = !ascending;
                 } else {
                     activeKey = key;
-                    ascending = false;
+                    ascending = key === "rank";
                 }
 
                 const rows = Array.from(tbody.querySelectorAll("tr"));

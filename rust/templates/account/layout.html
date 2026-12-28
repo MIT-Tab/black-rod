@@ -1,40 +1,36 @@
-<!DOCTYPE html>
-<html>
+<!doctype html>
+<html lang="en">
 <head>
     <meta charset="utf-8">
-    <meta http-equiv="X-UA-Compatible" content="IE=edge">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{{ head_title|default(title) }}</title>
-    {% for pass in [1,2] %}
-        {% include "base/_theme_head.html" %}
-        {% if inline_css %}<style>{{ inline_css|safe }}</style>{% else %}{% for style in style_bundles %}<link rel="stylesheet" href="{{ style }}">{% endfor %}{% endif %}
-        {% for bundle in bundles %}<script src="{{ bundle }}" defer></script>{% endfor %}
-    {% endfor %}
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ head_title|default(title) }} · APDA Results</title>
+    {% include "base/_theme_head.html" %}
+    {% if inline_css %}<style>{{ inline_css|safe }}</style>{% else %}{% for style in style_bundles %}<link rel="stylesheet" href="{{ style }}">{% endfor %}{% endif %}
+    {% for bundle in bundles %}<script src="{{ bundle }}" defer></script>{% endfor %}
+    <link rel="stylesheet" href="/static/apda-nav/apda-nav.css?v=5">
+    <script src="/static/apda-nav/apda-nav.js?v=5" defer></script>
 </head>
 <body>
-<main class="container-fluid account-content py-3">
-<main class="container-fluid account-content py-3">
-    {% if messages %}
-        <div><strong>Messages:</strong><ul>{% for message in messages %}<li>{{ message }}</li>{% endfor %}</ul></div>
-    {% endif %}
-    <div>
-        <strong>Menu:</strong>
-        <ul>
-            {% if user.is_authenticated %}
-                <li><a href="/accounts/email/">Change Email</a></li>
-                <li><a href="/accounts/password/change/">Change Password</a></li>
-                <li><a href="/accounts/3rdparty/">Account Connections</a></li>
-                <li><a href="/accounts/logout/">Sign Out</a></li>
-            {% else %}
-                <li><a href="/accounts/login/">Sign In</a></li>
-                <li><a href="/accounts/signup/">Sign Up</a></li>
-            {% endif %}
-        </ul>
-    </div>
+<header class="account-header">
+    <a href="/"><img src="/static/apda-logo.png" alt="" width="28" height="28"> APDA Results</a>
+    {% include "base/_theme_picker.html" %}
+</header>
+<main class="account-content">
+    {% for message in messages %}<p class="alert alert-info" role="status">{{ message }}</p>{% endfor %}
     {% block content %}{% endblock %}
-    <div class="mt-3">{% include "base/_theme_picker.html" %}</div>
-</main>
-<div class="mt-3">{% include "base/_theme_picker.html" %}</div>
+    {% if user.is_authenticated %}
+        <nav aria-label="Account">
+            <a href="/accounts/email/">Change email</a>
+            <a href="/accounts/password/change/">Change password</a>
+            <a href="/accounts/3rdparty/">Account connections</a>
+            <a href="/accounts/logout/">Sign out</a>
+        </nav>
+    {% elif kind not in ["signup", "login"] %}
+        <nav aria-label="Account">
+            <a href="/accounts/login/">Sign in</a>
+            <a href="/accounts/signup/">Create an account</a>
+        </nav>
+    {% endif %}
 </main>
 {% block extra_body %}{% endblock %}
 </body>

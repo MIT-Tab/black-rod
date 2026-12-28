@@ -45,6 +45,10 @@ function openMenu(trigger) {
   trigger.setAttribute("aria-expanded", "true");
   menu.classList.add("show");
   positionMenu();
+  const current = menu.querySelector(".dropdown-item.active");
+  if (current)
+    menu.scrollTop =
+      current.offsetTop - (menu.clientHeight - current.clientHeight) / 2;
   resize.observe(menu);
 }
 
@@ -112,7 +116,9 @@ export default function initializeDropdowns() {
       if (!items.length) return;
       const forwards = event.key === "ArrowDown";
       if (current === -1) {
-        const first = forwards ? items[0] : items[items.length - 1];
+        const first =
+          items.find((item) => item.classList.contains("active")) ||
+          (forwards ? items[0] : items[items.length - 1]);
         first.focus();
         return;
       }

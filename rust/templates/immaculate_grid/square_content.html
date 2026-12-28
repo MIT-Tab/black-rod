@@ -8,4 +8,4 @@
 {% else %}
     <span aria-label="Unsolved">—</span>
 {% endif %}
-{% if not opponent_squares or cell.miss_count %}<small class="immaculate-miss-count">{{ cell.miss_count }} incorrect</small>{% endif %}
+{% if cell.miss_count %}<small class="immaculate-miss-count">{{ cell.miss_count }} incorrect</small>{% endif %}

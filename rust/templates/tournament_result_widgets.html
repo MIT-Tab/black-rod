@@ -4,7 +4,7 @@
     <div>
         <select name="{{ prefix }}{{ name }}" id="id_{{ prefix }}{{ name }}"
                 class="{{ 'modelselect2multiple' if multiple else 'modelselect2' }} form-control{% if error %} is-invalid{% endif %}"
-                data-autocomplete-light-language="en" data-autocomplete-light-url="{{ url }}" data-autocomplete-light-function="select2"{% if multiple %} multiple{% endif %}{% if required %} required{% endif %}{% if help %} aria-describedby="id_{{ prefix }}{{ name }}_helptext"{% endif %}>
+                data-autocomplete-light-language="en" data-autocomplete-light-url="{{ url }}" data-autocomplete-light-function="select2"{% if multiple %} multiple{% endif %}{% if required %} required{% endif %}{% if help %} aria-describedby="hint_id_{{ prefix }}{{ name }}"{% endif %}>
             {% if not multiple %}<option value=""{% if not value %} selected{% endif %}>---------</option>{% endif %}
             {% if multiple %}
                 {% for id in value %}<option value="{{ id }}" selected>{{ choices[id|string] }}</option>{% endfor %}

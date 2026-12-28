@@ -96,6 +96,7 @@ class SchedulingBrowserRunner {
       safeTotal > 0 ? Math.floor((completed / safeTotal) * 100) : 0;
     this.progressCountNode.textContent = `${completed} / ${safeTotal}`;
     this.progressBar.style.width = `${percent}%`;
+    this.progressBar.setAttribute("aria-valuenow", percent);
     this.progressBar.textContent = `${percent}%`;
   }
 
@@ -186,8 +187,8 @@ class SchedulingBrowserRunner {
         </table>
       </div>
       <div>
-        <strong class="d-block mb-2">Copyable Text Output</strong>
-        <textarea class="form-control" rows="12" readonly>${escapeHtml(
+        <label for="schedule-output" class="d-block font-weight-bold mb-2">Schedule text</label>
+        <textarea id="schedule-output" class="form-control" rows="12" readonly>${escapeHtml(
           result.output_text,
         )}</textarea>
       </div>

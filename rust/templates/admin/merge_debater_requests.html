@@ -6,8 +6,8 @@
 {% block title %}Merge Debater Requests{% endblock title %}
 
 {% block content %}
-<div class="container-fluid mt-4 mb-5">
-    <h1 class="h3 mb-4">Pending Debater Merge Requests</h1>
+<div class="work-page">
+    <h1 class="mb-4">Pending Debater Merge Requests</h1>
 
     {% if messages %}
         {% for message in messages %}
@@ -83,7 +83,7 @@
                                         <input type="hidden" name="request_id" value="{{ request.id }}">
                                         <input type="hidden" name="action" value="swap">
                                         <button type="submit" class="btn btn-outline-secondary btn-sm mb-1" title="Swap which debater to keep">
-                                            <i class="fas fa-exchange-alt"></i>
+                                            Swap
                                         </button>
                                     </form>
                                     <form method="post" class="d-inline">
@@ -91,7 +91,7 @@
                                         <input type="hidden" name="request_id" value="{{ request.id }}">
                                         <input type="hidden" name="action" value="approve">
                                         <button type="submit" class="btn btn-success btn-sm mb-1">
-                                            <i class="fas fa-check mr-1"></i> Accept
+                                            Accept
                                         </button>
                                     </form>
                                     <form method="post" class="d-inline">
@@ -101,11 +101,12 @@
                                         <div class="input-group input-group-sm">
                                             <input type="text"
                                                    name="denial_reason"
+                                                   aria-label="Reason for denial"
                                                    class="form-control"
                                                    placeholder="Reason (optional)">
                                             <div class="input-group-append">
                                                 <button type="submit" class="btn btn-outline-danger">
-                                                    <i class="fas fa-times"></i>
+                                                    Deny
                                                 </button>
                                             </div>
                                         </div>

@@ -4,6 +4,8 @@
 @use "ui/forms";
 @use "ui/overlays";
 @use "ui/utilities";
+@use "public";
+@use "tools";
 @use "mobile-results";
 @use "standings";
 
@@ -23,27 +25,32 @@
     }
 }
 
-nav.navbar {
-    border-bottom-left-radius: 25px;
-    border-bottom-right-radius: 25px;
-    padding-bottom : 20px !important;
-    font-weight: 600 !important;
-}
-
-.select2 {
+// Autocomplete's default 20em minimum can exceed the entire form on a phone.
+.select2.select2-container {
+    min-width: 0;
+    max-width: 100%;
     width: 100% !important;
 }
 
-.select2-container .select2-selection--single {
-    height: 42px !important;
+// Let a long name use a second line. Ellipses can obscure which debater is selected.
+.select2.select2-container .select2-selection--single {
+    min-height: 2.625rem;
+    height: auto;
+    border-radius: var(--ui-radius);
+    border-color: var(--ui-control-border);
+
+    .select2-selection__rendered {
+        padding-block: 0.565rem;
+        line-height: 1.35;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .select2-selection__arrow { top: 50%; transform: translateY(-50%); }
+    .select2-selection__clear { padding-inline: 0.375rem; }
 }
 
 .select2-container .select2-selection--multiple {
     padding-top: 0px;
-}
-
-.select2-selection__choice {
-    margin-top: 8px !important;
 }
 
 .select-checkbox a {
@@ -55,7 +62,7 @@ nav.navbar {
 }
 
 .shaded {
-    background-color: rgba(0, 0, 0, 0.05);
+    background-color: var(--ui-stripe);
 }
 
 .replay-panel {
@@ -122,7 +129,7 @@ nav.navbar {
     width: 100%;
     height: 1.5rem;
     margin: 0.625rem 0 0;
-    accent-color: #045fb0;
+    accent-color: var(--link);
 }
 
 .replay-ticks {
@@ -255,19 +262,6 @@ nav.navbar {
     padding: 0px !important;
 }
 
-/* Sortable Formset Styles */
-
-
-.drag-handle {
-    text-align: center;
-    vertical-align: middle;
-    cursor: move;
-    
-    i {
-        color: #6c757d;
-    }
-}
-
 [id$="-ORDER"],
 [id$="-DELETE"] {
     display: none;
@@ -295,22 +289,9 @@ nav.navbar {
 }
 
 @media (max-width: 991.98px) {
-    .container-fluid:has(.standings-scroll) {
+    .container-fluid:has(.standings-scroll):not(:has(> .directory)) {
         padding-left: 0;
         padding-right: 0;
-    }
-
-    .card:has(.standings-scroll) {
-        margin-left: 0 !important;
-        margin-right: 0 !important;
-        border-radius: 0 !important;
-        border-left: none !important;
-        border-right: none !important;
-
-        > .card-body {
-            padding-left: 0.35rem;
-            padding-right: 0.35rem;
-        }
     }
 }
 
@@ -326,48 +307,6 @@ nav.navbar {
     h1, .h1 { font-size: 1.8rem; }
     .card-body { padding: 0.85rem; }
     :is(.form-control, .custom-select) { font-size: 1rem; }
-}
-
-.statistics-page {
-    max-width: 68rem;
-    margin: 2rem auto;
-    padding-inline: clamp(0rem, 2vw, 1rem);
-
-    h1 { font-size: clamp(1.8rem, 4vw, 2.2rem); }
-    h2 { font-size: 1.3rem; margin-bottom: 1rem; }
-    h3 { font-size: 1.05rem; }
-}
-
-.statistics-section {
-    border-top: 1px solid var(--ui-line);
-    padding-top: 1.25rem;
-    margin-top: 1.5rem;
-}
-
-.statistics-columns {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    gap: 1rem 2rem;
-}
-
-.statistics-totals {
-    display: grid;
-    grid-template-columns: minmax(0, 1fr) auto;
-    align-content: start;
-    margin: 0;
-
-    dt, dd {
-        margin: 0;
-        padding: 0.45rem 0;
-        border-bottom: 1px solid var(--ui-line);
-    }
-
-    dt { font-weight: 400; }
-    dd { padding-left: 1rem; text-align: right; font-variant-numeric: tabular-nums; }
-}
-
-@media (max-width: 767.98px) {
-    .statistics-columns { grid-template-columns: minmax(0, 1fr); }
 }
 
 // Bylaws history

@@ -23,7 +23,6 @@ fn adapt_debater_profile(template: &str) -> String {
         .replace("round.round|opponent:tournament.team", "round.opponent.name")
         .replace("round.round|opponent_side:tournament.team", "round.opponent_side")
         .replace("round.round|wl:tournament.team", "round.result")
-        .replace("tournament.tournament.date|date:'M j'", "tournament.tournament.date|short_date")
         .replace("{{ tournament.team|partner_display:object }}", r#"{% if tournament.partner %}<a href="{{ tournament.partner.url }}">{{ tournament.partner.name }}</a>{% if tournament.partner.school %} (<a href="{{ tournament.partner.school.url }}">{{ tournament.partner.school.name }}</a>){% endif %}{% else %}NO PARTNER{% endif %}"#)
         .replace("award.get_type_of_place_display", "award.type")
         .replace("award.place|place_as_round_filter:award.ghost_points", "award.place|award_place(award.ghost_points, tournament.tournament.season)")
@@ -49,18 +48,26 @@ fn adapt_scheduler(template: &str) -> String {
     static SETTINGS_INPUT: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"\{\{ settings_form\.(\w+) \}\}").unwrap());
     let template = template
-        .replace("{{ upload_form.workspace_version }}", r#"<input type="hidden" name="workspace_version" value="{{ version }}" id="id_workspace_version">"#)
-        .replace("{{ settings_form.workspace_version }}", r#"<input type="hidden" name="workspace_version" value="{{ version }}" id="id_workspace_version">"#)
-        .replace("{{ upload_form.schools_csv }}", r#"<input type="file" name="schools_csv" class="form-control-file" aria-describedby="id_schools_csv_helptext" id="id_schools_csv">"#)
-        .replace("{{ upload_form.dates_csv }}", r#"<input type="file" name="dates_csv" class="form-control-file" aria-describedby="id_dates_csv_helptext" id="id_dates_csv">"#)
-        .replace("upload_form.schools_csv.errors", "upload_errors.schools_csv")
+        .replace(
+            "upload_form.schools_csv.errors",
+            "upload_errors.schools_csv",
+        )
         .replace("upload_form.dates_csv.errors", "upload_errors.dates_csv")
-        .replace("upload_form.non_field_errors", "upload_errors.non_field_errors")
-        .replace("settings_form.non_field_errors", "upload_errors.workspace_version")
+        .replace(
+            "upload_form.non_field_errors",
+            "upload_errors.non_field_errors",
+        )
+        .replace(
+            "settings_form.non_field_errors",
+            "upload_errors.workspace_version",
+        )
         .replace("settings_form.errors", "settings_errors")
         .replace("for field in settings_form", "for field in settings_errors")
         .replace(r#"|join:", ""#, r#"|join(", ")"#)
-        .replace("|default:'Upload CSVs first'", r#"|default("Upload CSVs first", true)"#);
+        .replace(
+            "|default:'Upload CSVs first'",
+            r#"|default("Upload CSVs first", true)"#,
+        );
     SETTINGS_INPUT
         .replace_all(&template, |capture: &Captures<'_>| {
             let field = &capture[1];
@@ -68,9 +75,6 @@ fn adapt_scheduler(template: &str) -> String {
             format!(r#"<input type="number" name="{field}" class="form-control"{bounds} required id="id_{field}" value="{{{{ settings.{field}.value }}}}">"#)
         })
         .replace("settings_form.", "settings.")
-        .replace("<h4 class=\"card-title mb-1\">Scheduling Workspace</h4>", r#"<h4 class="card-title mb-1">Scheduling Workspace</h4>
-        {% for message in notices %}<div class="alert alert-{{ message.tags }}" role="alert">{{ message.text }}</div>{% endfor %}
-        {% if inline_notice %}<div class="alert alert-danger" role="alert">{{ inline_notice }}</div>{% endif %}"#)
 }
 
 pub(super) fn adapt_template(name: &str, template: &str) -> String {
@@ -258,78 +262,6 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                 );
             &adapted
         }
-        "tournaments/data_entry.html" => {
-            let media =
-                Regex::new(r"(?s)\{% for formset in formsets.values %\}.*?\{% endfor %\}").unwrap();
-            let panes = Regex::new(r#"(?s)(id="dataEntryTabContent">).*?(</div>\s*<div class="mt-4 pt-3 border-top">)"#).unwrap();
-            adapted = panes
-                .replace(
-                    &media.replace(template, r#"{% include "autocomplete_media.html" %}"#),
-                    r#"${1}
-                    {% for panel in panels %}
-                      {% if (panel.kind == 'school' or panel.kind == 'debater') and not panel.rows and not panel.errors %}
-                        <input type="hidden" name="{{ panel.key }}-TOTAL_FORMS" value="0" id="id_{{ panel.key }}-TOTAL_FORMS">
-                        <input type="hidden" name="{{ panel.key }}-INITIAL_FORMS" value="0" id="id_{{ panel.key }}-INITIAL_FORMS">
-                      {% else %}
-                        {% include "tournaments/includes/formset_tab_pane.html" %}
-                      {% endif %}
-                    {% endfor %}
-                    ${2}"#,
-                )
-                .replace("{{ autoqual_form.media }}", r#"{% include "autocomplete_media.html" %}"#)
-                .replace(
-                    "{% render_field autoqual_form.autoqual_debaters %}",
-                    r#"{% include "tournaments/includes/result_autoqual.html" %}"#,
-                )
-                .replace(
-                    "{% url 'core:tournament_detail' pk=tournament.id %}",
-                    "/core/tournaments/{{ tournament.id }}",
-                )
-                .replace("{{ formsets.schools.management_form }}", "")
-                .replace("{{ formsets.debaters.management_form }}", "");
-            &adapted
-        }
-        "tournaments/includes/data_entry_sidebar.html" => {
-            adapted = template
-                .replace("{% url 'core:school_create' %}", "/core/schools/create")
-                .replace(
-                    "{% render_field debater_form.school %}",
-                    r#"{% from "tournaments/includes/result_widgets.html" import field %}
-                    {{ field("", "school", "School", none, "/core/schools/autocomplete", {}, required=true) }}"#,
-                );
-            &adapted
-        }
-        "tournaments/includes/formset_tab_pane.html" => {
-            adapted = template
-                .replace("{% if is_active %}", "{% if active_tab == panel.key %}")
-                .replace("{{ tab_id }}", "{{ panel.key }}")
-                .replace("{{ item_name }}", "{{ panel.item }}")
-                .replace("{{ form_type }}", "{{ panel.kind }}")
-                .replace("if has_ghost_points", "if panel.ghost")
-                .replace("formset.non_form_errors", "panel.errors")
-                .replace("{% url 'core:get_new_team_form' %}", "/core/tournaments/get_new_form")
-                .replace("{% for form in formset.forms %}", "{% for row in panel.rows %}")
-                .replace(
-                    r#"{% include "tournaments/includes/formset_row_new.html" with form=form form_index=forloop.counter0 place_number=forloop.counter form_type=form_type has_ghost_points=has_ghost_points item_name=item_name prefix=tab_id %}"#,
-                    r#"{% set form_index = loop.index0 %}{% set place_number = loop.index %}{% set item_name = panel.item %}
-                    {% include "tournaments/includes/result_row.html" %}"#,
-                )
-                .replace(
-                    "{{ formset.management_form }}",
-                    r#"<input type="hidden" name="{{ panel.key }}-TOTAL_FORMS" value="{{ panel.rows|length }}" id="id_{{ panel.key }}-TOTAL_FORMS">
-                    <input type="hidden" name="{{ panel.key }}-INITIAL_FORMS" value="{{ panel.initial_count }}" id="id_{{ panel.key }}-INITIAL_FORMS">
-                    <input type="hidden" name="{{ panel.key }}-MIN_NUM_FORMS" value="0" id="id_{{ panel.key }}-MIN_NUM_FORMS">
-                    <input type="hidden" name="{{ panel.key }}-MAX_NUM_FORMS" value="150" id="id_{{ panel.key }}-MAX_NUM_FORMS">"#,
-                );
-            &adapted
-        }
-        "tournaments/includes/result_row.html" | "tournaments/includes/result_row_ajax.html" => {
-            adapted = template.replace(
-                r#"{% include "tournaments/includes/form_fields.html" with form=form form_type=form_type has_ghost_points=has_ghost_points %}"#,
-                r#"{% include "tournaments/includes/result_fields.html" %}"#,
-            );
-            &adapted
-        }
         "tournaments/mittab_bundle_upload.html" => {
             adapted = template
                 .replace(
@@ -453,18 +385,18 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                 );
             &adapted
         }
-        "videos/create.html" => {
-            let form = Regex::new(r#"(?s)<form method="post">.*?</form>"#).unwrap();
-            adapted = form.replace(template, r#"{% include "videos/fields.html" %}"#)
-                .replace("{% render_field debater_form.school %}", r#"<div id="div_id_school" class="form-group"><label for="id_school" class="requiredField">School<span class="asteriskField">*</span></label><div><select name="school" id="id_school" class="modelselect2 form-control" data-autocomplete-light-language="en" data-autocomplete-light-url="/core/schools/autocomplete" data-autocomplete-light-function="select2" required><option value="" selected>---------</option></select></div></div>"#);
-            &adapted
-        }
         "videos/update.html" => {
-            adapted = template.replace("{{ form.media }}", r#"{% include "django_summernote/widget_media.html" %}"#)
+            adapted = template
+                .replace(
+                    "{{ form.media }}",
+                    r#"{% include "django_summernote/widget_media.html" %}"#,
+                )
                 .replace("{% crispy form %}", r#"{% include "videos/fields.html" %}"#)
-                .replace("{% render_form form %}", r#"{% include "videos/fields.html" %}"#)
-                .replace("{{ object }}", "{{ object.name }}")
-                .replace("{% render_field debater_form.school %}", r#"<div id="div_id_school" class="form-group"><label for="id_school" class="requiredField">School<span class="asteriskField">*</span></label><div><select name="school" id="id_school" class="modelselect2 form-control" data-autocomplete-light-language="en" data-autocomplete-light-url="/core/schools/autocomplete" data-autocomplete-light-function="select2" required><option value="" selected>---------</option></select></div></div>"#);
+                .replace(
+                    "{% render_form form %}",
+                    r#"{% include "videos/fields.html" %}"#,
+                )
+                .replace("{{ object }}", "{{ object.name }}");
             &adapted
         }
         "django_summernote/widget_iframe_editor.html" => {
@@ -851,7 +783,6 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         .replace("message.level_tag == 'error'", "message.tags == 'error'")
         .replace("object.autoqual_recipients.exists", "recipients")
         .replace("object.autoqual_recipients.all", "recipients")
-        .replace("object.videos.all", "videos")
         .replace("{{ object.date }}", "{{ object.date|long_date }}")
         .replace("|yesno:\"Yes,No\"", "|yesno")
         .replace("round.round|opponent_url:team", "round.opponent.url")
@@ -861,15 +792,9 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
         .replace("result.place|place_as_round_filter:result.ghost_points", "result.place|award_place(result.ghost_points, object.season)")
         .replace("{{ result.team }}", "{{ result.team.name }}")
         .replace("{{ result.team.debaters_display|safe }}", r#"{% for debater in result.team.debaters %}<a href="{{ debater.url }}">{{ debater.name }}</a>{% if not loop.last %} and {% endif %}{% endfor %}"#)
-        .replace("video.get_round_display", "video.round")
-        .replace("video.tags.all", "video.tags")
         .replace("object.tags.all", "object.tags")
         .replace("object.get_round_display", "object.round")
         .replace("object.get_permissions_display", "object.permissions")
-        .replace("{{ video.pm }}", "{{ video.pm.name }}")
-        .replace("{{ video.mg }}", "{{ video.mg.name }}")
-        .replace("{{ video.lo }}", "{{ video.lo.name }}")
-        .replace("{{ video.mo }}", "{{ video.mo.name }}")
         .replace("item.debaters.all", "item.debater_list")
         .replace("{{ item.debaters_display }}", r#"{% for debater in item.debater_list %}<a href="{{ debater.url }}">{{ debater.name }}</a>{% if not loop.last %} and {% endif %}{% endfor %}"#)
         .replace("object.included_in_oty|yesno:\"Yes,No\"", "'Yes' if object.included_in_oty else 'No'")

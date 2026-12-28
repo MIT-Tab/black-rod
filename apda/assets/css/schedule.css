@@ -1,371 +1,170 @@
-body:has(#schedule) {
-  background: #fff;
-}
 #schedule {
-  --roman: Gelasio, Georgia, serif;
-  --link: #1f4799;
-  --heading: #182b55;
-  --notice: #f0f3f9;
-  --back: white;
-  --text: #212735;
-  --cut: #a2b0c4;
-  --line: #d3d9e2;
-  --sub: #4d5867;
-  color: var(--text);
-  font: 16px/1.4 var(--roman);
-  width: min(94%, 1020px);
-  margin: 38px auto;
+  max-width: 62rem;
+  margin: 2rem auto 3rem;
+  font-variant-numeric: tabular-nums;
 }
-:is([data-theme="dark"], [data-darkmode="dark"]) body:has(#schedule) {
-  background: #090909;
-}
-:is([data-theme="dark"], [data-darkmode="dark"]) #schedule {
-  --link: #a9ceff;
-  --text: #e9e9e8;
-  --heading: #f5f3ed;
-  --notice: #191919;
-  --back: #090909;
-  --line: #414141;
-  --sub: #bdbdbd;
-  --cut: #858585;
-  color-scheme: dark;
-}
-:is([data-theme="dark"], [data-darkmode="dark"]) #schedule .dates tbody tr {
-  background: var(--back);
-}
-:is([data-theme="dark"], [data-darkmode="dark"]) #schedule .dates tbody tr:hover {
-  background: var(--notice);
-}
-#schedule [hidden] {
-  display: none !important;
-}
-#schedule a,
-#schedule button {
-  color: var(--link);
-  text-decoration: underline;
-  text-underline-offset: 3px;
-  font: inherit;
-}
-#schedule a:hover,
-#schedule button:hover {
-  color: var(--heading);
-}
-#schedule button {
-  background: none;
-  border: none;
-  cursor: pointer;
-  padding: 7px 0;
-  min-height: 40px;
-  white-space: nowrap;
-  font-size: 15px;
-}
-#schedule select {
-  font: inherit;
-  color: inherit;
-}
-#schedule nav,
-#schedule footer {
+#schedule :is(header, .season-title, nav, footer, .filters) {
+  display: flex;
   flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 1rem;
 }
-#schedule footer a {
+#schedule header, #schedule footer {
+  justify-content: space-between;
+  margin-block: 1rem;
+}
+#schedule h1, #schedule p { margin: 0; }
+#schedule :is(nav, footer, #total) {
+  font-size: 0.9375rem;
+  color: var(--muted-ink);
+}
+#schedule :is(nav, footer) a, #schedule button {
   display: inline-flex;
   align-items: center;
-  min-height: 40px;
+  min-height: 2.5rem;
+  color: var(--link);
+  text-decoration: underline;
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+  text-decoration-color: color-mix(in srgb, currentColor 45%, transparent);
 }
-#schedule th,
-#schedule td {
-  overflow-wrap: anywhere;
+#schedule button { padding: 0; border: 0; background: transparent; }
+#schedule :is(a, button):hover { text-decoration-color: currentColor; }
+#schedule .filters { margin-bottom: 1rem; gap: 0.625rem; }
+#schedule select {
+  min-width: 10.5rem;
+  height: 2.5rem;
+  padding: 0.375rem 0.625rem;
+  border-radius: var(--ui-radius);
+  border: 1px solid var(--ui-control-border);
+  background: var(--surface);
 }
-#schedule tbody td:first-child {
-  text-wrap: balance;
-}
-#schedule time {
-  color: inherit;
-  font: inherit;
-}
-#schedule #total {
-  margin-right: 12px;
-}
-#schedule p {
-  margin: 22px 0;
-}
-#schedule header,
-#schedule nav,
-#schedule footer,
-#schedule .filters {
-  display: flex;
-  align-items: center;
-  gap: 20px;
-}
-#schedule header,
-#schedule footer {
-  justify-content: space-between;
-}
-#schedule header {
-  border-bottom: 1px solid var(--cut);
-  padding-bottom: 18px;
-  align-items: baseline;
-}
-#schedule h1 {
-  color: var(--heading);
-  font: 400 40px/1.1 var(--roman);
-  letter-spacing: -0.025em;
-  margin: 0;
-}
-#schedule nav {
-  font-size: 15px;
-}
-#schedule footer {
-  font-size: 14px;
-  color: var(--sub);
-  margin-top: 16px;
-}
-#schedule .filters {
-  gap: 12px;
-  padding-block: 19px;
-}
-#schedule .filters select {
-  font-size: 15px;
-  padding: 8px 10px;
-  min-width: 172px;
-  min-height: 40px;
-  border: 1px solid var(--cut);
-  background: var(--back);
-  border-radius: 3px;
-}
-#schedule #total {
-  margin-left: auto;
-  font-size: 14px;
-  color: var(--sub);
-}
+#schedule #total { margin-left: auto; }
 #schedule .dates {
-  border-collapse: collapse;
   width: 100%;
+  border-top: 3px solid var(--section-rule);
   table-layout: fixed;
-  color: var(--text);
-  font: 16px/1.36 var(--roman);
-  border: 1px solid var(--line);
+  line-height: 1.3;
 }
-#schedule .dates .when {
-  width: 22%;
-}
-#schedule .dates .format {
-  width: 29%;
-}
-#schedule .dates td,
-#schedule .dates th {
-  padding: 13px 18px;
+#schedule .dates .when { width: 20%; }
+#schedule .dates .format { width: 26%; }
+#schedule .dates :is(td, th) {
+  padding: 0.675rem 0.875rem;
   text-align: left;
-  vertical-align: middle;
-  border: 1px solid var(--line);
-  font-weight: 400;
+  overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line);
 }
 #schedule .dates thead th {
-  font-size: 15px;
-  font-weight: bold;
-  background: var(--notice);
   color: var(--heading);
-  border-block: 1px solid var(--cut);
-  padding-block: 9px;
+  background: var(--section-fill);
+  padding-block: 0.5rem;
 }
-#schedule .dates tbody td {
-  color: var(--sub);
-  font-size: 15px;
-}
-#schedule .dates tbody td:first-child {
-  font-variant-numeric: tabular-nums;
+#schedule .month-label th {
   color: var(--heading);
+  background: var(--surface-hover);
+  padding-block: 0.375rem;
+  font-weight: 650;
 }
-#schedule .dates small {
-  display: inline-block;
-  margin-left: 12px;
-  color: var(--sub);
-  font-size: 14px;
+#schedule time { color: var(--heading); }
+#schedule .dates td:first-child {
+  background: var(--ui-stripe);
+  border-right: 1px solid var(--line);
 }
-#schedule .dates tbody tr:hover {
-  background: color-mix(in srgb, var(--notice) 58%, transparent);
+#schedule .dates th[scope="row"] { font-weight: 600; }
+#schedule .dates :is(small, .event-format) {
+  font-size: 0.9375rem;
+  color: var(--muted-ink);
+  font-weight: 400;
 }
-#noevents {
-  margin-block: 20px;
-  text-align: center;
+#schedule .dates small { display: inline-block; margin-left: 0.75rem; }
+#schedule tr[data-end]:is(:hover, :focus-within) > * { background: var(--surface-hover); }
+#schedule .apda-sched-link {
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, currentColor 40%, transparent);
 }
-#schedule .season-title {
-  display: flex;
-  align-items: baseline;
-  gap: 14px;
-}
-#schedule #seasons {
-  position: relative;
-}
+#schedule #noevents { padding-block: 1.25rem; }
+#schedule #seasons { position: relative; }
 #schedule #seasons summary {
   list-style: none;
   display: flex;
   align-items: center;
-  min-height: 38px;
-  cursor: pointer;
-  font: 400 23px/1.2 var(--roman);
-  letter-spacing: -0.018em;
-  color: var(--link);
-  gap: 10px;
+  min-height: 2.5rem;
+  background: var(--nav-background);
+  color: white;
+  border-radius: var(--ui-radius);
+  padding: 0.4rem 0.75rem;
+  gap: 0.625rem;
 }
-#schedule #seasons summary::-webkit-details-marker {
-  display: none;
-}
+#schedule #seasons summary::-webkit-details-marker { display: none; }
 #schedule #seasons summary::after {
   content: "";
-  display: inline-block;
-  width: 7px;
-  height: 7px;
+  width: 0.45rem;
+  height: 0.45rem;
   border: solid currentColor;
-  border-width: 0 1.4px 1.4px 0;
+  border-width: 0 1.5px 1.5px 0;
   transform: translateY(-2px) rotate(45deg);
 }
-#schedule #seasons[open] summary::after {
-  transform: translateY(2px) rotate(-135deg);
-}
+#schedule #seasons[open] summary::after { transform: translateY(2px) rotate(-135deg); }
 #schedule #seasons div {
   display: grid;
   grid-template-columns: repeat(2, max-content);
   position: absolute;
-  top: 100%;
-  right: -8px;
+  top: calc(100% + 0.25rem);
+  right: 0;
   overflow-y: auto;
-  max-height: 340px;
+  max-height: min(21rem, 55vh);
   z-index: 2;
-  padding: 4px;
-  background: var(--back);
-  border: 1px solid var(--cut);
-  box-shadow: 0 4px 12px #0001;
+  padding: 0.25rem;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: var(--ui-radius);
+  box-shadow: 0 8px 22px rgb(16 34 54 / 18%);
 }
 #schedule #seasons a {
-  font-size: 15px;
   line-height: 1.25;
-  padding: 12px;
-  display: block;
-  text-decoration: none;
+  padding: 0.7rem;
+  text-align: center;
 }
-#schedule #seasons a:hover,
-#schedule #seasons a:focus {
-  background: var(--notice);
-  text-decoration: underline;
+#schedule #seasons a:is(:hover, :focus) { background: var(--surface-hover); }
+#schedule #seasons a[aria-current] {
+  background: var(--nav-background);
+  color: white;
+  font-weight: 600;
 }
-@media (max-width: 800px) {
-  #schedule {
-    width: 100%;
-    margin-block: 24px;
-  }
-  #schedule header {
-    flex-wrap: wrap;
-    gap: 12px;
-    padding-bottom: 15px;
-  }
-  #schedule h1 {
-    font-size: 32px;
-  }
-  #schedule nav {
-    font-size: 14px;
-    gap: 16px;
-  }
-  #schedule .dates td,
-  #schedule .dates th {
-    padding: 10px 12px;
-  }
-  #schedule .dates small {
-    display: block;
-    margin: 2px 0 0;
-  }
-  #schedule #total {
-    display: none;
-  }
-  #schedule .filters {
+@media (max-width: 700px) {
+  #schedule { margin-block: 1rem; }
+  #schedule header, #schedule footer { gap: 0.25rem 0.75rem; margin-bottom: 0.625rem; }
+  #schedule nav { gap: 0.75rem; }
+  #schedule .filters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.375rem 0.5rem; }
+  #schedule select { min-width: 0; width: 100%; padding-inline: 0.27rem; }
+  #schedule #total { margin: 0; }
+  #schedule #earlier { justify-self: end; min-height: 2.25rem; }
+  /* Put the format under its event. Keep the same rows and filters. */
+  #schedule .dates, #schedule .dates :is(thead, tbody) { display: block; }
+  #schedule .dates colgroup, #schedule .event-format:is(:empty, .in-name) { display: none; }
+  #schedule .dates tr:not([hidden]) {
     display: grid;
-    grid-template-columns: 1fr 1fr max-content;
-    gap: 10px;
+    grid-template-columns: clamp(5.5rem, 26%, 8rem) minmax(0, 1fr);
+    border-bottom: 1px solid var(--line);
   }
-  #schedule .filters select {
-    width: 100%;
-    min-width: 0;
-    font-size: 14px;
-    padding: 5px;
+  #schedule .dates :is(th, td) { padding: 0.625rem 0.5rem; border-bottom: 0; }
+  #schedule .dates thead th:last-child {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
-  #schedule button {
-    font-size: 14px;
-  }
-}
-@media (max-width: 660px) {
-  #schedule header {
-    display: block;
-    padding-bottom: 12px;
-  }
-  #schedule nav {
-    margin-top: 8px;
-    justify-content: space-between;
-    gap: 5px;
-  }
-  #schedule nav a {
-    padding-block: 6px;
-  }
-  #schedule h1 {
-    font-size: 29px;
-  }
-  #schedule #seasons summary {
-    font-size: 21px;
-  }
-  #schedule .filters {
-    padding-block: 15px;
-  }
-  #schedule .dates {
-    font-size: clamp(14px, 3.86vw, 16px);
-    line-height: 1.32;
-  }
-  #schedule .dates td,
-  #schedule .dates th {
-    padding: 11px 8px;
-  }
-  #schedule .dates .when {
-    width: clamp(91px, 24.6vw, 121px);
-  }
-  #schedule .dates .format {
-    width: clamp(88px, 25vw, 136px);
-  }
-  #schedule .dates thead th {
-    padding-block: 7px;
-    font-size: 14px;
-  }
-  #schedule .dates tbody td {
-    font-size: clamp(13px, 3.51vw, 15px);
-  }
+  #schedule .month-label th { grid-column: 1 / -1; padding-block: 0.375rem; }
   #schedule .dates td:first-child {
-    padding-right: 4px;
+    grid-row: 1 / 3;
+    display: flex;
+    align-items: center;
   }
-  #schedule .dates small,
-  #schedule footer {
-    font-size: 13px;
-  }
-  #schedule footer {
-    gap: 2px 14px;
-  }
-}
-@media (max-width: 385px) {
-  #schedule .filters {
-    gap: 5px;
-  }
-  #schedule .filters select,
-  #schedule button,
-  #schedule nav {
-    font-size: 12.5px;
-  }
-  #schedule .filters select {
-    padding-inline: 2px;
-  }
-  #schedule .dates th,
-  #schedule .dates td {
-    padding-inline: 5px;
-  }
-  #schedule .dates .when {
-    width: 83px;
-  }
-  #schedule .dates .format {
-    width: 82px;
-  }
+  #schedule .dates th[scope="row"]:has(+ .event-format:not(:empty, .in-name)) { padding-bottom: 0.125rem; }
+  #schedule .dates .event-format { grid-column: 2; padding-top: 0; }
+  #schedule .dates small { margin-left: 0.5rem; }
+  #schedule .dates :is(time, small, .event-format) { font-size: 0.875rem; }
+  #schedule .dates time { text-wrap: balance; }
+  #schedule footer { margin-top: 0.5rem; }
 }

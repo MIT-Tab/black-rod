@@ -1,0 +1,254 @@
+// Older editing and review views share their frame, forms and table rhythm.
+.work-page, .elo-dashboard {
+  width: min(100%, 76rem);
+  margin: clamp(1rem, 3vw, 2rem) auto 3rem;
+  overflow-wrap: break-word;
+
+  &.audit-width { width: min(100%, 98rem); }
+  &.medium-width { width: min(100%, 57rem); }
+  &.editor-width {
+    width: min(100%, 45rem);
+    > [class*="col-"] { flex-basis: 100%; max-width: 100%; margin-inline: 0; }
+  }
+  &.row > [class*="col-"] { padding-inline: 0; }
+  > .card,
+  > [class*="col-"] > .card,
+  > .row > [class*="col-"] > .card {
+    border: 0;
+    background: transparent;
+    border-radius: 0;
+    margin-inline: 0 !important;
+    > .card-header { padding: 0.5rem 0; background: transparent; border-bottom: 0; }
+    > .card-body { padding: 0; }
+    > .card-body > h2 { font: 700 1.5rem/1.2 var(--title-font); }
+  }
+  h1 { font-family: var(--title-font); }
+  h1 + .btn, h1 + a { margin-block: 0.375rem; }
+  h1 + p, h1 + .card-text { max-width: 76ch; }
+  .table { font-variant-numeric: tabular-nums; }
+  .table:not(.stacked-table, .formset-table) {
+    > thead > tr > th {
+      background: var(--section-fill);
+      color: var(--heading);
+      border-top: 3px solid var(--section-rule);
+      border-bottom: 0;
+    }
+    > tbody > tr > :is(th, td) { border-top: 1px solid var(--line); }
+  }
+  .table:not(.stacked-table) > thead th :is(button, a) { color: inherit; }
+  .form-group > label { font-weight: 600; margin-bottom: 0.25rem; }
+  summary { color: var(--link); }
+  input[type="file"] { min-width: 0; max-width: 100%; }
+  @media (max-width: 767.98px) {
+    .btn { white-space: normal; }
+    .card-header { flex-wrap: wrap; }
+    .sticky-top { position: static; }
+  }
+}
+
+.doty {
+  .form-inline { gap: 0.5rem; }
+  .form-inline > * { width: auto; margin: 0 !important; }
+  summary { padding-block: 0.625rem; }
+  details { max-width: 70ch; }
+  nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0 1.5rem;
+    margin-bottom: 1.25rem;
+    a { padding-block: 0.4rem; text-decoration: underline; }
+  }
+  section { scroll-margin-top: 1rem; }
+  @media (min-width: 992px) {
+    .marker-standings { scroll-padding-inline: 9.5rem 0.5rem; }
+    .marker-standings .table {
+      font-size: 0.9375rem;
+      a { scroll-margin-inline: 0.5rem; }
+      :is(th, td) { vertical-align: top; padding: 0.5rem; }
+      tr > :is(:first-child, :nth-child(4)):not([colspan]) { white-space: nowrap; }
+      tr > :nth-child(n+4) { text-align: right; }
+      tbody td a { font-size: 0.875rem; }
+      // Keep the name in view while comparing the ninth through twelfth markers.
+      tr > :nth-child(2) { position: sticky; left: 0; z-index: 1; min-width: 8rem; }
+      tbody tr > th { background: var(--page-background); }
+      tbody tr:nth-child(odd) > th { background: var(--ui-subtle); }
+    }
+  }
+}
+
+#short-name-form .table:not(.stacked-table) thead th.text-center { white-space: nowrap; }
+
+// Keep the audit actions in view on a laptop without breaking dates or scores.
+.audit-width .compact-audit-table:not(.stacked-table) {
+  thead th, tbody td:is(:nth-child(3), :nth-child(4)) { white-space: normal; }
+  tbody td:nth-child(3) { min-width: 8rem; }
+  tbody td:nth-child(4) { min-width: 6rem; }
+  tr > :nth-child(n+5):not(:last-child) { text-align: right; }
+}
+
+.apda-sm-wrap {
+  .apda-sm-table:not(.stacked-table) :is(input:not([type="hidden"]), select) { min-width: 110px; }
+  [data-append-tag] {
+    color: var(--link);
+    background: transparent;
+    border: 0;
+    font-size: 0.875rem;
+    padding: 0.25rem;
+    min-height: 2rem;
+    &:hover { text-decoration: underline; }
+  }
+  @media (max-width: 767.98px) {
+    :is(.btn, [data-append-tag]) { min-height: 2.5rem; padding-inline: 0.5rem; }
+  }
+}
+
+.elo-dashboard {
+  display: grid;
+  grid-template-columns: minmax(16rem, 24%) minmax(0, 1fr);
+  gap: 1rem clamp(1.25rem, 3vw, 3rem);
+  align-items: start;
+
+  > h1 { grid-column: 1 / -1; margin: 0; }
+  &.elo-setup {
+    display: block;
+    max-width: 52rem;
+    h1 { margin-bottom: 1rem; }
+    @media (min-width: 768px) {
+      .ranking-settings form {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: 2.5rem;
+      }
+      .ranking-settings form > :not(.season-range, input) { grid-column: 2; }
+      .season-range { grid-column: 1; grid-row: 1 / 3; }
+      .season-range + .season-range { grid-row: 3 / 6; }
+      .ranking-minimums { grid-row: 1; }
+    }
+  }
+  .ranking-settings {
+    border-top: 3px solid var(--section-rule);
+    > summary {
+      font: 700 1.5rem/1.2 var(--title-font);
+      color: var(--heading);
+      padding-block: 0.5rem;
+    }
+  }
+  .ranking-minimums > div { display: flex; flex-direction: column; }
+  .ranking-minimums input { margin-top: auto; }
+  input[type="range"] { width: 100%; accent-color: var(--link); cursor: pointer; }
+  .range-meta, .section-note { color: var(--muted-ink); font-size: 0.9375rem; }
+  #elo-rankings-table th .btn {
+    min-height: 2.5rem;
+    font: inherit;
+  }
+  #elo-rankings-table:not(.stacked-table) {
+    font-size: 0.9375rem;
+    thead th { padding-block: 0; }
+    tr > :nth-child(n+4) { text-align: right; white-space: nowrap; }
+    td:last-child { font-weight: 650; }
+  }
+  #elo-rankings-table.stacked-table {
+    > thead > tr {
+      background: var(--section-fill);
+      justify-content: space-between;
+      gap: 0 0.25rem;
+      padding: 0 0.375rem;
+    }
+    th[aria-sort] { box-shadow: inset 0 -2px var(--section-rule); }
+    > tbody > tr {
+      grid-template-columns: 2.125rem repeat(3, minmax(0, 1fr));
+      gap: 0 0.375rem;
+      padding-block: 0.5rem;
+      > td:first-child { grid-row: 1 / 4; }
+      > td:nth-child(2) { grid-column: 2 / 4; font-weight: 600; }
+      > td:nth-child(3) { grid-column: 2 / -1; }
+      > td:nth-child(-n+3)::before, > td:last-child::before { display: none; }
+      > td:nth-child(n+4):not(:last-child) {
+        font-size: 0.8125rem;
+        color: var(--muted-ink);
+        &::before { display: inline; margin-right: 0.25rem; }
+      }
+      > td:last-child { grid-column: 4; grid-row: 1; font-weight: 700; justify-self: end; }
+    }
+  }
+  @media (max-width: 991.98px) {
+    grid-template-columns: minmax(0, 1fr);
+    .ranking-settings > summary { font-size: 1.25rem; }
+  }
+}
+
+.entry-screen {
+  .formset-table {
+    .place-number, .drag-handle { cursor: move; white-space: nowrap; }
+    .form-fields .form-row { gap: 0.25rem 1rem; }
+    .move-row {
+      display: inline-grid;
+      place-items: center;
+      color: var(--link);
+      border: 0;
+      border-radius: var(--ui-radius);
+      background: transparent;
+      width: 2.375rem;
+      height: 2.375rem;
+
+      &:hover { background: var(--section-fill); }
+    }
+    .delete-form { min-height: 2.375rem; }
+    .formset-row { vertical-align: middle; }
+  }
+  .sortable-formset { font-variant-numeric: tabular-nums; }
+  .formset-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 0.25rem 1rem;
+    padding-block: 0.5rem;
+    background: var(--page-background);
+    [role="status"]:not(.sr-only) { flex-basis: 100%; }
+  }
+  .create-debater-link { display: none; }
+  .form-fields label { margin-bottom: 0.25rem; }
+  .formset-table thead th { background: var(--section-fill); color: var(--heading); }
+  @media (max-width: 991.98px) {
+    .create-debater-link { display: inline-block; padding: 0.625rem 0; margin-left: auto; }
+    .add-form-btn { min-height: 2.75rem; }
+    @media (min-height: 32rem) {
+      .formset-controls { position: sticky; top: 0; z-index: 2; box-shadow: 0 1px var(--line); }
+      .formset-table :is(tr, button, input, .select2-selection) { scroll-margin-top: 4rem; }
+    }
+  }
+}
+
+.entry-screen .formset-table {
+  .move-row[aria-disabled="true"] { opacity: 0.4; cursor: default; }
+  tr.formset-row.removed {
+    > :not(:last-child) { display: none; }
+    > :last-child { grid-column: 1 / -1; text-align: left !important; }
+    .removed-label { margin-right: 0.625rem; }
+    .delete-form { color: var(--link); border-color: var(--ui-control-border); background: var(--surface); }
+  }
+}
+#school-admin-management {
+  .table:not(.stacked-table) .admin-list { min-width: 22rem; }
+  .admin-entry, .admin-entry > div { flex-wrap: wrap; gap: 0.25rem; }
+  .admin-entry + .admin-entry { border-top: 1px solid var(--line); }
+  .admin-entry > div { overflow-wrap: anywhere; }
+  .add-admin-form { align-items: center; }
+  .add-admin-form .select2 { min-width: 0; flex: 1; }
+}
+
+.debater-sidebar {
+  padding: 1rem 0;
+  border-top: 3px solid var(--section-rule);
+  h2 { font-size: 1.5rem; }
+  ul { list-style: none; margin: 0; padding: 0; }
+  li { border-top: 1px solid var(--line); padding: 0.5rem 0; }
+  .select2-container { min-width: 0 !important; max-width: 100%; }
+  @media (min-width: 992px) and (min-height: 35rem) {
+    position: sticky;
+    top: 1.5rem;
+    max-height: calc(100vh - 3rem);
+    overflow-y: auto;
+    padding-inline: 0.25rem;
+  }
+}

@@ -30,13 +30,17 @@
             overflow-y: auto;
         }
     </style>
-    <div class="row mt-lg-4 ml-lg-2 mr-lg-2 mb-lg-5 m-1">
+    <div class="work-page row">
         <div class="col-lg-12">
             <div class="d-flex flex-wrap justify-content-between align-items-center mx-2 mb-3">
-                <h1 class="h4 mb-0">Scheduling</h1>
+                <h1 class="mb-0">Scheduling</h1>
                 <a class="btn btn-outline-secondary btn-sm mt-2 mt-md-0" href="{% url 'core:admin_tools' %}">Back to Admin Tools</a>
             </div>
 
+            {% for message in notices %}
+                <div class="alert alert-{{ message.tags }}" role="status">{{ message.text }}</div>
+            {% endfor %}
+            {% if inline_notice %}<div class="alert alert-danger" role="alert">{{ inline_notice }}</div>{% endif %}
             <div class="card m-2 mb-4">
                 <div class="card-header bg-white">
                     <button class="btn btn-link text-dark font-weight-bold p-0"
@@ -93,7 +97,7 @@
 
                                 <div class="mb-3">
                                     <div class="scheduler-file-row">
-                                        <strong class="mr-2">Schools CSV:</strong>
+                                        <label for="id_schools_csv" class="font-weight-bold mb-0">Schools CSV</label>
                                         <span class="scheduler-file-name">
                                             {% if workspace.schools_filename %}
                                                 {{ workspace.schools_filename }}
@@ -108,8 +112,8 @@
                                         <form method="post" enctype="multipart/form-data" class="scheduler-upload-form">
                                             {% csrf_token %}
                                             <input type="hidden" name="action" value="upload_csv">
-                                            {{ upload_form.workspace_version }}
-                                            {{ upload_form.schools_csv }}
+                                            <input type="hidden" name="workspace_version" value="{{ version }}">
+                                            <input type="file" name="schools_csv" class="form-control-file" id="id_schools_csv">
                                             <button class="btn btn-outline-primary btn-sm" type="submit">Upload</button>
                                         </form>
                                     </div>
@@ -120,7 +124,7 @@
 
                                 <div class="mb-3">
                                     <div class="scheduler-file-row">
-                                        <strong class="mr-2">Dates CSV:</strong>
+                                        <label for="id_dates_csv" class="font-weight-bold mb-0">Dates CSV</label>
                                         <span class="scheduler-file-name">
                                             {% if workspace.dates_filename %}
                                                 {{ workspace.dates_filename }}
@@ -135,8 +139,8 @@
                                         <form method="post" enctype="multipart/form-data" class="scheduler-upload-form">
                                             {% csrf_token %}
                                             <input type="hidden" name="action" value="upload_csv">
-                                            {{ upload_form.workspace_version }}
-                                            {{ upload_form.dates_csv }}
+                                            <input type="hidden" name="workspace_version" value="{{ version }}">
+                                            <input type="file" name="dates_csv" class="form-control-file" id="id_dates_csv">
                                             <button class="btn btn-outline-primary btn-sm" type="submit">Upload</button>
                                         </form>
                                     </div>
@@ -217,7 +221,7 @@
                                 <form method="post">
                                     {% csrf_token %}
                                     <input type="hidden" name="action" value="save_settings">
-                                    {{ settings_form.workspace_version }}
+                                    <input type="hidden" name="workspace_version" value="{{ version }}">
                                     {% if settings_form.non_field_errors %}
                                         <div class="alert alert-danger">
                                             {% for error in settings_form.non_field_errors %}
@@ -240,13 +244,13 @@
                                             <div class="form-group">
                                                 <label for="{{ settings_form.max_workers.id_for_label }}">{{ settings_form.max_workers.label }}</label>
                                                 {{ settings_form.max_workers }}
-                                                <small class="form-text text-muted">{{ settings_form.max_workers.help_text }}</small>
+                                                <small id="id_max_workers_helptext" class="form-text text-muted">{{ settings_form.max_workers.help_text }}</small>
                                             </div>
                                         </div>
                                         <div class="col-md-6">
                                             <div class="form-group">
-                                                <label>Scenarios To Test</label>
-                                                <input class="form-control" type="text" value="{{ summary.scenario_count|default:'Upload CSVs first' }}" readonly>
+                                                <label for="scenario-count">Scenarios to test</label>
+                                                <input id="scenario-count" class="form-control" type="text" value="{{ summary.scenario_count|default:'Upload CSVs first' }}" readonly>
                                             </div>
                                         </div>
                                     </div>
@@ -373,12 +377,13 @@
                                         <div id="scheduling-progress-bar"
                                              class="progress-bar progress-bar-striped"
                                              role="progressbar"
+                                             aria-label="Scenarios tested" aria-valuenow="0"
                                              style="width: 0%">0%</div>
                                     </div>
                                     <div class="small text-muted mb-2" id="scheduling-run-detail"></div>
                                     <div class="small" id="scheduling-save-status"></div>
                                     <div class="mt-3">
-                                        <strong class="d-block mb-2">Run Log</strong>
+                                        <label for="scheduling-run-log" class="d-block font-weight-bold mb-2">Run log</label>
                                         <textarea class="form-control" id="scheduling-run-log" rows="6" readonly></textarea>
                                     </div>
                                 </div>
@@ -482,9 +487,9 @@
                         {% else %}
                             <p class="text-muted mb-3">No completed schedule yet.</p>
                         {% endif %}
+                        <label for="schedule-output" class="d-block font-weight-bold mb-2">Schedule text</label>
+                        <textarea id="schedule-output" class="form-control" rows="12" readonly>{% if latest_completed_run %}{{ latest_completed_run.output_text }}{% endif %}</textarea>
                     </div>
-                    <h5 class="card-title mb-2">Copyable Text Output</h5>
-                    <textarea class="form-control" rows="12" readonly>{% if latest_completed_run %}{{ latest_completed_run.output_text }}{% endif %}</textarea>
                 </div>
             </div>
         </div>

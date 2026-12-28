@@ -2,8 +2,8 @@
 @use "sass:list";
 
 $tones: (
-  primary: (#045fb0, #eaf3ff),
-  secondary: (#52696a, #eef1f5),
+  primary: (#103466, #edf3fa),
+  secondary: (#465971, #eef1f5),
   success: (#34633b, #e9f6ee),
   danger: (#681923, #fceef0),
   warning: (#805800, #fff5da),
@@ -122,7 +122,7 @@ $tones: (
 .badge {
   display: inline-block;
   padding: 0.27em 0.5em;
-  border-radius: 0.3rem;
+  border-radius: var(--ui-radius);
   background: var(--tone-bg, var(--ui-subtle));
   color: var(--tone-ink, var(--ui-ink));
   font-size: 0.76em;
@@ -204,8 +204,15 @@ $tones: (
   width: 100%;
   margin-bottom: 1rem;
 
-  :is(th, td) { padding: 0.7rem; border-top: 1px solid var(--ui-line); vertical-align: top; }
-  thead th { border-bottom: 2px solid var(--ui-line); vertical-align: bottom; }
+  font-variant-numeric: tabular-nums;
+  :is(th, td) { padding: 0.625rem; border-top: 1px solid var(--ui-line); vertical-align: top; }
+  thead th {
+    background: var(--surface-hover);
+    color: var(--heading);
+    vertical-align: bottom;
+    font-weight: 600;
+    border-top: 0;
+  }
   .thead-light th { background: var(--ui-subtle); color: var(--ui-ink); }
   .thead-dark th { background: #263241; color: #fff; border-color: #435268; }
 }
@@ -215,7 +222,7 @@ $tones: (
 .table-borderless :is(thead, tbody, tfoot) :is(th, td) { border: 0; }
 .table-striped > tbody > tr:nth-of-type(odd) { background: var(--ui-subtle); }
 .table-success, .table-success > :is(th, td) { background: #e6f4eb; }
-.table-hover > tbody > tr:hover > :is(th, td) { background: #eef4fb; }
+.table-hover > tbody > tr:hover > :is(th, td) { background: var(--surface-hover); }
 .table-responsive { display: block; width: 100%; overflow-x: auto; }
 
 @keyframes ui-spin { to { transform: rotate(1turn); } }
@@ -266,14 +273,15 @@ $tones: (
   display: block;
   padding: 0.4rem 0.65rem;
   background: var(--ui-surface);
-  border: 1px solid var(--ui-line);
+  border: 1px solid transparent;
   border-radius: var(--ui-radius);
+  &:hover { background: var(--surface-hover); }
 }
 
-.page-item.active .page-link { background: #045fb0; border-color: #045fb0; color: #fff; }
+.page-item.active .page-link { background: var(--nav-background); border-color: var(--nav-background); color: #fff; }
 .page-item.disabled .page-link { color: var(--ui-muted); pointer-events: none; }
 .progress { display: flex; min-height: 1rem; background: var(--ui-subtle); border-radius: var(--ui-radius); overflow: hidden; }
-.progress-bar { background: #045fb0; color: white; text-align: center; transition: width 160ms ease; }
+.progress-bar { background: var(--nav-background); color: white; text-align: center; transition: width 160ms ease; }
 .progress-bar-striped {
   background-image: repeating-linear-gradient(45deg, transparent 0 8px, rgb(255 255 255 / 16%) 8px 16px);
 }
