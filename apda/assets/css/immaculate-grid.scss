@@ -321,6 +321,14 @@
   }
 }
 
+@media (max-width: 359.98px) {
+  .immaculate-board:not(.duel-board) th {
+    font: 700 0.8125rem/1.2 var(--title-font);
+    padding-inline: 0.125rem;
+    text-wrap: pretty;
+  }
+}
+
 .immaculate-picker {
   width: min(32rem, calc(100% - 2rem));
   max-height: calc(100% - 2rem);
