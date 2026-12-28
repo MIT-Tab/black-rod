@@ -48,7 +48,6 @@ const ROUNDS: &str = "
     FROM team_rounds tr
     JOIN core_round r ON r.id = tr.id
     JOIN core_team o ON o.id = CASE WHEN r.gov_id = $1 THEN r.opp_id ELSE r.gov_id END
-    WHERE (CAST($2 AS BIGINT) IS NULL OR r.tournament_id = $2)
     ORDER BY r.round_number, r.id
 ";
 const STATS: &str = "
@@ -63,8 +62,31 @@ const STATS: &str = "
     FROM team_rounds tr
     JOIN core_round r ON r.id = tr.id
     JOIN core_roundstats rs ON rs.round_id = r.id
-    WHERE (rs.debater_id = $2 OR rs.debater_id = $3)
-        AND (CAST($4 AS BIGINT) IS NULL OR r.tournament_id = $4)
+    WHERE rs.debater_id = $2 OR rs.debater_id = $3
+    ORDER BY rs.id
+";
+const TOURNAMENT_TEAMS: &str = "
+    SELECT CAST(t.id AS BIGINT) AS id, t.name
+    FROM core_team t WHERE t.id IN (
+        SELECT gov_id FROM core_round WHERE tournament_id = $1
+        UNION
+        SELECT opp_id FROM core_round WHERE tournament_id = $1
+    )
+    ORDER BY t.id
+";
+const TOURNAMENT_ROUNDS: &str = "
+    SELECT CAST(id AS BIGINT) AS id, CAST(round_number AS BIGINT) AS round_number,
+           CAST(tournament_id AS BIGINT) AS tournament_id, CAST(victor AS BIGINT) AS victor,
+           CAST(gov_id AS BIGINT) AS gov_id, CAST(opp_id AS BIGINT) AS opp_id
+    FROM core_round WHERE tournament_id = $1
+    ORDER BY round_number, id
+";
+const TOURNAMENT_STATS: &str = "
+    SELECT CAST(rs.round_id AS BIGINT) AS round_id, CAST(rs.debater_id AS BIGINT) AS debater_id,
+           CAST(rs.speaks AS DOUBLE PRECISION) AS speaks, CAST(rs.ranks AS DOUBLE PRECISION) AS ranks,
+           rs.debater_role
+    FROM core_round r JOIN core_roundstats rs ON rs.round_id = r.id
+    WHERE r.tournament_id = $1
     ORDER BY rs.id
 ";
 const AWARDS: &str = "
@@ -127,6 +149,15 @@ pub(crate) fn school(row: &AnyRow, origin: &str) -> Result<Option<School>, sqlx:
         ))),
         None => Ok(None),
     }
+}
+
+pub(crate) fn hybrid(people: &[Value]) -> bool {
+    people
+        .iter()
+        .map(|person| person["school_id"].as_i64())
+        .collect::<HashSet<_>>()
+        .len()
+        == 2
 }
 
 pub(crate) async fn members(
@@ -204,128 +235,228 @@ pub(crate) enum ScoreColumns {
     BothSpeakers,
 }
 
+/// One round from the point of view of the team whose card is being built.
+struct CardRound<'a> {
+    id: i64,
+    number: i64,
+    tournament: i64,
+    victor: i64,
+    gov: i64,
+    opp: i64,
+    opponent: &'a str,
+    opponent_hybrid: bool,
+}
+
+impl<'a> CardRound<'a> {
+    fn from_row(
+        row: &AnyRow,
+        opponent: &'a str,
+        opponent_hybrid: bool,
+    ) -> Result<Self, sqlx::Error> {
+        Ok(Self {
+            id: row.try_get("id")?,
+            number: row.try_get("round_number")?,
+            tournament: row.try_get("tournament_id")?,
+            victor: row.try_get("victor")?,
+            gov: row.try_get("gov_id")?,
+            opp: row.try_get("opp_id")?,
+            opponent,
+            opponent_hybrid,
+        })
+    }
+}
+
+/// Scores by round and debater. The first recorded row wins.
+type Scores = HashMap<(i64, i64), Value>;
+
+fn scores(rows: &[AnyRow], columns: ScoreColumns) -> Result<Scores, sqlx::Error> {
+    let unnamed = match columns {
+        ScoreColumns::BothSpeakers => "NONE",
+        ScoreColumns::Recorded => "",
+    };
+    let mut scores = HashMap::new();
+    for row in rows {
+        let key = (row.try_get("round_id")?, row.try_get("debater_id")?);
+        if let std::collections::hash_map::Entry::Vacant(entry) = scores.entry(key) {
+            let role: Option<&str> = row.try_get("debater_role")?;
+            entry.insert(json!({
+                "role": role.unwrap_or(unnamed).to_uppercase(),
+                "speaks": row.try_get::<Option<f64>, _>("speaks")?,
+                "ranks": row.try_get::<Option<f64>, _>("ranks")?,
+            }));
+        }
+    }
+    Ok(scores)
+}
+
+/// Django's first() and last() select by primary key. The display roster
+/// keeps its existing database order.
+fn endpoints(people: &[Value]) -> [Option<(i64, &Value)>; 2] {
+    let by_id = people
+        .iter()
+        .filter_map(|person| person["id"].as_i64().map(|id| (id, person)));
+    [
+        by_id.clone().min_by_key(|(id, _)| *id),
+        by_id.max_by_key(|(id, _)| *id),
+    ]
+}
+
 pub(crate) async fn cards(
     conn: &mut AnyConnection,
     team: i64,
     people: &[Value],
     origin: &str,
-    only_tournament: Option<i64>,
     columns: ScoreColumns,
 ) -> Result<HashMap<i64, Card>, ApiError> {
-    card_data(conn, team, people, origin, only_tournament, columns).await
-}
-
-pub(crate) async fn tournament_card(
-    conn: &mut AnyConnection,
-    team: i64,
-    people: &[Value],
-    tournament: i64,
-) -> Result<Vec<Value>, ApiError> {
-    let card = card_data(
-        conn,
-        team,
-        people,
-        "",
-        Some(tournament),
-        ScoreColumns::BothSpeakers,
-    )
-    .await?
-    .remove(&tournament);
-    Ok(card.map_or_else(Vec::new, |card| card.rounds))
-}
-
-async fn card_data(
-    conn: &mut AnyConnection,
-    team: i64,
-    people: &[Value],
-    origin: &str,
-    only_tournament: Option<i64>,
-    columns: ScoreColumns,
-) -> Result<HashMap<i64, Card>, ApiError> {
-    let include_empty = matches!(columns, ScoreColumns::BothSpeakers);
-    let round_rows = sqlx::query(ROUNDS)
-        .bind(team)
-        .bind(only_tournament)
-        .fetch_all(&mut *conn)
-        .await?;
-    // Django's first() and last() select by primary key. The display roster
-    // keeps its existing database order.
-    let by_id = people
-        .iter()
-        .filter_map(|person| person["id"].as_i64().map(|id| (id, person)));
-    let endpoints = [
-        by_id.clone().min_by_key(|(id, _)| *id),
-        by_id.max_by_key(|(id, _)| *id),
-    ];
-    let ids = endpoints.map(|entry| entry.map(|(id, _)| id));
-    let mut scores = HashMap::new();
-    if ids[0].is_some() && !round_rows.is_empty() {
-        let rows = sqlx::query(STATS)
+    let round_rows = sqlx::query(ROUNDS).bind(team).fetch_all(&mut *conn).await?;
+    let ids = endpoints(people).map(|entry| entry.map(|(id, _)| id));
+    let stat_rows = if ids[0].is_some() && !round_rows.is_empty() {
+        sqlx::query(STATS)
             .bind(team)
             .bind(ids[0])
             .bind(ids[1])
-            .bind(only_tournament)
             .fetch_all(conn)
-            .await?;
-        for row in rows {
-            let key = (
-                row.try_get::<i64, _>("round_id")?,
-                row.try_get::<i64, _>("debater_id")?,
-            );
-            if let std::collections::hash_map::Entry::Vacant(entry) = scores.entry(key) {
-                let role: Option<&str> = row.try_get("debater_role")?;
-                entry.insert(json!({
-                    "role": role.unwrap_or(if include_empty { "NONE" } else { "" }).to_uppercase(),
-                    "speaks": row.try_get::<Option<f64>, _>("speaks")?,
-                    "ranks": row.try_get::<Option<f64>, _>("ranks")?,
-                }));
-            }
-        }
-    }
+            .await?
+    } else {
+        Vec::new()
+    };
+    let scores = scores(&stat_rows, columns)?;
+    let rounds = round_rows
+        .iter()
+        .map(|row| {
+            let hybrid = row.try_get::<i64, _>("affiliations")? == 2;
+            CardRound::from_row(row, row.try_get("opponent_name")?, hybrid)
+        })
+        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    Ok(build_cards(team, people, &rounds, &scores, origin, columns))
+}
+
+fn build_cards(
+    team: i64,
+    people: &[Value],
+    rounds: &[CardRound<'_>],
+    scores: &Scores,
+    origin: &str,
+    columns: ScoreColumns,
+) -> HashMap<i64, Card> {
+    let include_empty = matches!(columns, ScoreColumns::BothSpeakers);
+    let endpoints = endpoints(people);
     let mut cards = HashMap::new();
-    for row in round_rows {
-        let victor = row.try_get::<i64, _>("victor")?;
-        let gov = row.try_get::<i64, _>("gov_id")?;
-        let opp = row.try_get::<i64, _>("opp_id")?;
-        let gov_won = gov == team && matches!(victor, 1 | 3 | 6);
-        let opp_won = opp == team && matches!(victor, 2 | 4 | 6);
-        let card = cards
-            .entry(row.try_get::<i64, _>("tournament_id")?)
-            .or_insert_with(|| Card {
-                wins: 0,
-                rounds: Vec::new(),
-            });
+    for round in rounds {
+        let gov_won = round.gov == team && matches!(round.victor, 1 | 3 | 6);
+        let opp_won = round.opp == team && matches!(round.victor, 2 | 4 | 6);
+        let card = cards.entry(round.tournament).or_insert_with(|| Card {
+            wins: 0,
+            rounds: Vec::new(),
+        });
         card.wins += i64::from(gov_won) + i64::from(opp_won);
-        let round_id: i64 = row.try_get("id")?;
         let stats = endpoints
             .into_iter()
             .filter_map(|person| {
                 let entry = person.and_then(|(id, person)| {
-                    let mut payload = scores.get(&(round_id, id))?.clone();
+                    let mut payload = scores.get(&(round.id, id))?.clone();
                     payload["debater"] = person.clone();
                     Some(payload)
                 });
                 entry.or_else(|| include_empty.then(|| json!({"role": "", "speaks": null, "ranks": null, "debater": {"name": "", "url": ""}})))
             })
             .collect::<Vec<_>>();
-        let side = if gov == team { "OPP" } else { "GOV" };
-        let opponent = Team::new(
-            if gov == team { opp } else { gov },
-            row.try_get("opponent_name")?,
-            row.try_get::<i64, _>("affiliations")? == 2,
-            &[],
-            origin,
-        );
+        let (opponent, side) = if round.gov == team {
+            (round.opp, "OPP")
+        } else {
+            (round.gov, "GOV")
+        };
         card.rounds.push(json!({
-            "round_id": round_id,
-            "round_number": row.try_get::<i64, _>("round_number")?,
-            "opponent": opponent,
+            "round_id": round.id,
+            "round_number": round.number,
+            "opponent": Team::new(opponent, round.opponent, round.opponent_hybrid, &[], origin),
             "opponent_side": side,
-            "result": round_result(gov_won, opp_won, victor),
+            "result": round_result(gov_won, opp_won, round.victor),
             "stats": stats,
         }));
     }
-    Ok(cards)
+    cards
+}
+
+pub(crate) struct TournamentCard {
+    pub(crate) id: i64,
+    pub(crate) name: String,
+    pub(crate) people: Vec<Value>,
+    pub(crate) rounds: Vec<Value>,
+}
+
+/// Tab cards for every team with a round at the tournament, by team id. The
+/// number of queries does not depend on the number of teams or rounds.
+pub(crate) async fn tournament_cards(
+    conn: &mut AnyConnection,
+    tournament: i64,
+    origin: &str,
+    columns: ScoreColumns,
+) -> Result<Vec<TournamentCard>, ApiError> {
+    let mut teams = Vec::new();
+    for row in sqlx::query(TOURNAMENT_TEAMS)
+        .bind(tournament)
+        .fetch_all(&mut *conn)
+        .await?
+    {
+        teams.push((row.try_get::<i64, _>("id")?, row.try_get("name")?));
+    }
+    if teams.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids = teams.iter().map(|(id, _)| *id).collect::<Vec<_>>();
+    let mut members = members_for(&mut *conn, &ids, origin).await?;
+    for people in members.values_mut() {
+        // A query for many teams has no inherent order within each one.
+        people.sort_by_key(|person| person["id"].as_i64());
+    }
+    let round_rows = sqlx::query(TOURNAMENT_ROUNDS)
+        .bind(tournament)
+        .fetch_all(&mut *conn)
+        .await?;
+    let stat_rows = sqlx::query(TOURNAMENT_STATS)
+        .bind(tournament)
+        .fetch_all(conn)
+        .await?;
+    let scores = scores(&stat_rows, columns)?;
+    let opponents: HashMap<i64, (&str, bool)> = teams
+        .iter()
+        .map(|(id, name): &(i64, String)| (*id, (name.as_str(), hybrid(&members[id]))))
+        .collect();
+    let mut rounds: HashMap<i64, Vec<CardRound<'_>>> = HashMap::with_capacity(teams.len());
+    for row in &round_rows {
+        let gov: i64 = row.try_get("gov_id")?;
+        let opp: i64 = row.try_get("opp_id")?;
+        let sides = [(gov, opp), (opp, gov)];
+        for (team, opponent) in sides.into_iter().take(if gov == opp { 1 } else { 2 }) {
+            if let Some(&(name, hybrid)) = opponents.get(&opponent) {
+                rounds
+                    .entry(team)
+                    .or_default()
+                    .push(CardRound::from_row(row, name, hybrid)?);
+            }
+        }
+    }
+    let cards = teams
+        .iter()
+        .map(|(id, _)| {
+            let rounds = rounds.get(id).map(Vec::as_slice).unwrap_or_default();
+            build_cards(*id, &members[id], rounds, &scores, origin, columns)
+                .remove(&tournament)
+                .map(|card| card.rounds)
+                .unwrap_or_default()
+        })
+        .collect::<Vec<_>>();
+    Ok(teams
+        .into_iter()
+        .zip(cards)
+        .map(|((id, name), rounds)| TournamentCard {
+            id,
+            name,
+            people: members.remove(&id).unwrap_or_default(),
+            rounds,
+        })
+        .collect())
 }
 
 async fn history(
@@ -434,13 +565,7 @@ async fn load(
         .await?
         .ok_or(ApiError::NotFound("Team not found"))?;
     let roster = members(&mut tx, id, origin).await?;
-    let hybrid = roster
-        .iter()
-        .map(|person| person["school_id"].as_i64())
-        .collect::<HashSet<_>>()
-        .len()
-        == 2;
-    let team = Team::new(id, &name, hybrid, &roster, origin);
+    let team = Team::new(id, &name, hybrid(&roster), &roster, origin);
     let awards = sqlx::query(AWARDS).bind(id).fetch_all(&mut *tx).await?;
     let mut hidden = HashSet::new();
     let mut shown: HashMap<i64, Vec<Value>> = HashMap::new();
@@ -477,7 +602,7 @@ async fn load(
         }));
     }
     let cards = match columns {
-        Some(columns) => cards(&mut tx, id, &roster, origin, None, columns).await?,
+        Some(columns) => cards(&mut tx, id, &roster, origin, columns).await?,
         None => HashMap::new(),
     };
     let mut performances = Vec::new();
