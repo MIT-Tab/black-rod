@@ -3,10 +3,16 @@
 {% block extra_head %}
     {{ block.super }}
     <meta name="llm:api:debater" content="{% url 'api:debater_detail' object.id %}">
+    <meta name="description" content="{{ object }} debated
+        {%- if object.school and object.school.name != "Unaffiliated" %} for {{ object.school.name }}{% endif %} in the American Parliamentary Debate Association
+        {%- if object.first_season %}, {{ object.first_season }}
+            {%- if object.latest_season != object.first_season %} to {{ object.latest_season }}{% endif %}
+        {%- endif %}.
+        {%- for award, finishes in [("Team", totys), ("Speaker", sotys), ("Novice", notys)] if finishes and finishes.0.place in range(1, 11) %}
+            {{- " " }}{{ award }} of the Year: {{ finishes.0.place|ordinal }} in {{ finishes.0.season_display }}.
+        {%- endfor %} Tournament results, speaker awards and partners.">
 {% endblock extra_head %}
-{% block title %}
-    {{ object }}
-{% endblock title %}
+{% block title %}{{ object }}{% if object.school and object.school.name != "Unaffiliated" %}, {{ object.school.name }}{% endif %} · APDA Debate Results{% endblock title %}
 {% block staff_actions %}
     {% if request.user.is_staff %}
         {% if perms.core.change_teamresult %}

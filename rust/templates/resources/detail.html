@@ -1,8 +1,6 @@
 {% extends "base/detail.html" %}
 {% load tags %}
-{% block title %}
-    {{ object.title }}
-{% endblock title %}
+{% block title %}{{ object.title }} · APDA Resources{% endblock title %}
 {% block record_heading %}{{ object.title }}{% endblock %}
 {% block detail_view %}
     <table class="table table-bordered">

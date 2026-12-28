@@ -445,9 +445,20 @@ async fn school_profile_keeps_season_rosters_qualification_and_host_history_in_s
 
     let app = support::router(pool);
     let profile = format!("/core/schools/{campus}");
-    let (status, headers, _) = support::send(&app, "GET", &profile, &[], "").await;
-    assert_eq!(status, StatusCode::FOUND);
-    assert_eq!(headers[header::LOCATION], format!("{profile}?season=2026"));
+    let roster_links = |body: &str| {
+        Html::parse_document(body)
+            .select(&Selector::parse("#members tbody a").unwrap())
+            .map(|link| link.attr("href").unwrap().to_owned())
+            .collect::<Vec<_>>()
+    };
+    for path in [profile.clone(), format!("{profile}?season=")] {
+        let (status, _, body) = support::send(&app, "GET", &path, &[], "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(
+            roster_links(&body),
+            [rookie, later].map(|id| format!("/core/debaters/{id}?season=2026"))
+        );
+    }
     let api = async |query: &str| {
         directory_json(&app, &format!("/api/schools/{campus}/detail/?{query}")).await
     };

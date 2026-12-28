@@ -88,7 +88,7 @@
                 </a>
                 <a class="apda-hdr-btn apda-hdr-btn-logout" href="/accounts/logout/">Log Out</a>
             {% else %}
-                <a class="apda-hdr-btn" href="{% if request is defined and request.path %}/accounts/login/?next={{ request.path|urlencode }}{% else %}/accounts/login/{% endif %}">Sign In</a>
+                <a class="apda-hdr-btn" rel="nofollow" href="{% if request is defined and request.path %}/accounts/login/?next={{ request.path|urlencode }}{% else %}/accounts/login/{% endif %}">Sign In</a>
             {% endif %}
         </div>
     </div>
@@ -141,7 +141,7 @@
         {% if request is defined and request.user is defined and request.user.is_authenticated %}
             <a class="apda-dr-auth-btn" href="/accounts/logout/">Log Out ({{ request.user.display_name }})</a>
         {% else %}
-            <a class="apda-dr-auth-btn" href="{% if request is defined and request.path %}/accounts/login/?next={{ request.path|urlencode }}{% else %}/accounts/login/{% endif %}">Sign In with APDA Account</a>
+            <a class="apda-dr-auth-btn" rel="nofollow" href="{% if request is defined and request.path %}/accounts/login/?next={{ request.path|urlencode }}{% else %}/accounts/login/{% endif %}">Sign In with APDA Account</a>
         {% endif %}
     </div>
 </aside>
