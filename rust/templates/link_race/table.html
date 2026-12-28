@@ -1,0 +1,34 @@
+{% if board.entries %}
+<table class="race-table">
+    <caption class="sr-only">{{ board.label }} · {% if board.personal %}Your top 10{% else %}{{ category }} rankings{% endif %}</caption>
+    <thead>
+        <tr>
+            <th scope="col"><span class="sr-only">Rank</span><span aria-hidden="true">#</span></th>
+            <th scope="col">{% if board.personal %}Race{% else %}Player{% endif %}</th>
+            <th scope="col" aria-sort="ascending">{% if board.mode == 'time' %}Time{% else %}Links{% endif %}</th>
+            <th scope="col">{% if board.mode == 'time' %}Links{% else %}Time{% endif %}</th>
+        </tr>
+    </thead>
+    <tbody>
+        {% for entry in board.entries %}
+            <tr{% if entry.me and not board.personal %} class="race-me"{% endif %}>
+                <td>{{ entry.rank }}</td>
+                <th scope="row">
+                    {% if board.personal %}
+                        <a href="{{ entry.url }}">{{ entry.day }} <span aria-hidden="true">→</span></a>
+                    {% elif entry.me %}
+                        <a href="{{ entry.url }}">{{ entry.name }} (you)</a>
+                    {% else %}
+                        {{ entry.name }}
+                    {% endif %}
+                    {% if not board.personal and period and period != "today" %}<small>{{ entry.day }}</small>{% endif %}
+                </th>
+                <td>{% if board.mode == "time" %}{{ entry.elapsed }}{% else %}{{ entry.links }}{% endif %}</td>
+                <td>{% if board.mode == "time" %}{{ entry.links }}{% else %}{{ entry.elapsed }}{% endif %}</td>
+            </tr>
+        {% endfor %}
+    </tbody>
+</table>
+{% else %}
+    <p class="race-empty">{% if board.personal %}Your {% if category == '1v1' %}wins{% else %}finishes{% endif %} will appear here.{% elif category == '1v1' %}No wins in this mode yet.{% elif category == 'daily' and not period %}No finishes yet today.{% else %}No finishes for this period yet.{% endif %}</p>
+{% endif %}

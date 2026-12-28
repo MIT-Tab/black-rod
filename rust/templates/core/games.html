@@ -23,8 +23,13 @@
                 <article class="card shadow-sm h-100">
                     <div class="card-body p-4 d-flex flex-column align-items-start">
                         <h2 class="h4 mb-3">APDA Link Race</h2>
-                        <p>Get from one debater to another using only APDA results links. Play solo or race a friend.</p>
-                        <a class="btn btn-primary mt-auto" href="/games/link-race/">Play Link Race</a>
+                        <p>Connect two debaters through APDA results. Race the clock or find the shortest route.</p>
+                        <nav class="mt-auto d-flex align-items-center flex-wrap" aria-label="Link Race">
+                            <a class="btn btn-primary mr-3 my-1" href="/games/link-race/">Play Daily</a>
+                            <a class="mr-3 py-2" href="/games/link-race/infinite/">Infinite</a>
+                            <a class="mr-3 py-2" href="/games/link-race/1v1/">1v1</a>
+                            <a href="/games/link-race/leaderboard/">Leaderboards</a>
+                        </nav>
                         {% if not request.user.is_authenticated %}<p class="small text-muted mt-2 mb-0">Sign in to play.</p>{% endif %}
                     </div>
                 </article>

@@ -8,6 +8,9 @@ use sqlx::AnyPool;
 
 use crate::support::{self, Browser, profile, school, tournament};
 
+#[path = "link_race/rankings.rs"]
+mod rankings;
+
 const LOBBY: &str = "/games/link-race/";
 
 async fn state(app: &Router, user: &Browser, room: &str) -> Value {
@@ -203,10 +206,15 @@ pub(super) async fn exercise(pool: &AnyPool) {
             .2
             .contains("pair is unavailable")
     );
+    rankings::daily(&app, pool, &pair, &a, &b).await;
 }
 
 // Move the server clock past just the countdown; never replace its chosen pair.
 async fn end_countdown(pool: &AnyPool, url: &str) {
+    set_elapsed(pool, url, 1000).await;
+}
+
+async fn set_elapsed(pool: &AnyPool, url: &str, millis: i64) {
     let code = url.strip_prefix(LOBBY).unwrap().trim_end_matches('/');
     let raw: String =
         sqlx::query_scalar("SELECT CAST(game AS TEXT) FROM core_linkrace WHERE code=$1")
@@ -215,8 +223,13 @@ async fn end_countdown(pool: &AnyPool, url: &str) {
             .await
             .unwrap();
     let mut game: Value = serde_json::from_str(&raw).unwrap();
-    game["run"]["start_ms"] = (chrono::Utc::now().timestamp_millis() - 1000).into();
-    sqlx::query("UPDATE core_linkrace SET game=$1 WHERE code=$2")
+    game["run"]["start_ms"] = (chrono::Utc::now().timestamp_millis() - millis).into();
+    let sql = if pool.connect_options().database_url.scheme() == "sqlite" {
+        "UPDATE core_linkrace SET game=$1 WHERE code=$2"
+    } else {
+        "UPDATE core_linkrace SET game=CAST($1 AS JSONB) WHERE code=$2"
+    };
+    sqlx::query(sql)
         .bind(game.to_string())
         .bind(code)
         .execute(pool)
@@ -259,7 +272,7 @@ async fn private_duel_has_one_winner_and_requires_consent_to_rematch() {
     assert_eq!(before["phase"], "countdown");
     assert_eq!(before["starts"], state(&app, &b, &url).await["starts"]);
     assert!(!a.get(&app, &url).await.2.contains("Racer"));
-    // The daily preview is allowed to show names. The 1v1 entry is not.
+    // The recent 1v1 entry must also wait until the start.
     let lobby = Html::parse_document(&b.get(&app, LOBBY).await.2);
     let recent = lobby
         .select(&Selector::parse(".race-recent").unwrap())
@@ -319,6 +332,13 @@ async fn private_duel_has_one_winner_and_requires_consent_to_rematch() {
     )
     .await;
     assert!(a.get(&app, &url).await.2.contains("RaceGuest conceded"));
+    let scores = sqlx::query_as::<_, (String, String, i64)>(
+        "SELECT category,mode,round_number FROM core_linkraceresult",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(scores, [("1v1".into(), "time".into(), 1)]);
 }
 
 #[tokio::test]

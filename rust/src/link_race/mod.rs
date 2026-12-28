@@ -1,6 +1,8 @@
 //! Race through APDA Results using only connections on the current page.
 mod game;
 mod graph;
+mod lobby;
+mod scores;
 mod store;
 
 use std::collections::HashMap;
@@ -11,10 +13,11 @@ use axum::{
     http::{Method, StatusCode},
     response::{IntoResponse, Response},
 };
-use chrono::Utc;
-use game::{Game, Room, UNAVAILABLE};
+use chrono::{NaiveDate, Utc};
+use game::{Game, Mode, Room, UNAVAILABLE};
 pub(crate) use graph::Graph;
 use graph::{Course, Page, Page::Debater};
+use lobby::{leaderboard, lobby_data, protected_daily};
 use serde_json::{Value, json};
 use uuid::Uuid;
 
@@ -25,6 +28,9 @@ use crate::{
 };
 
 pub(crate) const LOBBY: &str = "/games/link-race/";
+pub(crate) const LEADERS: &str = "/games/link-race/leaderboard/";
+const INFINITE: &str = "/games/link-race/infinite/";
+const DUEL: &str = "/games/link-race/1v1/";
 type Fields = HashMap<String, String>;
 
 fn now_ms() -> i64 {
@@ -79,6 +85,7 @@ async fn handle(
     };
     let secret = state.secret.as_deref().ok_or(ApiError::Serialization)?;
     let secure = origin.starts_with("https://");
+    let query = login::form_values(parts.uri.query().unwrap_or_default().as_bytes());
     let url = |code: &str| format!("{LOBBY}{code}/");
     let redirect =
         |path: &str, message| redirect_with_message(path, message, headers, secret, secure);
@@ -96,6 +103,9 @@ async fn handle(
         }
         let graph = graph::cached(state).await?;
         if let Some(code) = code {
+            if query.contains_key("round") {
+                return Ok(StatusCode::BAD_REQUEST.into_response());
+            }
             let message = store::play(&state.pool, code, id, &fields, &graph).await?;
             // JS replaces the board directly from the POST response. Keep
             // redirect-after-POST for ordinary forms and stale move notices.
@@ -103,12 +113,32 @@ async fn handle(
                 return Ok(redirect(&url(code), message));
             }
         } else {
-            let mut game = Game::default();
+            let Some(mode) = Mode::parse(&fields) else {
+                return Ok(StatusCode::BAD_REQUEST.into_response());
+            };
+            let mut game = Game {
+                mode,
+                ..Game::default()
+            };
             match fields.get("action").map(String::as_str) {
+                Some("daily") => {
+                    let day = game_day();
+                    if fields.get("day").is_some_and(|d| *d != day.to_string()) {
+                        return Ok(redirect(
+                            LOBBY,
+                            Some("The daily pair changed at midnight. Start today’s race below."),
+                        ));
+                    }
+                    let Some(code) = store::start_daily(&state.pool, id, &graph, day).await? else {
+                        return Ok(redirect(LOBBY, Some(UNAVAILABLE)));
+                    };
+                    return Ok(redirect(&url(&code), None));
+                }
                 Some("invite") => {
                     if graph.course(game_day()).is_none() {
                         return Ok(redirect(LOBBY, Some(UNAVAILABLE)));
                     }
+                    game.ranked = true;
                 }
                 Some(action @ ("solo" | "random")) => {
                     let course = if action == "random" {
@@ -119,7 +149,14 @@ async fn handle(
                     let Some(course) = course else {
                         return Ok(redirect(LOBBY, Some(UNAVAILABLE)));
                     };
+                    if action == "solo" && protected_daily(state, id, course).await? {
+                        return Ok(redirect(
+                            LOBBY,
+                            Some("Finish today’s Daily before practicing this pair."),
+                        ));
+                    }
                     game.solo = true;
+                    game.ranked = action == "random";
                     game.start(course, now_ms());
                 }
                 _ => return Ok(StatusCode::BAD_REQUEST.into_response()),
@@ -130,7 +167,7 @@ async fn handle(
     }
 
     let (template, mut data) = if let Some(code) = code {
-        let room = store::load(&state.pool, code).await?;
+        let mut room = store::load(&state.pool, code).await?;
         let seat = room.seat(id);
         let poll = parts.method == Method::GET && parts.uri.query() == Some("state=1");
         if seat.is_none() && (!room.can_join() || poll) {
@@ -141,33 +178,28 @@ async fn handle(
                 Json(room.snapshot(seat.unwrap(), now_ms())).into_response(),
             ));
         }
+        let archived = query.contains_key("round");
+        if let Some(round) = query.get("round") {
+            let Some(number) = round.parse::<i64>().ok().filter(|_| seat.is_some()) else {
+                return Err(ApiError::NotFound("Round not found."));
+            };
+            room.game = scores::archived(&state.pool, code, number).await?;
+        }
         let mut data = room_data(state, &room, seat, &origin).await?;
+        data["archived"] = json!(archived);
         data["url"] = json!(url(code));
         data["invite"] = json!(format!("{origin}{}", url(code)));
         ("link_race/room.html", data)
+    } else if parts.uri.path() == LEADERS {
+        (
+            "link_race/leaderboard.html",
+            leaderboard(state, id, &query).await?,
+        )
     } else {
-        let graph = graph::cached(state).await?;
-        let query = login::form_values(parts.uri.query().unwrap_or_default().as_bytes());
-        let day = game_day();
-        let shared = query.contains_key("from") || query.contains_key("to");
-        let daily = !shared && !query.contains_key("shuffle");
-        let (label, course) = if shared {
-            ("Shared race".to_string(), selected(&graph, &query))
-        } else if query.contains_key("shuffle") {
-            ("Random race".to_string(), graph.course(Uuid::new_v4()))
-        } else {
-            (
-                format!("Today’s race · {}", day.format("%b %-d")),
-                graph.course(day),
-            )
-        };
-        let mut data = json!({"label":label, "daily":daily, "recent":store::recent(&state.pool, id, &graph).await?});
-        if let Some(course) = course {
-            data["course"] = json!(course);
-            data["start"] = graph.summary(Debater(course.start));
-            data["goal"] = graph.summary(Debater(course.goal));
-        }
-        ("link_race/lobby.html", data)
+        (
+            "link_race/lobby.html",
+            lobby_data(state, id, parts.uri.path(), &query).await?,
+        )
     };
     let messages = flash::messages(headers, secret);
     let (cookie, csrf) = login::csrf_tokens(headers).map_err(|_| ApiError::Serialization)?;
@@ -197,7 +229,18 @@ async fn room_data(
         Some(id) => Some(store::name(&state.pool, id).await?),
         None => None,
     };
-    let mut data = json!({"opponent":opponent, "member":seat.is_some(), "solo":game.solo});
+    let mut data = json!({"opponent":opponent, "member":seat.is_some(), "solo":game.solo,
+        "mode":game.mode,"mode_label":game.mode.label(),"category":room.category(),
+        "daily":room.daily_day, "ranked":game.ranked});
+    let date = room
+        .daily_day
+        .as_deref()
+        .map(str::parse::<NaiveDate>)
+        .transpose()
+        .map_err(|_| ApiError::InvalidStoredDate)?;
+    if let Some(date) = date {
+        data["date"] = json!(date.format("%b %-d").to_string());
+    }
     let Some(me) = seat else { return Ok(data) };
     let now = now_ms();
     data["live"] = room.snapshot(me, now);
@@ -212,20 +255,36 @@ async fn room_data(
     let current = *run.paths[me].last().ok_or(ApiError::Serialization)?;
     let path = |pages: &[Page]| pages.iter().map(|&p| graph.summary(p)).collect::<Vec<_>>();
     data["goal"] = graph.summary(Debater(course.goal));
-    data["start"] = graph.summary(Debater(course.start));
     data["path"] = json!(path(&run.paths[me]));
+    data["mine"] = json!(run.elapsed(me).map(scores::duration));
+    if run.finish.is_none() && game.arrived(me) {
+        return Ok(data);
+    }
     if let Some(finish) = &run.finish {
         data["won"] = json!(finish.winner == me);
         data["conceded"] = json!(finish.conceded);
         data["score"] = json!(format!("{} – {}", game.wins[me], game.wins[1 - me]));
         data["other_path"] = json!(path(&run.paths[1 - me]));
-        let ms = finish.at_ms - run.start_ms;
-        data["elapsed"] = json!(format!(
-            "{}:{:02}.{:02}",
-            ms / 60000,
-            ms / 1000 % 60,
-            ms / 10 % 100
+        data["opponent_time"] = json!(run.elapsed(1 - me).map(scores::duration));
+        data["elapsed"] = json!(scores::duration(
+            run.elapsed(finish.winner)
+                .unwrap_or(finish.at_ms - run.start_ms)
         ));
+        if let Some(date) = date
+            && !finish.conceded
+        {
+            for mode in [Mode::Time, Mode::Links] {
+                let board =
+                    scores::board(&state.pool, room.host, "daily", mode, "today", date, 1).await?;
+                data[mode.key()] = json!({"rank":board["own"]["rank"],"total":board["total"]});
+            }
+            data["share_result"] = json!(format!(
+                "APDA Link Race · {}\n{} · {} links\n{origin}{LOBBY}",
+                date.format("%b %-d"),
+                scores::duration(finish.at_ms - run.start_ms),
+                game.clicks(0)
+            ));
+        }
         if let Some(shortest) = graph.shortest(course) {
             data["minimum"] = json!(shortest.len() - 1);
             data["optimal"] =
@@ -233,10 +292,12 @@ async fn room_data(
             if !run.paths.contains(&shortest) {
                 data["shortest"] = json!(path(&shortest));
             }
-            data["challenge"] = json!(format!(
-                "{origin}{LOBBY}?from={}&to={}",
-                course.start, course.goal
-            ));
+            if game.solo && date.is_none() {
+                data["challenge"] = json!(format!(
+                    "{origin}{LOBBY}?from={}&to={}",
+                    course.start, course.goal
+                ));
+            }
         }
     } else {
         data["current"] = graph.record(current);

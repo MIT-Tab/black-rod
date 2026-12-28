@@ -73,11 +73,11 @@ fn game_time(now: DateTime<Utc>) -> DateTime<FixedOffset> {
     now.with_timezone(&FixedOffset::west_opt(5 * 3600).unwrap())
 }
 
-fn game_day_at(now: DateTime<Utc>) -> NaiveDate {
+pub(super) fn game_day_at(now: DateTime<Utc>) -> NaiveDate {
     game_time(now).date_naive()
 }
 
-fn week_start(day: NaiveDate) -> NaiveDate {
+pub(super) fn week_start(day: NaiveDate) -> NaiveDate {
     day - Days::new(u64::from(day.weekday().num_days_from_monday()))
 }
 
@@ -687,7 +687,13 @@ pub(crate) async fn incognito(State(state): State<AppState>, request: Request) -
         eprintln!("Grid incognito setting failed: {error}");
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
-    uncached((StatusCode::FOUND, [(header::LOCATION, "/immaculate-grid/")]).into_response())
+    let next = if parts.uri.path() == crate::link_race::LEADERS {
+        // Return to the selected game, date and ranking, even after a toggle.
+        parts.uri.path_and_query().unwrap().as_str()
+    } else {
+        "/immaculate-grid/"
+    };
+    uncached((StatusCode::FOUND, [(header::LOCATION, next)]).into_response())
 }
 
 pub(crate) async fn leaderboard(
