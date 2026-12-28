@@ -53,6 +53,17 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
          DROP TABLE core_immaculategridduelplay;
          DROP TABLE core_immaculategridduelgame;
          DROP TABLE core_immaculategridduelseries;
+         DROP TRIGGER grid_infinite_score_new;
+         DROP TRIGGER grid_infinite_score_changed;
+         DROP TRIGGER grid_daily_score_new;
+         DROP TRIGGER grid_daily_score_changed;
+         DROP INDEX grid_infinite_best;
+         DROP INDEX grid_infinite_personal;
+         DROP INDEX grid_daily_best;
+         ALTER TABLE core_immaculategridinfiniteplay DROP COLUMN score;
+         ALTER TABLE core_immaculategridinfiniteplay DROP COLUMN finished;
+         ALTER TABLE core_immaculategridplay DROP COLUMN score;
+         ALTER TABLE core_immaculategridplay DROP COLUMN finished;
          ALTER TABLE core_immaculategridboard DROP COLUMN score_explanations;
          ALTER TABLE core_tournament DROP COLUMN recovered;
          ALTER TABLE core_tournament DROP COLUMN source_url;
@@ -121,18 +132,30 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
              metadata,score_index,source_status,stage)
          VALUES (1,1,NULL,NULL,NULL,'{}',0,'','outround'),
                 (2,1,27.5,1,'PM','{}',0,'','prelim'),
-                (2,1,28.5,2,'MO','{}',1,'','prelim');",
+                (2,1,28.5,2,'MO','{}',1,'','prelim');
+         INSERT INTO core_user (id,username,password,email,first_name,last_name,date_joined,
+             is_active,is_staff,is_superuser,can_view_private_videos)
+         VALUES (1,'Player','','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE);
+         INSERT INTO core_immaculategridinfiniteplay (share_key,user_id,board,guesses,completed_at)
+         VALUES ('saved',1,'{}','[{\"cell\":0,\"score\":40},{\"cell\":1,\"score\":null}]',CURRENT_TIMESTAMP);",
     )
     .execute(&pool)
     .await
     .unwrap();
     migrate(&pool).await.unwrap();
     assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT score FROM core_immaculategridinfiniteplay")
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        35
+    );
+    assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT MAX(version) FROM black_rod_schema_migrations")
             .fetch_one(&pool)
             .await
             .unwrap(),
-        9
+        10
     );
     let qualification_totals = sqlx::query_as::<_, (String, i64, f64, f64)>(
         "SELECT q.season,CAST(q.qual_type AS BIGINT),CAST(p.points AS DOUBLE PRECISION),

@@ -7,8 +7,7 @@ use chrono::NaiveDate;
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use sqlx::{AnyConnection, AnyPool, Row};
-use tokio_stream::StreamExt;
+use sqlx::{AnyConnection, AnyPool, AssertSqlSafe, Row, any::AnyRow};
 
 use crate::{
     AppState, flash, login,
@@ -315,38 +314,39 @@ async fn save(conn: &mut AnyConnection, play: &Play, user: i64) -> Result<(), cr
     Ok(())
 }
 
+fn consider_games(personal: &mut PersonalBests, rows: &[AnyRow]) -> Result<(), crate::ApiError> {
+    for row in rows {
+        let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
+        personal.consider(
+            row.try_get("completed_at")?,
+            Some(row.try_get("play_id")?),
+            scoring::breakdown(&guesses),
+            &guesses,
+        );
+    }
+    Ok(())
+}
+
 async fn personal_summary(
     pool: &AnyPool,
     viewer: i64,
     data: &mut Value,
 ) -> Result<(), crate::ApiError> {
-    // Only read this player's guesses here. Published boards can be much larger.
-    let mut rows = sqlx::query(
-        "SELECT CAST(id AS BIGINT) AS play_id, share_key, CAST(guesses AS TEXT) AS guesses,
-                CAST(completed_at AS TEXT) AS completed_at
-         FROM core_immaculategridinfiniteplay WHERE user_id=$1",
-    )
-    .bind(viewer)
-    .fetch(pool);
     let mut personal = PersonalBests::new(false);
-    let current = data["board_id"]
-        .as_str()
-        .and_then(|value| value.parse::<u128>().ok())
-        .map(|id| format!("{id:032x}"));
+    consider_games(&mut personal, &best_games(pool, 2, Some(viewer)).await?)?;
     let mut saved_id = None;
-    while let Some(row) = rows.next().await {
-        let row = row?;
-        let play_id = row.try_get("play_id")?;
-        if current.as_deref() == Some(row.try_get::<&str, _>("share_key")?) {
-            saved_id = Some(play_id);
-        }
-        let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
-        personal.consider(
-            row.try_get("completed_at")?,
-            Some(play_id),
-            scoring::breakdown(&guesses),
-            &guesses,
-        );
+    if data["finished"] == true
+        && let Some(board) = data["board_id"]
+            .as_str()
+            .and_then(|value| value.parse::<u128>().ok())
+    {
+        saved_id = sqlx::query_scalar::<_, i64>(
+            "SELECT CAST(id AS BIGINT) FROM core_immaculategridinfiniteplay WHERE share_key=$1 AND user_id=$2",
+        )
+        .bind(format!("{board:032x}"))
+        .bind(viewer)
+        .fetch_optional(pool)
+        .await?;
     }
     let scores = personal.rows()?;
     if let Some(best) = scores.first() {
@@ -371,38 +371,52 @@ pub(super) struct Rankings {
     pub personal: Vec<Value>,
 }
 
-pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Rankings, crate::ApiError> {
-    let mut rows = sqlx::query(
+/// The best finished games overall or for one player, with every game that ties the last.
+async fn best_games(
+    pool: &AnyPool,
+    count: usize,
+    player: Option<i64>,
+) -> Result<Vec<AnyRow>, sqlx::Error> {
+    let games = if player.is_some() {
+        "FROM core_immaculategridinfiniteplay p WHERE p.finished AND p.user_id = $1"
+    } else {
+        "FROM core_immaculategridinfiniteplay p WHERE p.finished"
+    };
+    let last = count - 1;
+    let sql = format!(
         "SELECT CAST(p.user_id AS BIGINT) AS id, p.share_key, CAST(p.id AS BIGINT) AS play_id,
         CAST(p.guesses AS TEXT) AS guesses, CAST(p.completed_at AS TEXT) AS completed_at,
         u.username, u.first_name, u.last_name, u.grid_incognito_key
-        FROM core_immaculategridinfiniteplay p JOIN core_user u ON u.id = p.user_id",
-    )
-    .fetch(pool);
+        FROM (SELECT p.* {games} AND p.score >= COALESCE(
+            (SELECT p.score {games} ORDER BY p.score DESC LIMIT 1 OFFSET {last}),
+            (SELECT MIN(p.score) {games}))) p
+        JOIN core_user u ON u.id = p.user_id ORDER BY p.id"
+    );
+    let mut query = sqlx::query(AssertSqlSafe(sql));
+    if let Some(player) = player {
+        query = query.bind(player);
+    }
+    query.fetch_all(pool).await
+}
+
+pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Rankings, crate::ApiError> {
     let mut leaders = Vec::new();
-    let mut personal = PersonalBests::new(true);
-    while let Some(row) = rows.next().await {
-        let row = row?;
+    for row in best_games(pool, 10, None).await? {
         let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
-        let score = scoring::breakdown(&guesses);
-        if !score.finished {
-            continue;
-        }
         let id = row.try_get("id")?;
         let completed: &str = row.try_get("completed_at")?;
-        if id == viewer {
-            personal.consider(completed, Some(row.try_get("play_id")?), score, &guesses);
-        }
-        let name = super::player_name(&row, id)?;
-        let mut entry = serde_json::to_value(score).map_err(|_| crate::ApiError::Serialization)?;
+        let mut entry = serde_json::to_value(scoring::breakdown(&guesses))
+            .map_err(|_| crate::ApiError::Serialization)?;
         entry["id"] = json!(id);
-        entry["name"] = json!(name);
+        entry["name"] = json!(super::player_name(&row, id)?);
         entry["share_key"] = json!(row.try_get::<&str, _>("share_key")?);
         entry["day"] = json!(completed.get(..10));
         leaders.push(entry);
-        super::rank(&mut leaders, viewer);
-        leaders.truncate(10);
     }
+    super::rank(&mut leaders, viewer);
+    leaders.truncate(10);
+    let mut personal = PersonalBests::new(true);
+    consider_games(&mut personal, &best_games(pool, 10, Some(viewer)).await?)?;
     Ok(Rankings {
         leaders,
         personal: personal.rows()?,
