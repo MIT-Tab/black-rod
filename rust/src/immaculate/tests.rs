@@ -791,7 +791,7 @@ async fn career_scores_span_daily_history_and_exclude_incognito_and_replacements
         "INSERT INTO core_user VALUES (1, 'One', '', '', NULL), (2, 'Two', '', '', NULL), (3, 'Hidden', '', '', 'secret')",
         "CREATE TABLE core_immaculategridboard (id BIGINT, date TEXT, replaced_at TEXT)",
         "INSERT INTO core_immaculategridboard VALUES (1, '2026-10-01', NULL), (2, '2026-11-18', NULL), (3, '2026-11-19', NULL), (4, '2026-11-17', 'replaced')",
-        "CREATE TABLE core_immaculategridplay (board_id BIGINT, user_id BIGINT, guesses TEXT)",
+        "CREATE TABLE core_immaculategridplay (board_id BIGINT, user_id BIGINT, guesses TEXT, score BIGINT, finished BOOLEAN)",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
     }
@@ -804,10 +804,11 @@ async fn career_scores_span_daily_history_and_exclude_incognito_and_replacements
         (4, 2, 900),
     ] {
         let guesses = json!([{"cell":0,"person":"d1","name":"Answer","score":score}]).to_string();
-        sqlx::query("INSERT INTO core_immaculategridplay VALUES ($1,$2,$3)")
+        sqlx::query("INSERT INTO core_immaculategridplay VALUES ($1,$2,$3,$4,FALSE)")
             .bind(board)
             .bind(user)
             .bind(guesses)
+            .bind(score)
             .execute(&pool)
             .await
             .unwrap();
