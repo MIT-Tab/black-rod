@@ -491,6 +491,78 @@ async fn chrome_personal_grid_taps_open_the_board_under_the_pointer() {
 }
 
 #[tokio::test]
+async fn chrome_link_race_moves_once_per_tap_and_returns_to_the_same_link() {
+    if std::env::var("BLACK_ROD_BROWSER_TESTS").as_deref() != Ok("1") {
+        return;
+    }
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let course = super::link_race::practice_url(&pool).await;
+    let state = support::state(pool)
+        .with_webpack_stats(&support::root().join("webpack-stats.json"))
+        .unwrap();
+    let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let server =
+        tokio::spawn(async { axum::serve(listener, black_rod::app(state)).await.unwrap() });
+    let driver = Driver::start(true).await;
+    driver.login(&base).await;
+    driver.visit(&format!("{base}{course}")).await;
+    driver
+        .evaluate(
+            "document.querySelector('button[value=solo]').click()",
+            json!([]),
+        )
+        .await;
+    let result = driver.evaluate(
+        r#"return (async () => {
+            const find = selector => document.querySelector(selector);
+            async function waitFor(predicate) {
+                for (let n = 0; n < 150; n++) {
+                    if (predicate()) return;
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                }
+                throw Error('Link Race did not reach ' + predicate);
+            }
+            await waitFor(() => find('[data-board]') && find('main').style.getPropertyValue('--target-height'));
+            await document.fonts.ready;
+            const link = [...document.querySelectorAll('.race-links button')]
+                .find(button => button.textContent.includes('Joint Open'));
+            const fetchRoom = window.fetch;
+            let posts = 0;
+            window.fetch = (url, options) => {
+                if (options?.method === 'POST') posts++;
+                return fetchRoom(url, options);
+            };
+            link.click();
+            link.click();
+            await waitFor(() => find('.race-back'));
+            const route = find('.race-history summary');
+            const before = route.getBoundingClientRect();
+            route.click();
+            const after = route.getBoundingClientRect();
+            const steps = document.querySelectorAll('.race-trail li').length;
+            find('.race-back').click();
+            await waitFor(() => find('[name=clicks]').value === '2');
+            return {
+                posts, steps,
+                stable: before.x === after.x && before.y === after.y,
+                focused: document.activeElement.value === link.value,
+                count: find('.race-time').textContent.includes('2 clicks'),
+            };
+        })();"#,
+        json!([]),
+    ).await;
+    assert_eq!(
+        result,
+        json!({
+            "posts": 2, "steps": 2, "stable": true, "focused": true, "count": true,
+        })
+    );
+    server.abort();
+}
+
+#[tokio::test]
 async fn chrome_replay_scrubs_the_timeline_and_changes_standings_tabs() {
     if std::env::var("BLACK_ROD_BROWSER_TESTS").as_deref() != Ok("1") {
         return;

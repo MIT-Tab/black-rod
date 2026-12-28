@@ -101,6 +101,8 @@ pub(super) async fn daily(app: &Router, pool: &AnyPool, pair: &Pair, a: &Browser
     assert_eq!(submit(app, a, LOBBY, DAILY).await, first);
     let review = a.get(app, &first).await.2;
     assert!(review.contains("#1 of 2 by time") && review.contains("#2 on Fewest links"));
+    assert!(has_selector(&review, ".race-finish a[href*='?day=']"));
+    assert!(has_selector(&review, ".race-result a[href*='mode=links']"));
     let share = Html::parse_document(&review)
         .select(&Selector::parse("[data-result]").unwrap())
         .next()
@@ -120,7 +122,16 @@ pub(super) async fn daily(app: &Router, pool: &AnyPool, pair: &Pair, a: &Browser
     assert!(rows(&by_links)[0].starts_with("1 LinkObserver (you) 3 2:"));
     assert!(!time.contains(first.trim_start_matches(LOBBY).trim_end_matches('/')));
     assert!(has_selector(&time, &format!(".race-me a[href='{second}']")));
-    assert!(b.get(app, LOBBY).await.2.contains("1-day streak"));
+    let lobby = b.get(app, LOBBY).await.2;
+    assert!(lobby.contains("1-day streak"));
+    assert!(has_selector(
+        &lobby,
+        &format!(".race-daily a[href='{second}']")
+    ));
+    assert!(!has_selector(
+        &lobby,
+        &format!(".race-recent a[href='{second}']")
+    ));
     assert!(rows(&a.get(app, &format!("{BOARD}?category=infinite")).await.2).is_empty());
     assert_eq!(
         sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_linkraceresult")
@@ -225,9 +236,17 @@ async fn fewer_links_can_beat_an_earlier_finish_but_ties_go_to_the_first_finishe
         assert_eq!(active["other_finished"], true);
         let waiting = host.get(&app, &room).await.2;
         assert!(!waiting.contains("Shortest") && !has_selector(&waiting, "[data-board]"));
+        assert!(!has_selector(
+            &waiting,
+            ".race-review, .race-trail a, .race-scores"
+        ));
         let playing = guest.get(&app, &room).await.2;
         assert!(has_selector(&playing, ".race-time span[data-clock]"));
         assert!(!playing.contains("Early’s route") && !playing.contains("Shortest"));
+        assert!(!has_selector(
+            &playing,
+            ".race-review, .race-trail a, .race-scores"
+        ));
         let clicks = locked["clicks"].to_string();
         submit(
             &app,
@@ -245,8 +264,31 @@ async fn fewer_links_can_beat_an_earlier_finish_but_ties_go_to_the_first_finishe
         } else {
             (&host, &guest)
         };
-        assert!(winner.get(&app, &room).await.2.contains("You won!"));
-        assert!(!loser.get(&app, &room).await.2.contains("You won!"));
+        let victory = winner.get(&app, &room).await.2;
+        let defeat = loser.get(&app, &room).await.2;
+        assert!(victory.contains("You won!"));
+        assert!(!defeat.contains("You won!"));
+        assert!(has_selector(
+            &victory,
+            ".race-scores tbody tr:first-child.race-winner"
+        ));
+        assert!(has_selector(
+            &defeat,
+            ".race-scores tbody tr:last-child.race-winner"
+        ));
+        for result in [&victory, &defeat] {
+            let doc = Html::parse_document(result);
+            let winner = doc
+                .select(&Selector::parse(".race-winner td").unwrap())
+                .next()
+                .unwrap();
+            assert_eq!(winner.inner_html(), "3", "links decide this race");
+            assert!(has_selector(
+                result,
+                ".race-review section:nth-child(2) .race-arrival a"
+            ));
+            assert_eq!(result.contains("Tied on links"), !detour);
+        }
         let winners = winner.get(&app, &board).await.2;
         assert!(has_selector(
             &winners,

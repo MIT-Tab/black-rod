@@ -5,7 +5,7 @@
         <a href="/games/link-race/"{% if section == "daily" %} aria-current="page"{% endif %}>Daily</a>
         <a href="/games/link-race/infinite/"{% if section == "infinite" %} aria-current="page"{% endif %}>Infinite</a>
         <a href="/games/link-race/1v1/"{% if section == "1v1" %} aria-current="page"{% endif %}>1v1</a>
-        <a href="/games/link-race/leaderboard/{% if section == '1v1' or section == 'infinite' %}?category={{ section }}&amp;mode={{ mode }}{% endif %}"{% if section == "leaders" %} aria-current="page"{% endif %}>Leaderboards</a>
+        <a data-leaders href="/games/link-race/leaderboard/{% if section == '1v1' or section == 'infinite' %}?category={{ section }}&amp;mode={{ mode }}{% endif %}"{% if section == "leaders" %} aria-current="page"{% endif %}>Leaderboards</a>
     </nav>
 </header>
 {% for message in messages %}<p class="alert alert-warning" role="alert">{{ message }}</p>{% endfor %}

@@ -2,19 +2,22 @@
 {% block extra_head %}{% render_bundle 'link-race' %}{% endblock %}
 {% block title %}APDA Link Race · Games{% endblock %}
 {% block content %}
-    <main class="link-race race-lobby">
+    <main class="link-race race-lobby" data-link-race>
         {% include "link_race/nav.html" %}
         {% if category == "daily" %}
             <section class="race-course race-daily">
                 <div class="race-row">
-                    <h2>Daily race</h2>
-                    <span>{{ date }}</span>
+                    <time datetime="{{ day }}">{{ date }}</time>
+                    {% if streak %}<span>{{ streak }}-day streak</span>{% endif %}
                 </div>
                 {% if attempt %}
-                    <h3>{{ attempt.start.name }} → {{ attempt.goal.name }}</h3>
+                    <h2>{{ attempt.start.name }} <span>→&nbsp;{{ attempt.goal.name }}</span></h2>
                     {% if attempt.elapsed %}
-                        <div class="race-finish"><strong>{{ attempt.elapsed }}</strong> · {{ attempt.links }} links</div>
-                        <p>{% if board.own %}#{{ board.own.rank }} of {{ board.total }} by time{% endif %}{% if streak %} · {{ streak }}-day streak{% endif %}</p>
+                        <div class="race-finish">
+                            <strong>{{ attempt.elapsed }}</strong>
+                            {% if board.own %}<a href="/games/link-race/leaderboard/">#{{ board.own.rank }} of {{ board.total }} by time</a>{% endif %}
+                        </div>
+                        <p><a href="/games/link-race/leaderboard/?mode=links">{{ attempt.links }} links</a></p>
                     {% elif attempt.done %}
                         <p>You gave up on today’s pair. A new race opens at midnight EST.</p>
                     {% else %}
@@ -25,15 +28,29 @@
                         {% if attempt.done %}<a href="/games/link-race/infinite/">Play Infinite →</a>{% endif %}
                     </div>
                 {% elif available %}
-                    <h3>Race the clock</h3>
-                    <p>Get from one debater to another through partners, teams, schools and tournaments. Everyone gets the same pair and one attempt.</p>
+                    <div class="race-intro">
+                        <h2>Race the clock</h2>
+                        <svg class="race-course-map" aria-hidden="true" viewBox="0 0 232 142" fill="none" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M17 113H59a19 19 0 0 0 0-38H43a23 23 0 0 1 0-46h64a22 22 0 0 1 22 22v38a23 23 0 0 0 46 0V66"
+                                  stroke="currentColor" stroke-width="5"/>
+                            <g stroke="currentColor" stroke-width="5" fill="var(--race-navy)">
+                                <circle cx="17" cy="113" r="10"/>
+                                <circle cx="78" cy="29" r="7"/>
+                                <circle cx="129" cy="77" r="7"/>
+                            </g>
+                            <path d="M175 66V12" stroke="white" stroke-width="5"/>
+                            <path d="M175 12h11v11h-11zm22 0h11v11h-11zm-11 11h11v11h-11zm22 0h11v11h-11zm-33 11h11v11h-11zm22 0h11v11h-11z" fill="white"/>
+                        </svg>
+                        <p>Get from one debater to another by following links through partners, schools, teams and tournaments.</p>
+                    </div>
                     <form method="post" action="/games/link-race/" class="race-actions">
                         {% csrf_token %}
                         <input type="hidden" name="day" value="{{ day }}">
                         <button class="btn btn-primary" name="action" value="daily">Start Daily</button>
-                        <span>{% if streak %}{{ streak }}-day streak · {% endif %}The pair appears when you start.</span>
+                        <span>Same pair for everyone. One attempt.</span>
                     </form>
                 {% else %}
+                    <h2>Daily race</h2>
                     <p role="status">There aren’t enough connected results for a race yet.</p>
                 {% endif %}
             </section>
@@ -42,7 +59,7 @@
                     <h2>Today’s fastest times</h2>
                     <a href="/games/link-race/leaderboard/">Full leaderboard →</a>
                 </div>
-                <p>Time decides your Daily rank. Your run also counts on the <a href="/games/link-race/leaderboard/?mode=links">fewest links leaderboard</a>.</p>
+                <p>Time decides your Daily rank. The same run counts on <a href="/games/link-race/leaderboard/?mode=links">Fewest links</a>.</p>
                 {% include "link_race/table.html" %}
             </section>
         {% elif preview %}
@@ -73,19 +90,28 @@
         {% else %}
             <section class="race-course race-setup">
                 <h2>{% if category == "1v1" %}Race a friend{% else %}Infinite races{% endif %}</h2>
-                <p>{% if category == "1v1" %}Invite a friend to the same pair. The countdown starts when you’re both ready.{% else %}Play as often as you like. Follow links through APDA results to reach the target.{% endif %}</p>
+                <p>{% if category == "1v1" %}Send an invite. The countdown starts when you’re both ready.{% else %}A new pair of debaters every race. Choose how to rank your run.{% endif %}</p>
                 {% if available %}
                 <form method="post" action="/games/link-race/">
                     {% csrf_token %}
                     <fieldset class="race-choices">
-                        <legend>Choose a mode</legend>
+                        <legend class="sr-only">Choose a mode</legend>
                         <label>
                             <input type="radio" name="mode" value="time"{% if mode == 'time' %} checked{% endif %}>
-                            <span><strong>Fastest time</strong>{% if category == "1v1" %}First to the target wins.{% else %}Beat your best time.{% endif %}</span>
+                            <svg aria-hidden="true" viewBox="0 0 32 32">
+                                <circle cx="16" cy="18" r="11"/>
+                                <path d="M13 3h6m-3 0v4m8 3 2-2m-3-2 5 4M16 18l4-5"/>
+                            </svg>
+                            <span><strong>Fastest time</strong>{% if category == "1v1" %}First to the target wins.{% else %}Reach the target as fast as you can.{% endif %}</span>
                         </label>
                         <label>
                             <input type="radio" name="mode" value="links"{% if mode == 'links' %} checked{% endif %}>
-                            <span><strong>Fewest links</strong>{% if category == "1v1" %}Both finish. The shorter route wins.{% else %}Backtracking costs a link.{% endif %} Time breaks ties.</span>
+                            <svg aria-hidden="true" viewBox="0 0 32 32">
+                                <circle cx="7" cy="25" r="3.5"/>
+                                <circle cx="25" cy="7" r="3.5"/>
+                                <path d="M10.5 25h11a4.5 4.5 0 0 0 0-9h-11a4.5 4.5 0 0 1 0-9h11"/>
+                            </svg>
+                            <span><strong>Fewest links</strong>{% if category == "1v1" %}Both finish. The shorter route wins.{% else %}Every link counts, including Back.{% endif %} Time breaks ties.</span>
                         </label>
                     </fieldset>
                     <div class="race-actions">
@@ -109,7 +135,7 @@
                     <a href="/games/link-race/{{ race.code }}/" class="race-row">
                         <span>
                             <strong>{% if race.daily %}Daily · {{ race.daily }}{% elif race.opponent %}vs. {{ race.opponent }} · {{ race.mode }}{% elif not race.solo %}Invite a friend · {{ race.mode }}{% elif race.ranked %}Infinite · {{ race.mode }}{% else %}Practice{% endif %}</strong>
-                            {% if race.start %}<span>{{ race.start.name }} → {{ race.goal.name }}</span>{% endif %}
+                            {% if race.start %}<span>{{ race.start.name }} →&nbsp;{{ race.goal.name }}</span>{% endif %}
                         </span>
                         <span>{% if race.result %}{{ race.result }}{% elif race.start %}Resume{% elif race.opponent %}Open room{% else %}Get link{% endif %} →</span>
                     </a>

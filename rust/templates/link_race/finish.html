@@ -1,0 +1,107 @@
+{% macro standing(player, count, time, winner) %}
+    <tr{% if winner %} class="race-winner"{% endif %}>
+        <th scope="row">{{ player }}</th>
+        {% if mode == "links" %}<td>{{ count }}</td>{% endif %}
+        <td>{{ time or "Unfinished" }}</td>
+        {% if mode == "time" %}<td>{{ count }}</td>{% endif %}
+    </tr>
+{% endmacro %}
+<div class="race-scoreboard{% if won and not conceded %} race-complete{% endif %}">
+    <div class="race-verdict">
+        <h1 tabindex="-1">{% if solo %}{% if won %}You found {{ goal.name }}{% else %}You gave up{% endif %}{% elif won %}You won!{% else %}{{ opponent }} won{% endif %}</h1>
+        {% if not solo %}<span>Series {{ score }}</span>{% endif %}
+    </div>
+    {% if daily and won %}
+        <div class="race-finish">
+            <strong>{{ elapsed }}</strong>
+            <a href="/games/link-race/leaderboard/?day={{ daily }}">#{{ time.rank }} of {{ time.total }} by time</a>
+        </div>
+        <p class="race-result">{{ clicks(live.clicks) }} · <a href="/games/link-race/leaderboard/?mode=links&amp;day={{ daily }}">#{{ links.rank }} on Fewest links</a></p>
+    {% elif solo %}
+        {% if won %}
+            <div class="race-finish">
+                {% if mode == "links" %}<strong>{{ clicks(live.clicks) }}</strong> {{ elapsed }}
+                {% else %}<strong>{{ elapsed }}</strong> {{ clicks(live.clicks) }}{% endif %}
+            </div>
+        {% else %}
+            <p>The target was {{ goal.name }}. {% if daily %}A new Daily opens at midnight EST.{% elif ranked %}This run won’t count on the leaderboard.{% endif %}</p>
+        {% endif %}
+    {% else %}
+        <p>
+            {% if conceded %}{% if won %}{{ opponent }} conceded.{% else %}You conceded.{% endif %}
+            {% elif mode == "links" and live.clicks == live.other_clicks %}
+                Tied on links. The faster finish won.
+            {% else %}
+                {% if won %}You{% else %}Your opponent{% endif %} reached {{ goal.name }}
+                {% if mode == "links" %}in fewer links.{% else %}first.{% endif %}
+            {% endif %}
+        </p>
+        <table class="race-scores">
+            <caption class="sr-only">Round {{ live.round }} · {{ mode_label }}</caption>
+            <thead>
+                <tr>
+                    <th scope="col">Player</th>
+                    {% if mode == "links" %}<th scope="col">Links</th><th scope="col">Time</th>
+                    {% else %}<th scope="col">Time</th><th scope="col">Links</th>{% endif %}
+                </tr>
+            </thead>
+            <tbody>
+                {{ standing("You", live.clicks, mine, won) }}
+                {{ standing(opponent, live.other_clicks, opponent_time, not won) }}
+            </tbody>
+        </table>
+    {% endif %}
+    {% if optimal %}
+        <p class="race-optimal">
+            {% if not solo and mine and opponent_time and live.clicks == live.other_clicks %}You both used the fewest possible links
+            {% elif won %}Shortest possible route
+            {% else %}Shortest possible route · {{ clicks(minimum) }}{% endif %}
+        </p>
+    {% endif %}
+</div>
+{% if daily %}
+    <div class="race-actions">
+        {% if won %}
+            <button type="button" class="btn btn-primary" data-copy data-result="{{ share_result }}">Copy result</button>
+            <button type="button" class="btn btn-outline-primary" data-share hidden>Share</button>
+        {% endif %}
+        <a href="/games/link-race/infinite/">Play Infinite →</a>
+    </div>
+{% else %}
+    <div class="race-next">
+        {% if archived %}
+            <a href="{{ url }}">Back to current room →</a>
+        {% elif solo %}
+            <form method="post" action="/games/link-race/" class="race-actions">
+                {% csrf_token %}
+                <input type="hidden" name="mode" value="{{ mode }}">
+                <button class="btn btn-primary" name="action" value="random">{% if ranked %}New race{% else %}Start ranked race{% endif %}</button>
+                {% if challenge %}
+                    <button type="button" class="btn btn-outline-primary" data-copy data-challenge="{{ challenge }}">Copy challenge</button>
+                {% endif %}
+            </form>
+        {% else %}
+            {{ ready() }}
+        {% endif %}
+        {% if ranked %}<a href="/games/link-race/leaderboard/?category={{ category }}&amp;mode={{ mode }}" aria-label="{{ mode_label }} leaderboard">Leaderboard →</a>{% endif %}
+    </div>
+{% endif %}
+{% if solo %}<p role="status" data-copied></p>{% endif %}
+<div class="race-review">
+    <section>
+        <h2>Your route{% if solo %} · {{ clicks(live.clicks) }}{% endif %}</h2>
+        {{ trail(path, true) }}
+    </section>
+    {% if not solo %}
+        <section>
+            <h2>{{ opponent }}’s route</h2>
+            {{ trail(other_path, true) }}
+        </section>
+    {% endif %}
+    {% if shortest %}
+        <section>
+            <h2>{% if optimal %}Another shortest route{% else %}Shortest route{% endif %} · {{ clicks(minimum) }}</h2>
+            {{ trail(shortest, true) }}
+        </section>
+    {% endif %}
+</div>
