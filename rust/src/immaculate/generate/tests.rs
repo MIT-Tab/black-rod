@@ -51,21 +51,158 @@ fn catalog(keys: [&str; 6], overlap: usize, recent: usize, scores: [f64; 2]) -> 
             catalog.plain(key.into(), key.into(), None, &id, []);
         }
     }
+    // Enough people fit only one clue that no two clues are near duplicates.
     for (index, key) in keys.into_iter().enumerate() {
-        let id = format!("d{}", index + 1000);
-        catalog.recent.insert(id.clone());
-        catalog
-            .rarity
-            .insert(id.clone(), CareerRarity::with_base(10.0));
-        catalog.plain(key.into(), key.into(), None, &id, []);
+        for extra in 0..=overlap / 4 {
+            let id = format!("d{}", (index + 10) * 100 + extra);
+            catalog.recent.insert(id.clone());
+            catalog
+                .rarity
+                .insert(id.clone(), CareerRarity::with_base(10.0));
+            catalog.plain(key.into(), key.into(), None, &id, []);
+        }
     }
     catalog
+}
+
+/// Whether six clues that all fit each other can make a board. It would use every one of them.
+fn fits(keys: [&str; 6], change: impl FnOnce(&mut Catalog)) -> bool {
+    let mut catalog = catalog(keys, 16, 16, [35., 30.]);
+    change(&mut catalog);
+    build("2026-12-28".parse().unwrap(), catalog, &[], Some(1)).is_some()
+}
+
+#[test]
+fn a_board_has_one_clue_from_each_group() {
+    let with = |first, second| {
+        let keys = [
+            first,
+            second,
+            "event:Nationals:8",
+            "host:1:8",
+            "partner:d1",
+            "school:9",
+        ];
+        fits(keys, |_| ())
+    };
+    // Each neighbor shares a group: years, then top speaker, novice results and so on.
+    for (first, second) in [
+        ("first:2020", "latest:2023"),
+        ("latest:2023", "affiliated:2022"),
+        ("affiliated:2022", TOURNAMENT_WIN),
+        (TOURNAMENT_WIN, "top_speaker_team_round:8"),
+        ("top_speaker_team_round:16", WON_FINAL),
+        (WON_FINAL, RECENT_TOP_SPEAKER),
+        (RECENT_TOP_SPEAKER, "top_speaks:3"),
+        ("top_speaks:3", "both_divisions"),
+        ("first:2020", TOP_FIVE_NOVICE_SPEAKER),
+        (TOP_FIVE_NOVICE_SPEAKER, "novice_breaks:5"),
+        ("novice_breaks:5", "novice_awards:6"),
+        ("novice_awards:6", "event:Novice"),
+        ("SOTY:10", "oty_awards:SOTY or TOTY:10:3"),
+        ("partner_count:10", "partnered_schools:4"),
+        ("attendance_year:10", "attendance_career:30"),
+        ("winning_seasons:3", "speaks_seasons:4"),
+        ("qualified:3", "qual_points:60"),
+        ("first_initial:A", "last_initial:B"),
+    ] {
+        assert!(!with(first, second), "{first} and {second}");
+        assert!(with(first, "hybrid"), "{first}");
+        assert!(with("hybrid", second), "{second}");
+    }
+    // This one covers every year, unlike the clues about the other rounds.
+    assert!(with("first:2020", TOP_SPEAKER_TEAM_FINALS));
+    assert!(with("wins:3", "lost_finals:3"));
+}
+
+/// The limits name clues by hand. A renamed clue would quietly lose its limit.
+#[tokio::test]
+async fn board_limits_name_clues_that_exist() {
+    let (_fixture, pool) = super::super::tests::archived_grid_database().await;
+    let mut conn = pool.acquire().await.unwrap();
+    let day = "2026-04-25".parse().unwrap();
+    let catalog = super::super::catalog::load(&mut conn, day, &[])
+        .await
+        .unwrap();
+    for name in ONE_PER_BOARD.iter().copied().flatten().chain(BROAD) {
+        assert!(
+            catalog.clues.values().any(|clue| named(clue, name)),
+            "{name}"
+        );
+    }
+}
+
+#[test]
+fn a_board_says_won_once() {
+    let keys = [
+        "wins:3",
+        "event:Nationals:1",
+        "SOTY:10",
+        "host:1:8",
+        "partner:d1",
+        "school:9",
+    ];
+    let relabel = |labels: &'static [(&str, &str)]| {
+        move |catalog: &mut Catalog| {
+            for (key, label) in labels {
+                catalog.clues.get_mut(*key).unwrap().display.label = (*label).into();
+            }
+        }
+    };
+    assert!(fits(keys, relabel(&[("wins:3", "Won 3+ tournaments")])));
+    assert!(!fits(
+        keys,
+        relabel(&[
+            ("wins:3", "Won 3+ tournaments"),
+            ("event:Nationals:1", "Won Nationals"),
+        ])
+    ));
+}
+
+#[test]
+fn hosts_fill_at_most_half_a_board() {
+    let keys = [
+        "host:1:8",
+        "host:2:4",
+        "host:3:2",
+        "speaker:4:10",
+        "SOTY:10",
+        "partner:d1",
+    ];
+    assert!(fits(keys, |_| ()));
+    // A speaker award at a host's tournament counts as a host clue.
+    assert!(!fits(keys, |catalog| {
+        catalog.clues.get_mut("speaker:4:10").unwrap().topic = "host:4".into();
+    }));
+}
+
+#[test]
+fn a_square_needs_two_clues_that_do_not_go_together_almost_every_time() {
+    // Twenty people fit each clue. This many of them fit all six.
+    let crossing = |shared: usize| {
+        fits(CLUES, |catalog| {
+            for (index, key) in CLUES.into_iter().enumerate() {
+                let people = &mut catalog.clues.get_mut(key).unwrap().people;
+                people.retain(|person| person.len() == 3);
+                assert_eq!(people.len(), 16);
+                people.extend((0..4).map(|extra| {
+                    if extra < shared - 16 {
+                        format!("d{}", 1000 + extra)
+                    } else {
+                        format!("d{}", (index + 10) * 100 + extra)
+                    }
+                }));
+            }
+        })
+    };
+    assert!(crossing(16), "80% is still two clues");
+    assert!(!crossing(17));
 }
 
 #[test]
 fn broad_all_time_clues_can_exceed_the_category_cap_but_not_the_square_cap() {
     let date = NaiveDate::from_ymd_opt(2026, 11, 18).unwrap();
-    for key in [TOP_SPEAKER_TEAM_FINALS, "speaker:Pro-Am:5"] {
+    for &key in BROAD {
         let mut keys = CLUES;
         keys[0] = key;
         let mut broad = catalog(keys, 15, 10, [20., 15.]);
@@ -217,30 +354,30 @@ fn board_allows_two_partnerships_and_a_repeated_type() {
 fn shared_topics_block_a_whole_board_even_if_the_clues_would_be_on_the_same_axis() {
     let date = "2026-12-25".parse().unwrap();
     let mut keys = CLUES;
-    keys[0] = "qualified:3";
-    keys[1] = "qualified_consecutive:3";
+    keys[1] = "speaker:1:10";
     // All six are individually viable, so failing to find a board requires the shared topic.
     for seed in [None, Some(1)] {
         let make = || catalog(keys, 15, 15, [35., 30.]);
         assert!(build(date, make(), &[], seed).is_some());
         let mut gated = make();
         for key in &keys[..2] {
-            gated.clues.get_mut(*key).unwrap().topic = "qualified".into();
+            gated.clues.get_mut(*key).unwrap().topic = "host:1".into();
         }
         assert!(build(date, gated, &[], seed).is_none());
     }
 }
 
 #[test]
-fn partner_intersections_need_five_answers_and_three_recent_debaters() {
+fn scarce_intersections_need_five_answers_and_three_recent_debaters() {
     let day = "2026-11-18".parse().unwrap();
-    let fixture = |size: usize, recent: bool| {
-        let mut catalog = catalog(CLUES, 15, 11, [30., 25.]);
-        let partner_people = ["d10", "d11", "d12", "d23", "d24"];
-        catalog.clues.get_mut("partner:d1").unwrap().people = partner_people[..size]
-            .iter()
-            .map(|person| (*person).to_owned())
-            .collect();
+    let mut keys = CLUES;
+    keys[0] = WON_FINAL;
+    let fixture = |scarce: &str, size: usize, recent: bool| {
+        let mut catalog = catalog(keys, 15, 11, [30., 25.]);
+        let people = &mut catalog.clues.get_mut(scarce).unwrap().people;
+        people.retain(|person| person.len() > 3);
+        let shared = ["d10", "d11", "d12", "d23", "d24"];
+        people.extend(shared[..size].iter().map(|person| (*person).to_owned()));
         catalog
             .rarity
             .insert("d23".into(), CareerRarity::with_base(20.0));
@@ -252,12 +389,14 @@ fn partner_intersections_need_five_answers_and_three_recent_debaters() {
         }
         catalog
     };
-    let board = build(day, fixture(5, true), &[], None).unwrap();
-    let mut sizes: Vec<_> = board.answers.iter().map(HashMap::len).collect();
-    sizes.sort_unstable();
-    assert_eq!(sizes, [5, 5, 5, 15, 15, 15, 15, 15, 15]);
-    assert!(build(day, fixture(4, true), &[], None).is_none());
-    assert!(build(day, fixture(5, false), &[], None).is_none());
+    for scarce in ["partner:d1", WON_FINAL] {
+        let board = build(day, fixture(scarce, 5, true), &[], None).unwrap();
+        let mut sizes: Vec<_> = board.answers.iter().map(HashMap::len).collect();
+        sizes.sort_unstable();
+        assert_eq!(sizes, [5, 5, 5, 15, 15, 15, 15, 15, 15]);
+        assert!(build(day, fixture(scarce, 4, true), &[], None).is_none());
+        assert!(build(day, fixture(scarce, 5, false), &[], None).is_none());
+    }
 }
 
 #[test]
