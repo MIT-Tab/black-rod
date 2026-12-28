@@ -117,9 +117,13 @@
   }
 }
 
-.immaculate-open {
+.immaculate-open,
+.duel-live-square {
   color: var(--grid-blue);
   background: #f8faff;
+}
+
+.immaculate-open {
   font-size: 1.65rem;
   font-weight: 400;
 
@@ -766,6 +770,11 @@
   }
 }
 
+.duel-heading {
+  overflow-wrap: anywhere;
+}
+
+
 .duel-scores {
   overflow-wrap: anywhere;
   font-variant-numeric: tabular-nums;
@@ -810,8 +819,7 @@
   }
 }
 
-// Keep the opponent's three scores aligned with the same three clues. The
-// row has space for both a correct pick and the cost of earlier misses.
+// Both 1v1 grids use the same clue widths and square sizes.
 .duel-board {
   --duel-loss: #9c2736;
 
@@ -852,48 +860,18 @@
     }
   }
 
-  .duel-opponent-row {
-    th,
-    td {
-      padding: 0.35rem 0.2rem;
-      border-radius: 0.35rem;
-      background: var(--duel-selected);
-      font-size: 0.82rem;
-      line-height: 1.2;
-      vertical-align: middle;
-      text-align: center;
-      overflow-wrap: anywhere;
-    }
+  .duel-live-square.duel-scored {
+    background: var(--duel-selected);
+    border-color: var(--grid-blue);
+  }
 
-    th {
-      font-weight: 600;
-      color: var(--grid-blue);
-    }
+  [data-duel-square] button:is(:hover, :focus-visible) {
+    outline: 2px solid var(--grid-blue);
+  }
 
-    td:has(button) {
-      padding: 0;
-    }
-
-    button {
-      border: 0;
-      border-radius: inherit;
-      padding: 0.45rem 0.2rem;
-      min-height: 44px;
-      width: 100%;
-      background: transparent;
-      color: var(--grid-ink);
-      font-weight: 600;
-      line-height: inherit;
-
-      &:is(:hover, :focus-visible) {
-        outline: 2px solid var(--grid-blue);
-      }
-    }
-
-    [data-duel-pick]:not(:empty) {
-      display: block;
-      margin-bottom: 0.2rem;
-    }
+  [data-duel-pick]:empty,
+  [data-duel-points]:empty {
+    display: none;
   }
 }
 
@@ -905,17 +883,21 @@
   display: flex;
   flex-wrap: wrap;
   justify-content: center;
-  column-gap: 0.4rem;
-  color: var(--grid-blue);
+  column-gap: 0.45rem;
+  font-size: 0.95rem;
   font-weight: 600;
   font-variant-numeric: tabular-nums;
 
-  [data-duel-points]:empty {
-    display: none;
+  .duel-live-square & {
+    font-size: clamp(1rem, 3.5vw, 1.2rem);
   }
 
   [data-duel-penalty] {
     color: var(--duel-loss);
+  }
+
+  .immaculate-rarity-galaxy & [data-duel-penalty] {
+    color: #ffc3c6;
   }
 }
 

@@ -311,6 +311,8 @@ function initAnswerReview(grid, missNames) {
     .querySelector("[data-close-answers]")
     .addEventListener("click", () => modal.close());
   modal.addEventListener("close", () => {
+    // A different square may already be open when the previous close event fires.
+    if (modal.open) return;
     if (activeRequest) activeRequest.abort();
     if (opener) opener.focus();
   });

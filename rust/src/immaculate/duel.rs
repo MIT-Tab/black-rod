@@ -250,8 +250,7 @@ async fn handle(
                 && field(&query, "seen").parse::<i64>() != Ok(room.opponent.moves)
             {
                 let other = room.opponent_id(id).ok_or(ApiError::Serialization)?;
-                let reveal = room.can_review(now);
-                let guesses = if reveal {
+                live["opponent"]["squares"] = if room.can_review(now) {
                     let Some((board, guesses)) =
                         store::play(&state.pool, code, room.round, other).await?
                     else {
@@ -260,11 +259,11 @@ async fn handle(
                     if !clues_visible(&state.pool, &board).await? {
                         return Ok(uncached(StatusCode::NOT_FOUND.into_response()));
                     }
-                    guesses
+                    scoring::duel_squares(&guesses, Some(&board))
                 } else {
-                    store::opponent_guesses(&state.pool, &room, other).await?
+                    let guesses = store::opponent_guesses(&state.pool, &room, other).await?;
+                    scoring::duel_squares(&guesses, None)
                 };
-                live["opponent"]["squares"] = scoring::duel_squares(&guesses, reveal);
             }
             return Ok(uncached(Json(live).into_response()));
         }
@@ -450,7 +449,7 @@ async fn room_data(pool: &AnyPool, room: &Room, user: i64) -> Result<Value, ApiE
     data["own_board"] = json!(true);
     let other = room.opponent_id(user).ok_or(ApiError::Serialization)?;
     let other_guesses = store::opponent_guesses(pool, room, other).await?;
-    data["opponent_squares"] = scoring::duel_squares(&other_guesses, reveal);
+    data["opponent_squares"] = scoring::duel_squares(&other_guesses, reveal.then_some(&board));
     if finished {
         data["outcome"] = data["history"]["results"][0]["outcome"].clone();
     }
@@ -519,6 +518,7 @@ pub(super) async fn saved(
     let mode: &str = row.try_get("mode")?;
     let other = super::player_name(&row, row.try_get("opponent_id")?)?;
     let other_guesses: Vec<Guess> = serde_json::from_str(row.try_get("opponent_guesses")?)?;
+    let squares = scoring::duel_squares(&other_guesses, Some(&board));
     Ok(Some(super::history::Saved {
         board,
         guesses,
@@ -528,7 +528,7 @@ pub(super) async fn saved(
         duel: Some(
             json!({"label":rules.label(),"number":round,"score":row.try_get::<i64,_>("score")?,
             "elapsed":duration(elapsed),"time_penalty":rules.penalty(elapsed),
-            "opponent_name":other, "squares":scoring::duel_squares(&other_guesses, true)}),
+            "opponent_name":other, "squares":squares}),
         ),
     }))
 }
