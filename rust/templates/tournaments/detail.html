@@ -51,7 +51,7 @@
         <div><dt>Teams</dt><dd>{{ object.num_teams or "Not recorded" }}</dd></div>
         <div><dt>Novice debaters</dt><dd>{{ object.num_novice_debaters or "Not recorded" }}</dd></div>
     </dl>
-    {% if (varsity_team_results or novice_team_results) and (varsity_speaker_results or novice_speaker_results) %}
+    {% if not request.path is endingwith("/edit") and (varsity_team_results or novice_team_results) and (varsity_speaker_results or novice_speaker_results) %}
         <a class="speaker-jump" href="#speaker-heading">Jump to speaker results</a>
     {% endif %}
 {% endblock detail_view %}

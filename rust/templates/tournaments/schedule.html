@@ -49,10 +49,7 @@
             <colgroup><col class="when"><col><col class="format"></colgroup>
             <thead><tr><th scope="col">Date</th><th scope="col">Event</th><th scope="col">Format</th></tr></thead>
             {% for month in tournaments %}
-                <tbody data-month="{{ month.weeks.0.start_date }}">
-                    {% if days_recorded %}
-                        <tr class="month-label"><th scope="rowgroup" colspan="3">{{ month.display }} {{ month.year }}</th></tr>
-                    {% endif %}
+                <tbody data-month="{{ month.weeks.0.start_date }}"{% if days_recorded %} aria-label="{{ month.display }} {{ month.year }}"{% endif %}>
                     {% for week in month.weeks %}
                         {% for item in week.tournaments %}
                             <tr class="apda-sched-item" data-end="{{ item.end_date }}" data-tags="{{ item.tag_slugs }}">
@@ -70,8 +67,7 @@
                                         <small><a class="apda-sched-invite-link" href="{{ item.secondary_invite_url }}" target="_blank" rel="noopener noreferrer" aria-label="{{ item.name }} invite">Invite</a></small>
                                     {% endif %}
                                 </th>
-                                {% set in_name = item.tags|length == 1 and (item.name is endingwith(" " ~ item.tags.0.label) or item.name is endingwith("(" ~ item.tags.0.label ~ ")")) %}
-                                <td class="event-format{% if in_name %} in-name{% endif %}"{% if not item.tags %} aria-label="Format not listed"{% endif %}>{% for tag in item.tags %}{% if not loop.first %}, {% endif %}{{ tag.label }}{% endfor %}</td>
+                                <td class="event-format">{% for tag in item.tags %}{% if not loop.first %}, {% endif %}{{ tag.label }}{% else %}<span aria-hidden="true">—</span><span class="sr-only">Format not listed</span>{% endfor %}</td>
                             </tr>
                         {% endfor %}
                         {% for ev in week.weekend_events %}
@@ -90,7 +86,7 @@
         <p>No events have been posted for this season yet.</p>
     {% endif %}
     <footer>
-        <span>{{ total_tournaments }} tournament{% if total_tournaments != 1 %}s{% endif %} this season</span>
+        <span>{{ total_tournaments }} tournament{% if total_tournaments != 1 %}s{% endif %}</span>
         <a href="https://docs.google.com/document/d/1NDDpfFhQ90fU0hde_u3CmwyVTz8okVcLM9fJMU75hgQ/edit?usp=sharing" target="_blank" rel="noopener noreferrer">Motion wording guide</a>
         {% if can_manage %}<a href="{{ manage_url }}">Edit Schedule</a>{% endif %}
     </footer>

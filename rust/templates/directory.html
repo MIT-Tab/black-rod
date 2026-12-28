@@ -38,6 +38,7 @@
         {% endif %}
     </header>
     <form method="get" class="directory-search" role="search" aria-label="{{ title }}">
+        <h2>Search</h2>
         {% if tag_filters %}{% include "autocomplete_media.html" %}{% endif %}
         <div class="quick-fields">
             {% for field in quick_fields %}{{ search_field(field) }}{% endfor %}

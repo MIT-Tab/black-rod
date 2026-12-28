@@ -53,6 +53,7 @@
     }
     tr.shaded td:first-child { flex: 1 1 8rem; font-weight: 600; }
     tr.shaded td:nth-child(n+3) { flex-basis: 100%; font-size: 0.875rem; }
+    tr.shaded td:has(time) + .round-season { display: none; }
     tr:not(.shaded) td:first-child:empty { display: none; }
     tr:not(.shaded) td:nth-child(2) { flex: 0 0 47%; }
     tr:not(.shaded) td:nth-child(4) { flex: 1; }

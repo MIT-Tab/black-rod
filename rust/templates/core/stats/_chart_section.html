@@ -1,15 +1,20 @@
-<section aria-labelledby="trends-heading">
-    <div class="section-heading">
-        <h2 id="trends-heading">By season</h2>
-        <select class="form-control" id="season-metric" aria-label="Measure by season">
-            <option value="debaters">Debaters</option>
-            <option value="teams">Unique teams</option>
-            <option value="toty">Total TOTY points</option>
-            <option value="tournaments">Tournaments</option>
-            <option value="median_size">Median field size</option>
-            <option value="median_novices">Median novices</option>
-        </select>
-    </div>
+<section class="statistics-section" aria-labelledby="trends-heading">
+    <h2 id="trends-heading">Historical trends</h2>
+    <fieldset id="season-metric" aria-label="Measure by season">
+        {% for key, label in [
+            ("debaters", "Debaters"),
+            ("teams", "Unique teams"),
+            ("toty", "TOTY points"),
+            ("tournaments", "Tournaments"),
+            ("median_size", "Median field size"),
+            ("median_novices", "Median novices")
+        ] %}
+            <label>
+                <input type="radio" name="measure" value="{{ key }}"{% if loop.first %} checked{% endif %}>
+                <span>{{ label }}</span>
+            </label>
+        {% endfor %}
+    </fieldset>
     <div class="season-chart">
         <canvas id="debatersChart" role="img" aria-describedby="season-note"></canvas>
     </div>

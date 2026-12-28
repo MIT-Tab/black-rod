@@ -1,13 +1,15 @@
 {% extends "base/create.html" %}
 {% block title %}Create video · APDA Results{% endblock title %}
 {% block content %}
-<main class="work-page row video-create">
-    <div class="col-lg-8">
-        <h1>Create video</h1>
-        {% include "videos/fields.html" %}
-    </div>
-    <div class="col-lg-4">
-        {% include "tournaments/includes/data_entry_sidebar.html" %}
+<main class="work-page">
+    <div class="row">
+        <div class="col-lg-8">
+            <h1>Create video</h1>
+            {% include "videos/fields.html" %}
+        </div>
+        <div class="col-lg-4">
+            {% include "tournaments/includes/data_entry_sidebar.html" %}
+        </div>
     </div>
 </main>
 {% endblock content %}

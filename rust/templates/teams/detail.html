@@ -53,6 +53,7 @@
         </div>
     </div>
 {% endblock added_information_view %}
+{% block jump_label %}{% if not object.hybrid and totys|length > 0 %}results{% endif %}{% endblock %}
     {% block left_column %}
         {% if not object.hybrid and totys|length > 0 %}
             <div class="card">

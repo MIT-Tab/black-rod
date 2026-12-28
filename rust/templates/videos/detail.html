@@ -64,13 +64,19 @@
 </table>
 {% endblock detail_view %}
 {% block added_information_view %}
-    {% if embed %}
-        <iframe class="round-video" title="{{ object }}" src="{{ embed_link }}"
-                allow="autoplay; fullscreen" allowfullscreen></iframe>
-    {% endif %}
-    {% if object.case %}
-        <h2>Case</h2>
-        {{ object.case|safe }}
+    {% if embed or object.case %}
+        <div class="round-overview">
+            {% if embed %}
+                <iframe class="round-video" title="{{ object }}" src="{{ embed_link }}"
+                        allow="autoplay; fullscreen" allowfullscreen></iframe>
+            {% endif %}
+            {% if object.case %}
+                <section>
+                    <h2>Case</h2>
+                    {{ object.case|safe }}
+                </section>
+            {% endif %}
+        </div>
     {% endif %}
     {% if object.description %}
         <h2>Description</h2>

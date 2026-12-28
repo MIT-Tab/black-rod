@@ -31,12 +31,16 @@
             </p>
         {% endif %}
         {% block detail_view %}{% endblock detail_view %}
+        {% set jump_label %}{% block jump_label %}{% endblock %}{% endset %}
+        {% if jump_label|trim %}
+            <a class="record-jump" href="#record-results">Jump to {% if request.path is endingwith("/edit") %}edit form{% else %}{{ jump_label }}{% endif %}</a>
+        {% endif %}
     </header>
-    <div class="record-results">
-        {% block added_information_view %}{% endblock added_information_view %}
-    </div>
     <div class="record-history">
         {% block left_column %}{% endblock left_column %}
+    </div>
+    <div class="record-results" id="record-results" tabindex="-1">
+        {% block added_information_view %}{% endblock added_information_view %}
     </div>
 </main>
 {% endblock content %}

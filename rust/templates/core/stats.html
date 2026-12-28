@@ -10,23 +10,26 @@
         <span class="text-muted">Updated hourly</span>
     </header>
 
-    <div class="statistics-columns season-summary">
-        {% include "core/stats/_chart_section.html" %}
-        <section aria-labelledby="overview-heading">
-            <h2 id="overview-heading">All seasons</h2>
+    <section class="statistics-section" aria-labelledby="overview-heading">
+        <h2 id="overview-heading">Overview</h2>
+        <div class="statistics-columns">
             <dl class="statistics-totals">
                 <dt><a href="/core/tournaments/">Tournaments</a></dt><dd>{{ total_tournaments|intcomma }}</dd>
                 <dt><a href="/core/debaters/">Debaters</a></dt><dd>{{ total_debaters|intcomma }}</dd>
                 <dt><a href="/core/schools/">Schools</a></dt><dd>{{ total_schools|intcomma }}</dd>
                 <dt><a href="/core/teams/">Unique teams</a></dt><dd>{{ total_teams|intcomma }}</dd>
-                <dt>Average field</dt><dd>{{ avg_tournament_size }} teams</dd>
+            </dl>
+            <dl class="statistics-totals">
+                <dt>Average tournament size</dt><dd>{{ avg_tournament_size }} teams</dd>
                 <dt>Debaters with multiple or unknown seasons</dt><dd>{{ multi_season_percentage }}%</dd>
                 <dt>Teams at 3+ tournaments</dt><dd>{{ teams_with_multiple_tournaments|intcomma }}</dd>
                 <dt>Team results</dt><dd>{{ total_team_results|intcomma }}</dd>
                 <dt>Speaker results</dt><dd>{{ total_speaker_results|intcomma }}</dd>
             </dl>
-        </section>
-    </div>
+        </div>
+    </section>
+
+    {% include "core/stats/_chart_section.html" %}
 
     <section class="statistics-section" aria-labelledby="schools-heading">
         <h2 id="schools-heading">School records</h2>

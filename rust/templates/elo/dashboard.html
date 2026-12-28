@@ -3,7 +3,7 @@
 {% block title %}ELO{% endblock title %}
 
 {% block content %}
-<main class="elo-dashboard{% if not result %} elo-setup{% endif %}">
+<main class="elo-dashboard">
     <h1>ELO Rankings</h1>
     <div>
         {% for error in errors %}
@@ -125,8 +125,8 @@
         </details>
     </div>
 
-    {% if result %}
     <section aria-label="Rankings">
+    {% if result %}
         <div class="d-flex flex-wrap justify-content-between align-items-baseline mb-2">
             <h2 class="mb-0">Debaters</h2>
             {% if page_obj %}
@@ -204,8 +204,10 @@
         {% else %}
             <div class="text-muted">No debaters match these filters.</div>
         {% endif %}
-    </section>
+    {% else %}
+        <p class="text-muted">Choose your settings and select <strong>Update rankings</strong> to see debater ratings.</p>
     {% endif %}
+    </section>
 </main>
 
 <script>

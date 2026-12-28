@@ -3,7 +3,7 @@
 {% block content %}
 <main class="search-results">
     <header class="results-heading">
-        <h1>Debater search</h1>
+        <h1>Search results</h1>
         {% if page.count %}<span class="result-count">{{ page.count|intcomma }} result{% if page.count != 1 %}s{% endif %}</span>{% endif %}
     </header>
     <form method="get" role="search" aria-label="Search for a debater">
@@ -12,15 +12,15 @@
     </form>
     {% if page.object_list %}
         <table class="table">
-            <thead><tr><th scope="col">Debater</th><th scope="col">School</th></tr></thead>
+            <thead><tr><th scope="col">Debater and school</th></tr></thead>
             <tbody>
                 {% for result in page.object_list %}
                     <tr>
                         <td>
                             <a href="{{ result.object.get_absolute_url }}">{{ result.object.name }}</a>
+                            {% if result.object.school %}(<a href="{{ result.object.school.get_absolute_url }}">{{ result.object.school.name }}</a>){% endif %}
                             {% if result.object.recovered %}<span class="text-muted small">Recovered</span>{% endif %}
                         </td>
-                        <td>{% if result.object.school %}<a href="{{ result.object.school.get_absolute_url }}">{{ result.object.school.name }}</a>{% else %}—{% endif %}</td>
                     </tr>
                 {% endfor %}
             </tbody>

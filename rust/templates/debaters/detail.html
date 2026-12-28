@@ -101,6 +101,7 @@
         </div>
     {% endif %}
 {% endblock detail_view %}
+{% block jump_label %}results{% endblock %}
 {% block left_column %}
     {% if totys|length > 0 or sotys|length > 0 or notys|length > 0 %}
         <div class="card mt-3 mb-3">
@@ -371,12 +372,15 @@
                                 <td colspan="2">
                                     <a href="{{ tournament.tournament.get_absolute_url }}">{{ tournament.tournament.name }}</a>
                                 </td>
-                                <td{% if not tournament.team %} colspan="{% if has_card %}2{% else %}3{% endif %}"{% endif %}>
+                                <td>
                                     {% if tournament.tournament.season < "1996" %}
                                         {{ tournament.tournament.date|half_season }}
                                     {% else %}
-                                        <time datetime="{{ tournament.tournament.date }}">{{ tournament.tournament.date|date:"M j, Y" }}</time>
+                                        <time datetime="{{ tournament.tournament.date }}">{{ tournament.tournament.date|date:"M j" }}<span class="round-year">, {{ tournament.tournament.date|calendar_date("%Y") }}</span></time>
                                     {% endif %}
+                                </td>
+                                <td class="round-season"{% if not tournament.team %} colspan="{% if has_card %}2{% else %}3{% endif %}"{% endif %}>
+                                    {{ tournament.tournament.get_season_display }}
                                 </td>
                                 {% if tournament.team %}
                                     <td{% if not has_card %} colspan="2"{% endif %}>
@@ -398,7 +402,7 @@
                                         <td></td>
                                         <td class="short-row">{{ award.get_type_of_place_display }} Team Award</td>
                                         <td class="short-row">{{ award.place|place_as_round_filter:award.ghost_points }}</td>
-                                        <td colspan="2" class="short-row">
+                                        <td colspan="3" class="short-row">
                                             {% if tournament.team %}
                                                 <a href="{{ award.team.get_absolute_url }}">{{ award.team }}</a>
                                             {% endif %}
@@ -408,13 +412,13 @@
                                         <td></td>
                                         <td class="short-row">{{ award.get_type_of_place_display }} Speaker Award</td>
                                         <td class="short-row">{{ award.place }}</td>
-                                        <td colspan="2" class="short-row"></td>
+                                        <td colspan="3" class="short-row"></td>
                                     {% endif %}
                                 </tr>
                                 {% endif %}
                             {% endfor %}
                         {% empty %}
-                            <tr><td>No results recorded for this season.</td></tr>
+                            <tr><td colspan="6">No results recorded for this season.</td></tr>
                         {% endfor %}
                     </tbody>
                 </table>

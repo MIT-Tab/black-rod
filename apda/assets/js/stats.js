@@ -3,22 +3,38 @@ import {
   BarController,
   BarElement,
   CategoryScale,
+  Filler,
   LinearScale,
+  LineController,
+  LineElement,
+  PointElement,
   Tooltip,
 } from "chart.js";
 
-Chart.register(BarController, BarElement, CategoryScale, LinearScale, Tooltip);
+Chart.register(
+  BarController,
+  BarElement,
+  CategoryScale,
+  Filler,
+  LinearScale,
+  LineController,
+  LineElement,
+  PointElement,
+  Tooltip,
+);
 const metric = document.getElementById("season-metric");
 const canvas = document.getElementById("debatersChart");
 const table = document.querySelector(".season-data table");
 const styles = getComputedStyle(document.documentElement);
 const color = (token) => styles.getPropertyValue(token).trim();
 
-// Space the labels across the available plot, including both endpoints.
+// Keep both endpoints and reserve a full season label between adjacent ticks.
 function seasonTick(value, index, ticks) {
   const last = ticks.length - 1;
-  const intervals = Math.max(1, Math.floor((this.chart.width - 95) / 78));
-  if (last <= intervals) return this.getLabelForValue(value);
+  const capacity = Math.max(1, Math.floor((this.chart.width - 95) / 78));
+  if (last <= capacity) return this.getLabelForValue(value);
+  const stride = Math.ceil(last / capacity);
+  const intervals = Math.floor(last / stride);
   const nearest = Math.round((index / last) * intervals);
   return index === Math.round((nearest / intervals) * last)
     ? this.getLabelForValue(value)
@@ -26,26 +42,26 @@ function seasonTick(value, index, ticks) {
 }
 
 const chart = new Chart(canvas, {
-  type: "bar",
+  type: "line",
   data: { labels: [], datasets: [] },
   plugins: [
     {
       id: "latestSeason",
       afterDatasetsDraw(plot) {
-        const bar = plot.getDatasetMeta(0).data.at(-1);
+        const latest = plot.getDatasetMeta(0).data.at(-1);
         const value = plot.data.datasets[0]?.data.at(-1);
-        if (!bar || value == null || plot.getActiveElements().length) return;
+        if (!latest || value == null || plot.getActiveElements().length) return;
         const { ctx } = plot;
         ctx.save();
         ctx.font = `600 14px ${styles.getPropertyValue("--site-font")}`;
         ctx.textAlign = "center";
         const text = value.toLocaleString();
         const { width } = ctx.measureText(text);
-        const x = Math.min(bar.x, plot.width - width / 2 - 1);
+        const x = Math.min(latest.x, plot.width - width / 2 - 1);
         ctx.fillStyle = color("--page-background");
-        ctx.fillRect(x - width / 2 - 2, bar.y - 18, width + 4, 16);
+        ctx.fillRect(x - width / 2 - 2, latest.y - 20, width + 4, 16);
         ctx.fillStyle = color("--heading");
-        ctx.fillText(text, x, bar.y - 6);
+        ctx.fillText(text, x, latest.y - 8);
         ctx.restore();
       },
     },
@@ -55,7 +71,7 @@ const chart = new Chart(canvas, {
     maintainAspectRatio: false,
     animation: false,
     interaction: { mode: "index", intersect: false },
-    layout: { padding: { top: 18 } },
+    layout: { padding: { top: 21 } },
     scales: {
       x: {
         ticks: {
@@ -108,8 +124,9 @@ const measures = {
 };
 
 function showMeasure() {
-  const label = metric.selectedOptions[0].text;
-  const [series, field, note] = measures[metric.value];
+  const choice = metric.querySelector("input:checked");
+  const label = choice.labels[0].textContent.trim();
+  const [series, field, note] = measures[choice.value];
   const labels = series.map(
     ({ season }) => `${season}–${String(Number(season) + 1).slice(-2)}`,
   );
@@ -118,17 +135,27 @@ function showMeasure() {
     series === medianStats && !item[field] ? null : item[field],
   );
   chart.data.labels = labels;
+  const bars = choice.value === "toty" || choice.value === "tournaments";
   chart.data.datasets = [
     {
+      type: bars ? "bar" : "line",
       label,
       data: values,
-      backgroundColor: ({ dataIndex }) =>
-        color(
+      borderColor: () => color("--section-rule"),
+      backgroundColor: ({ dataIndex }) => {
+        if (!bars) return color("--section-fill");
+        return color(
           dataIndex === values.length - 1 ? "--section-rule" : "--chart-bar",
-        ),
+        );
+      },
+      pointBackgroundColor: () => color("--section-rule"),
       hoverBackgroundColor: () => color("--heading"),
+      borderWidth: bars ? 0 : 2,
+      pointRadius: 2.5,
+      fill: !bars,
     },
   ];
+  chart.options.scales.x.offset = bars;
   canvas.setAttribute(
     "aria-label",
     `${label} by season. Values in Season data.`,

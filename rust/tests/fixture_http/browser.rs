@@ -459,7 +459,7 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
 }
 
 #[tokio::test]
-async fn chrome_mobile_results_keep_filters_and_independent_tabs() {
+async fn chrome_results_preserve_page_layout_filters_and_independent_tabs() {
     if std::env::var("BLACK_ROD_BROWSER_TESTS").as_deref() != Ok("1") {
         return;
     }
@@ -471,6 +471,46 @@ async fn chrome_mobile_results_keep_filters_and_independent_tabs() {
     let base = format!("http://{}", listener.local_addr().unwrap());
     let server =
         tokio::spawn(async { axum::serve(listener, black_rod::app(state)).await.unwrap() });
+    let desktop = Driver::start(false).await;
+    desktop
+        .visit(&format!("{base}/core/tournaments/1203"))
+        .await;
+    let tournament = desktop
+        .evaluate(
+            r#"
+        const box = selector => document.querySelector(selector).getBoundingClientRect();
+        const facts = box('.record-summary');
+        const teams = box('.team-places');
+        const speakers = box('.speaker-places');
+        return facts.right <= teams.left && facts.top < teams.bottom && teams.top < facts.bottom &&
+            teams.bottom <= speakers.top && teams.left === speakers.left;
+    "#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(
+        tournament, true,
+        "facts beside team results, speakers below"
+    );
+    desktop.visit(&format!("{base}/stats/")).await;
+    let statistics = desktop
+        .evaluate(
+            r#"
+        const [first, second] = Array.from(document.querySelectorAll('.statistics-totals'),
+            el => el.getBoundingClientRect());
+        const chart = document.getElementById('debatersChart').getBoundingClientRect();
+        return first.right <= second.left && first.top === second.top &&
+            Math.max(first.bottom, second.bottom) <= chart.top && chart.width > first.width + second.width;
+    "#,
+            json!([]),
+        )
+        .await;
+    assert_eq!(
+        statistics, true,
+        "two overview columns above the full chart"
+    );
+    drop(desktop);
+
     let phone = Driver::start(true).await;
     phone.visit(&format!("{base}/core/debaters/")).await;
     let directory = phone
@@ -540,7 +580,9 @@ async fn chrome_mobile_results_keep_filters_and_independent_tabs() {
             r#"
         const events = document.querySelectorAll('#schedule [data-end]:not([hidden])');
         const months = document.querySelectorAll('#schedule tbody:not([hidden])');
-        return events.length > 0 && [...events].every(row => row.dataset.tags.includes('novice')) &&
+        const headings = document.querySelectorAll('#schedule thead th');
+        return headings.length === 3 && [...headings].every(th => th.offsetWidth && th.offsetHeight) &&
+            events.length > 0 && [...events].every(row => row.dataset.tags.includes('novice')) &&
             months.length > 0 && [...months].every(month => month.querySelector('[data-end]:not([hidden])'));
     "#,
             json!([]),
@@ -559,13 +601,13 @@ async fn chrome_mobile_results_keep_filters_and_independent_tabs() {
                     const ready = (tries) => {
                         if (!table.tBodies[0].rows.length && tries)
                             return setTimeout(() => ready(tries-1), 50);
-                        done(Array.from(metric.options).map(option => {
-                            metric.value = option.value;
-                            metric.dispatchEvent(new Event('change'));
+                        done(Array.from(metric.querySelectorAll('input')).map(option => {
+                            option.click();
+                            const label = option.labels[0].textContent.trim();
                             const first = table.tBodies[0].rows[0];
-                            return !!first && !!first.cells[1].textContent &&
-                                table.tHead.rows[0].cells[1].textContent === option.text &&
-                                document.getElementById('debatersChart').getAttribute('aria-label').includes(option.text);
+                            return option.checked && option.offsetWidth > 0 && !!first && !!first.cells[1].textContent &&
+                                table.tHead.rows[0].cells[1].textContent === label &&
+                                document.getElementById('debatersChart').getAttribute('aria-label').includes(label);
                         }));
                     };
                     ready(100);
