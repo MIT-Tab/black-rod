@@ -230,20 +230,12 @@ pub(crate) async fn render_page(
     }
     let query: std::collections::HashMap<_, _> =
         url::form_urlencoded::parse(uri.query().unwrap_or_default().as_bytes()).collect();
-    let raw = query
-        .get("season")
-        .map(|value| value.as_ref())
-        .unwrap_or_default();
-    if raw.is_empty() && editing.is_none() {
-        return (
-            StatusCode::FOUND,
-            [(
-                header::LOCATION,
-                format!("/core/schools/{id}?season={}", state.current_season),
-            )],
-        )
-            .into_response();
-    }
+    let this_season = state.current_season.to_string();
+    let raw = match query.get("season").map(|value| value.as_ref()) {
+        Some(value) if !value.is_empty() => value,
+        _ if editing.is_some() => "",
+        _ => &this_season,
+    };
     let season = raw
         .parse::<i32>()
         .ok()

@@ -1,5 +1,6 @@
 {% extends "base/base.html" %}
 {% load static %}
+{% block title %}{{ season_display }} Standings Replay · APDA Results{% endblock title %}
 {% block extra_head %}
     {{ block.super }}
     <meta name="llm:api:standings-replay" content="{{ replay_api_url }}">

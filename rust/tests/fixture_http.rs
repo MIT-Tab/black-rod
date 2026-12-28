@@ -14,6 +14,8 @@ mod duel;
 mod editorial;
 #[path = "fixture_http/grid.rs"]
 mod grid;
+#[path = "fixture_http/indexing.rs"]
+mod indexing;
 #[path = "fixture_http/link_race.rs"]
 mod link_race;
 #[path = "fixture_http/live.rs"]

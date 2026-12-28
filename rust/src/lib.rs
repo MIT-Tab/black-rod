@@ -42,6 +42,7 @@ mod forum_publication;
 pub use forum_publication::ForumPublication;
 mod generated_code;
 mod immaculate;
+mod indexing;
 mod link_race;
 mod live;
 mod login;
@@ -693,10 +694,6 @@ fn decimal_digit(ch: char) -> Option<i64> {
         .take_while(|&point| char::from_u32(point).is_some_and(is_decimal))
         .count();
     Some((start % 10) as i64)
-}
-
-async fn robots() -> &'static str {
-    "User-agent: *\nAllow: /"
 }
 
 async fn oty_guide() -> &'static str {

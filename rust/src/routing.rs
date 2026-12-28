@@ -14,10 +14,10 @@ use axum::{Router, routing::get};
 use crate::{
     AppState, account, admin, agent, autocomplete, bylaws, claims, debater_profile, directory,
     discovery, doty, elo, entity_delete, entity_forms, exports, generated_code, immaculate,
-    link_race, live, login, merge_requests, motion, oauth, oty_guide, oty_guide_api,
-    oty_guide_options, partnership, private_api, recent_results, replay, resource, robots,
-    schedule, scheduling, school_admin, school_profile, schools, search, site_admin, standings,
-    stats, summernote, team_profile, tournament_import, tournament_profile, video, web,
+    indexing, link_race, live, login, merge_requests, motion, oauth, oty_guide, oty_guide_api,
+    oty_guide_options, partnership, private_api, recent_results, replay, resource, schedule,
+    scheduling, school_admin, school_profile, schools, search, site_admin, standings, stats,
+    summernote, team_profile, tournament_import, tournament_profile, video, web,
 };
 
 fn api_routes() -> Router<AppState> {
@@ -711,7 +711,8 @@ pub fn app(state: AppState) -> Router {
             "/django-summernote/{day}/{name}",
             get(summernote::attachment),
         )
-        .route("/robots.txt", get(robots))
+        .route("/robots.txt", get(indexing::robots))
+        .route("/sitemap.xml", get(indexing::sitemap))
         .route("/llms.txt", get(discovery::documentation))
         .route("/llm/", get(discovery::proxy))
         .route("/llm/oty-guide/", get(oty_guide))
@@ -723,6 +724,10 @@ pub fn app(state: AppState) -> Router {
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             public_page_cache,
+        ))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            indexing::label_unlisted,
         ))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),

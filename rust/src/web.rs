@@ -1224,6 +1224,7 @@ pub(crate) async fn show(
         let left_menu = menu(&user, path);
         let bindings = context! {
             request => context! { path, user, GET => query },
+            canonical_url => state.canonical_url(&uri),
             left_menu,
             bundles => &bundles.scripts,
             style_bundles => &bundles.styles,
@@ -1293,6 +1294,7 @@ pub(crate) fn base_context(
     let assets = state.bundles();
     context! {
         request => context! { path, user, GET => query },
+        canonical_url => state.canonical_url(uri),
         user,
         bundles => &assets.scripts,
         style_bundles => &assets.styles,

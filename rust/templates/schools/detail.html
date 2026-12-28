@@ -3,10 +3,9 @@
 {% block extra_head %}
     {{ block.super }}
     <meta name="llm:api:school" content="{% url 'api:school_detail' object.id %}?season={{ current_season }}">
+    <meta name="description" content="{{ object }} debaters, Club of the Year finishes and hosted tournaments in the American Parliamentary Debate Association (APDA).">
 {% endblock extra_head %}
-{% block title %}
-    {{ object }}
-{% endblock title %}
+{% block title %}{{ object }} · APDA Debate Results{% endblock title %}
 {% block detail_view %}
     <table class="table table-bordered">
         <tbody>
@@ -114,7 +113,7 @@
                             <tr>
                                 <td>{{ debater.id }}</td>
                                 <td>
-                                    <a href="{{ debater.get_absolute_url }}?season={{ request.GET.season }}">{{ debater.name }}</a>
+                                    <a href="{{ debater.get_absolute_url }}?season={{ current_season }}">{{ debater.name }}</a>
                                 </td>
                                 <td>{{ request.GET.season|years_on_team:debater.first_season }}</td>
                             </tr>
@@ -139,7 +138,7 @@
                                 <td>{{ debater.debater.id }}</td>
                                 <td>
                                     {% if debater.qualled %}<b>{% endif %}
-                                        <a href="{{ debater.debater.get_absolute_url }}?season={{ request.GET.season }}">{{ debater.debater.name }}</a>
+                                        <a href="{{ debater.debater.get_absolute_url }}?season={{ current_season }}">{{ debater.debater.name }}</a>
                                         {% if debater.qualled %}*</b>{% endif %}
                                 </td>
                                 <td>{{ debater.points|number }} ({{ debater|qual_contribution:current_season|number }})</td>

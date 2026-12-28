@@ -4,10 +4,9 @@
 {% block extra_head %}
     {{ block.super }}
     <meta name="llm:api:tournament" content="{% url 'api:tournament_detail' object.id %}">
+    <meta name="description" content="Team and speaker results from the {{ object }} debate tournament in the {{ object.get_season_display }} season of the American Parliamentary Debate Association (APDA).">
 {% endblock extra_head %}
-{% block title %}
-    {{ object }}
-{% endblock title %}
+{% block title %}{{ object }}, {% if object.season < "1996" %}{{ object.date|half_season }}{% else %}{{ object.date|calendar_date("%B %Y") }}{% endif %} · APDA Debate Results{% endblock title %}
 {% block extra_buttons %}
     {% if archive_available %}
         <a class="btn btn-outline-primary" href="/core/tournaments/{{ object.id }}/tab-cards/">Tab Cards</a>
