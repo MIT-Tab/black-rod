@@ -416,13 +416,15 @@ async fn completed_games_survive_sessions_and_share_only_public_results() {
         .connect("sqlite::memory:")
         .await
         .unwrap();
-    for sql in [
-        "CREATE TABLE core_user (id BIGINT, username TEXT, first_name TEXT, last_name TEXT, grid_incognito_key TEXT)",
-        "INSERT INTO core_user VALUES (1, 'Private player', '', '', 'hidden')",
-        "CREATE TABLE core_immaculategridinfiniteplay (id INTEGER PRIMARY KEY, share_key TEXT UNIQUE, user_id BIGINT, board TEXT, guesses TEXT, completed_at TEXT)",
-    ] {
-        sqlx::query(sql).execute(&pool).await.unwrap();
-    }
+    crate::migrations::migrate(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO core_user (id,username,password,email,first_name,last_name,date_joined,
+            is_active,is_staff,is_superuser,can_view_private_videos,grid_incognito_key) VALUES
+            (1,'Private player','','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE,'hidden')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let mut play = Play {
         board: fixture_board(u128::MAX),
         guesses: Vec::new(),
@@ -474,4 +476,89 @@ async fn completed_games_survive_sessions_and_share_only_public_results() {
     assert!(!html.contains("Private player"));
     assert!(!html.contains("Private incorrect guess"));
     assert!(!html.contains("data-review-cell"));
+}
+
+#[tokio::test]
+async fn stored_scores_match_the_rules_and_every_tie_for_tenth_is_ranked_by_name() {
+    install_default_drivers();
+    let pool = AnyPoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    crate::migrations::migrate(&pool).await.unwrap();
+    // The last player saved has the first name.
+    for id in 1..=14_i64 {
+        sqlx::query(
+            "INSERT INTO core_user (id,username,password,email,first_name,last_name,date_joined,
+                is_active,is_staff,is_superuser,can_view_private_videos) VALUES
+                ($1,$2,'','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE)",
+        )
+        .bind(id)
+        .bind(format!("player {}", (b'z' - id as u8) as char))
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let store = async |id: u128, user: i64, guesses: &[Guess]| {
+        sqlx::query("INSERT INTO core_immaculategridinfiniteplay (share_key,user_id,board,guesses,completed_at)
+                VALUES ($1,$2,'{}',$3,CURRENT_TIMESTAMP)")
+            .bind(format!("{id:032x}")).bind(user).bind(serde_json::to_string(guesses).unwrap())
+            .execute(&pool).await.unwrap();
+    };
+    let guess = |cell, score| Guess {
+        cell,
+        person: String::new(),
+        debater_id: None,
+        name: String::new(),
+        score,
+    };
+    let game = |points| {
+        (0..CELLS)
+            .map(|cell| guess(cell, Some(points)))
+            .collect::<Vec<_>>()
+    };
+    for user in 1..=14 {
+        store(user as u128, user, &game(if user < 9 { 60 } else { 50 })).await;
+    }
+    let leaders = rankings(&pool, 1).await.unwrap().leaders;
+    let ids: Vec<_> = leaders
+        .iter()
+        .map(|row| row["id"].as_i64().unwrap())
+        .collect();
+    assert_eq!(ids, [8, 7, 6, 5, 4, 3, 2, 1, 14, 13]);
+
+    // Misses, revealed squares, repeated squares, extra squares and games with no guesses.
+    let mut random = 7_u64;
+    let mut next = |limit: u64| {
+        random = random.wrapping_mul(6_364_136_223_846_793_005) + 1;
+        (random >> 33) % limit
+    };
+    for id in 100..400_u128 {
+        let mut guesses = if next(2) == 0 { game(9) } else { Vec::new() };
+        for _ in 0..next(12) {
+            let score = match next(4) {
+                0 => None,
+                1 => Some(0),
+                _ => Some(next(100) as i64),
+            };
+            guesses.push(guess(next(10) as usize, score));
+        }
+        store(id, 1, &guesses).await;
+        let row = sqlx::query(
+            "SELECT score, CAST(finished AS BIGINT) AS finished
+             FROM core_immaculategridinfiniteplay WHERE share_key=$1",
+        )
+        .bind(format!("{id:032x}"))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        let expected = scoring::breakdown(&guesses);
+        assert_eq!(
+            row.get::<Option<i64>, _>("score"),
+            (!guesses.is_empty()).then_some(expected.score),
+            "{guesses:?}"
+        );
+        assert_eq!(row.get::<i64, _>("finished") == 1, expected.finished);
+    }
 }

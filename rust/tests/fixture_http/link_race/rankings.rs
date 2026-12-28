@@ -402,7 +402,18 @@ async fn upgrade_preserves_old_rooms_and_does_not_publish_them() {
         DROP INDEX link_race_daily_player;
         ALTER TABLE core_linkrace DROP COLUMN daily_day;
         DROP TABLE core_linkracedaily;
-        DELETE FROM black_rod_schema_migrations WHERE version=9;
+        DROP TRIGGER grid_infinite_score_new;
+        DROP TRIGGER grid_infinite_score_changed;
+        DROP TRIGGER grid_daily_score_new;
+        DROP TRIGGER grid_daily_score_changed;
+        DROP INDEX grid_infinite_best;
+        DROP INDEX grid_infinite_personal;
+        DROP INDEX grid_daily_best;
+        ALTER TABLE core_immaculategridinfiniteplay DROP COLUMN score;
+        ALTER TABLE core_immaculategridinfiniteplay DROP COLUMN finished;
+        ALTER TABLE core_immaculategridplay DROP COLUMN score;
+        ALTER TABLE core_immaculategridplay DROP COLUMN finished;
+        DELETE FROM black_rod_schema_migrations WHERE version>=9;
         UPDATE core_linkrace SET game=json_remove(game,'$.mode','$.ranked','$.run.arrivals');",
     )
     .execute(&pool)

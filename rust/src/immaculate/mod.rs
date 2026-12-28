@@ -51,6 +51,28 @@ const RANKINGS: &str = "
     ) p
     JOIN core_user u ON u.id = p.user_id
 ";
+// The ten best daily games, with every game that ties the tenth.
+const ALL_TIME: &str = "
+    SELECT CAST(b.date AS TEXT) AS day, CAST(p.user_id AS BIGINT) AS id,
+           CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
+    FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
+    JOIN core_user u ON u.id = p.user_id
+    WHERE p.finished AND CAST(b.date AS TEXT) <= $1 AND b.replaced_at IS NULL AND p.score >= COALESCE(
+        (SELECT p.score FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
+         WHERE p.finished AND CAST(b.date AS TEXT) <= $1 AND b.replaced_at IS NULL
+         ORDER BY p.score DESC LIMIT 1 OFFSET 9),
+        (SELECT MIN(score) FROM core_immaculategridplay WHERE finished))
+";
+// A game with no guesses yet has no score.
+const CAREER: &str = "
+    SELECT CAST(u.id AS BIGINT) AS id, CAST(SUM(p.score) AS BIGINT) AS total, COUNT(*) AS games,
+           u.username, u.first_name, u.last_name, u.grid_incognito_key
+    FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
+    JOIN core_user u ON u.id = p.user_id
+    WHERE p.score IS NOT NULL AND CAST(b.date AS TEXT) <= $1 AND b.replaced_at IS NULL
+      AND u.grid_incognito_key IS NULL
+    GROUP BY u.id
+";
 const PLAYER: &str = "
     SELECT CAST(p.user_id AS BIGINT) AS id, CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
     FROM core_immaculategridplay p JOIN core_user u ON p.user_id = u.id
@@ -210,6 +232,12 @@ pub(super) fn player_name(row: &sqlx::any::AnyRow, id: i64) -> Result<String, sq
     })
 }
 
+fn board_key(row: &sqlx::any::AnyRow, id: i64) -> Result<String, sqlx::Error> {
+    Ok(row
+        .try_get::<Option<String>, _>("grid_incognito_key")?
+        .unwrap_or_else(|| id.to_string()))
+}
+
 fn score_row(id: i64, name: &str, board_key: &str, day: &str, score: scoring::Score) -> Value {
     let mut row = serde_json::to_value(score).expect("finite grid score");
     row["id"] = json!(id);
@@ -290,9 +318,8 @@ async fn rankings(
         .collect();
     let monday = start.to_string();
     let end = day.to_string();
-    let begin = if all_time { "0001-01-01" } else { &monday };
     let mut rows = sqlx::query(RANKINGS)
-        .bind(begin)
+        .bind(&monday)
         .bind(&end)
         .bind(viewer)
         .fetch(pool);
@@ -305,7 +332,6 @@ async fn rankings(
         career_total: Vec::new(),
         career_average: Vec::new(),
     };
-    let mut career = BTreeMap::<i64, (String, i64, i64)>::new();
     let mut weekly = BTreeMap::<i64, WeeklyPlayer>::new();
     let mut personal = history::PersonalBests::new(all_time);
     while let Some(row) = rows.next().await {
@@ -320,42 +346,24 @@ async fn rankings(
         if id == viewer {
             personal.consider(date, None, score, &play);
         }
-        if !all_time && date < monday.as_str() {
+        if date < monday.as_str() {
             continue;
         }
         let name = player_name(&row, id)?;
-        let board_key = row
-            .try_get::<Option<String>, _>("grid_incognito_key")?
-            .unwrap_or_else(|| id.to_string());
-        if all_time
-            && row
-                .try_get::<Option<String>, _>("grid_incognito_key")?
-                .is_none()
-        {
-            let entry = career.entry(id).or_insert_with(|| (name.clone(), 0, 0));
-            entry.1 += score.score;
-            entry.2 += 1;
-        }
+        let board_key = board_key(&row, id)?;
         let item = score_row(id, &name, &board_key, date, score);
         if date == end {
-            result.today.push(item.clone());
+            result.today.push(item);
         }
-        if date >= monday.as_str() {
-            weekly
-                .entry(id)
-                .or_insert_with(|| WeeklyPlayer {
-                    name,
-                    board_key,
-                    scores: BTreeMap::new(),
-                })
-                .scores
-                .insert(date.to_owned(), score);
-        }
-        if all_time && score.finished {
-            result.all_time.push(item);
-            rank(&mut result.all_time, viewer);
-            result.all_time.truncate(10);
-        }
+        weekly
+            .entry(id)
+            .or_insert_with(|| WeeklyPlayer {
+                name,
+                board_key,
+                scores: BTreeMap::new(),
+            })
+            .scores
+            .insert(date.to_owned(), score);
     }
     result.personal = personal.rows()?;
     for (
@@ -377,13 +385,31 @@ async fn rankings(
             "score":scores.values().map(|daily| daily.score).sum::<i64>()}),
         );
     }
-    for (id, (name, total, games)) in career {
-        result
-            .career_total
-            .push(json!({"id":id, "name":name, "score":total, "games":games}));
-        result.career_average.push(
-            json!({"id":id, "name":name, "score":total as f64 / games as f64, "games":games}),
-        );
+    if all_time {
+        for row in sqlx::query(ALL_TIME).bind(&end).fetch_all(pool).await? {
+            let id = row.try_get("id")?;
+            let play: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
+            result.all_time.push(score_row(
+                id,
+                &player_name(&row, id)?,
+                &board_key(&row, id)?,
+                row.try_get("day")?,
+                breakdown(&play),
+            ));
+        }
+        for row in sqlx::query(CAREER).bind(&end).fetch_all(pool).await? {
+            let id = row.try_get("id")?;
+            let name = player_name(&row, id)?;
+            let (total, games): (i64, i64) = (row.try_get("total")?, row.try_get("games")?);
+            result
+                .career_total
+                .push(json!({"id":id, "name":name, "score":total, "games":games}));
+            result.career_average.push(
+                json!({"id":id, "name":name, "score":total as f64 / games as f64, "games":games}),
+            );
+        }
+        rank(&mut result.all_time, viewer);
+        result.all_time.truncate(10);
     }
     rank(&mut result.career_total, viewer);
     rank(&mut result.career_average, viewer);
