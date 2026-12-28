@@ -1,6 +1,8 @@
 import Papa from "papaparse";
 import blossom from "edmonds-blossom";
 
+import createScenarioSearch from "./scheduler_scenarios";
+
 // eslint-disable-next-line no-restricted-globals
 const workerScope = self;
 let workerState = null;
@@ -263,10 +265,8 @@ function cloneDate(date) {
   };
 }
 
-function buildNodes(schools, dates, seed) {
+function buildSchoolNodes(schools) {
   const schoolNodes = [];
-  const dateNodes = [];
-
   schools.forEach((school) => {
     if (school.desired_tournaments === 1) {
       schoolNodes.push(cloneSchool(school));
@@ -278,43 +278,66 @@ function buildNodes(schools, dates, seed) {
       schoolNodes.push(semesterOne, semesterTwo);
     }
   });
+  return schoolNodes;
+}
 
-  let oneToTwoIndex = 0;
-  dates.forEach((date) => {
+function buildDateNodes(date, numTournaments) {
+  if (numTournaments === 1) {
+    const unopposed = cloneDate(date);
+    unopposed.unopposed = true;
+    unopposed.active_tournament_count = 1;
+    return [unopposed];
+  }
+  if (numTournaments !== 2 && numTournaments !== 3) {
+    return [];
+  }
+  return ["North", "South", "Central"]
+    .slice(0, numTournaments)
+    .map((region) => ({
+      ...cloneDate(date),
+      region,
+      active_tournament_count: numTournaments,
+    }));
+}
+
+function buildNodes(schools, dates, seed) {
+  let flexibleIndex = 0;
+  const dateNodes = dates.flatMap((date) => {
     let numTournaments = date.num_tournaments;
     if (Array.isArray(numTournaments)) {
-      numTournaments = numTournaments[(seed >> oneToTwoIndex) & 1];
-      oneToTwoIndex += 1;
+      numTournaments =
+        numTournaments[Math.floor(seed / 2 ** flexibleIndex) % 2];
+      flexibleIndex += 1;
     }
-
-    if (numTournaments === 1) {
-      const unopposed = cloneDate(date);
-      unopposed.unopposed = true;
-      unopposed.active_tournament_count = 1;
-      dateNodes.push(unopposed);
-    } else if (numTournaments === 2) {
-      const north = cloneDate(date);
-      const south = cloneDate(date);
-      north.region = "North";
-      south.region = "South";
-      north.active_tournament_count = 2;
-      south.active_tournament_count = 2;
-      dateNodes.push(north, south);
-    } else if (numTournaments === 3) {
-      const north = cloneDate(date);
-      const south = cloneDate(date);
-      const central = cloneDate(date);
-      north.region = "North";
-      south.region = "South";
-      central.region = "Central";
-      north.active_tournament_count = 3;
-      south.active_tournament_count = 3;
-      central.active_tournament_count = 3;
-      dateNodes.push(north, south, central);
-    }
+    return buildDateNodes(date, numTournaments);
   });
+  return { schoolNodes: buildSchoolNodes(schools), dateNodes };
+}
 
-  return { schoolNodes, dateNodes };
+function canHost(school, date) {
+  return school.semester === "any" || school.semester === date.sem;
+}
+
+function buildScenarioSearch(schools, dates, settings) {
+  const schoolNodes = buildSchoolNodes(schools);
+  const slots = (date, numTournaments) =>
+    buildDateNodes(date, numTournaments).map((node) =>
+      schoolNodes.map((school) =>
+        canHost(school, node)
+          ? getPenalty(school, node, settings).penalty
+          : -Infinity,
+      ),
+    );
+  const isFlexible = (date) => Array.isArray(date.num_tournaments);
+  return createScenarioSearch(
+    schoolNodes.length,
+    dates
+      .filter((date) => !isFlexible(date))
+      .flatMap((date) => slots(date, date.num_tournaments)),
+    dates
+      .filter(isFlexible)
+      .map((date) => date.num_tournaments.map((count) => slots(date, count))),
+  );
 }
 
 function buildMatching(schools, dates, seed, settings) {
@@ -325,7 +348,7 @@ function buildMatching(schools, dates, seed, settings) {
   dateNodes.forEach((date, dateIndex) => {
     const vertexIndex = dateIndex + schoolNodes.length;
     schoolNodes.forEach((school, schoolIndex) => {
-      if (school.semester !== "any" && school.semester !== date.sem) {
+      if (!canHost(school, date)) {
         return;
       }
 
@@ -468,33 +491,44 @@ function serializeSchedule(bestSchedule, datesLookup) {
     });
 }
 
-function runSeedBatch(startSeed, endSeed) {
+function solveScenario(seed) {
   const { schools, datesLookup, settings } = workerState;
-  const dates = Object.values(datesLookup);
+  const { schedule, totalPenalty, unmatchedSchools } = buildMatching(
+    schools,
+    Object.values(datesLookup),
+    seed,
+    settings,
+  );
+  return {
+    best_seed: seed,
+    best_penalty: totalPenalty,
+    unmatched_schools: unmatchedSchools,
+    schedule: serializeSchedule(schedule, datesLookup),
+    output_text: makeOutputText(schedule, datesLookup, totalPenalty, seed),
+    summary: {
+      school_count: schools.length,
+      date_count: Object.keys(datesLookup).length,
+      scheduled_dates: Object.keys(schedule).length,
+      unmatched_school_count: unmatchedSchools.length,
+    },
+  };
+}
+
+function runSeedBatch(startSeed, endSeed) {
   let bestResult = null;
-
-  for (let seed = startSeed; seed < endSeed; seed += 1) {
-    const { schedule, totalPenalty, unmatchedSchools } = buildMatching(
-      schools,
-      dates,
-      seed,
-      settings,
-    );
-
-    if (!bestResult || totalPenalty > bestResult.best_penalty) {
-      bestResult = {
-        best_seed: seed,
-        best_penalty: totalPenalty,
-        unmatched_schools: unmatchedSchools,
-        schedule: serializeSchedule(schedule, datesLookup),
-        output_text: makeOutputText(schedule, datesLookup, totalPenalty, seed),
-        summary: {
-          school_count: schools.length,
-          date_count: Object.keys(datesLookup).length,
-          scheduled_dates: Object.keys(schedule).length,
-          unmatched_school_count: unmatchedSchools.length,
-        },
-      };
+  if (workerState.search) {
+    const best = workerState.search(startSeed, endSeed);
+    // Lower totals than this worker already reported cannot win the run.
+    if (best && best.total > workerState.reported) {
+      workerState.reported = best.total;
+      bestResult = solveScenario(best.seed);
+    }
+  } else {
+    for (let seed = startSeed; seed < endSeed; seed += 1) {
+      const result = solveScenario(seed);
+      if (!bestResult || result.best_penalty > bestResult.best_penalty) {
+        bestResult = result;
+      }
     }
   }
 
@@ -517,6 +551,12 @@ workerScope.onmessage = (event) => {
         schools,
         datesLookup,
         settings: payload.settings,
+        search: buildScenarioSearch(
+          schools,
+          Object.values(datesLookup),
+          payload.settings,
+        ),
+        reported: -Infinity,
       };
       workerScope.postMessage({ type: "initialized" });
       return;
