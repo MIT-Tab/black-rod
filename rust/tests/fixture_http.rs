@@ -14,6 +14,8 @@ mod duel;
 mod editorial;
 #[path = "fixture_http/grid.rs"]
 mod grid;
+#[path = "fixture_http/link_race.rs"]
+mod link_race;
 #[path = "fixture_http/live.rs"]
 mod live;
 #[path = "fixture_http/maintenance.rs"]
@@ -437,6 +439,7 @@ async fn postgres_http_responses_match_the_reference_fixture() {
     }
     people::exercise_profile_serialization(&pool).await;
     duel::exercise(&pool).await;
+    link_race::exercise(&pool).await;
 }
 
 #[test]

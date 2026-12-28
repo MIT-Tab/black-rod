@@ -1,0 +1,181 @@
+{% extends "base/base.html" %}
+{% block extra_head %}
+    {% render_bundle 'link-race' %}
+    <meta name="robots" content="noindex,nofollow">
+    <meta name="referrer" content="same-origin">
+{% endblock %}
+{% block title %}APDA Link Race{% endblock %}
+{% block content %}
+    {% macro clicks(n) %}{{ n }} click{% if n != 1 %}s{% endif %}{% endmacro %}
+    {% macro trail(pages, review=false) %}
+        <ol class="race-trail">
+            {% for page in pages %}
+                <li>
+                    {% if review and page.key %}<a href="/core/{{ page.key }}">{{ page.name }}</a>{% else %}{{ page.name }}{% endif %}
+                    {% if page.season and 'tournaments/' in page.key %} <span>{{ page.season }}</span>{% endif %}
+                </li>
+            {% endfor %}
+        </ol>
+    {% endmacro %}
+    {% macro ready() %}
+        <form method="post" class="race-actions">
+            {% csrf_token %}
+            <input type="hidden" name="round" value="{{ live.round }}">
+            {% if live.ready %}
+                <span>Waiting for {{ opponent }}…</span>
+                <button class="btn btn-outline-primary" name="action" value="cancel">Cancel</button>
+            {% else %}
+                {% if live.other_ready %}<span>{{ opponent }} is ready.</span>{% endif %}
+                <button class="btn btn-primary" name="action" value="ready">
+                    {% if live.round %}{% if live.other_ready %}Accept rematch{% else %}Rematch{% endif %}{% elif live.other_ready %}Start countdown{% else %}I’m ready{% endif %}
+                </button>
+            {% endif %}
+        </form>
+    {% endmacro %}
+    <main class="link-race{% if member and live.phase == 'playing' %} race-playing{% endif %}" data-link-race
+          {% if member %}data-room="{{ url }}" data-version="{{ live.version }}" data-phase="{{ live.phase }}"
+          data-now="{{ live.now }}" data-start="{{ live.starts or 0 }}" {% if solo %}data-solo{% endif %}{% endif %}>
+        <div class="race-top race-row">
+            <a href="/games/link-race/">← APDA Link Race</a>
+            {% if member and not solo and live.round %}<span>1v1 · Round {{ live.round }}</span>{% endif %}
+        </div>
+        {% for message in messages %}<p class="alert alert-warning" role="alert">{{ message }}</p>{% endfor %}
+        <p class="race-error" data-error hidden role="status"></p>
+        {% if not member %}
+            <h1>{{ opponent }} invited you to race</h1>
+            <p>Get from one debater to another by following links through APDA results. You’ll both see the same pair after the countdown. First to reach the target wins.</p>
+            <form method="post">
+                {% csrf_token %}
+                <button class="btn btn-primary" name="action" value="join">Join and get ready</button>
+            </form>
+        {% elif live.phase == "waiting" %}
+            {% if not opponent %}
+                <h1>Race a friend</h1>
+                <p>Send this link to one person. Once they join, you can start the countdown.</p>
+                <div class="race-copy">
+                    <input class="form-control" aria-label="1v1 invitation" value="{{ invite }}" readonly>
+                    <button class="btn btn-primary" type="button" data-copy>Copy link</button>
+                    <button class="btn btn-outline-primary" type="button" data-share hidden>Share</button>
+                </div>
+                <p role="status" data-copied></p>
+                <p>Waiting for your opponent to join…</p>
+            {% else %}
+                <h1>You vs. {{ opponent }}</h1>
+                <p>Follow links to reach the target first. The pair appears when the countdown ends.</p>
+                {{ ready() }}
+            {% endif %}
+        {% elif live.phase == "countdown" %}
+            <div class="race-countdown">
+                <h1>You vs. {{ opponent }}</h1>
+                <p>Starting in</p>
+                <strong data-clock role="timer">…</strong>
+                <noscript><a href="{{ url }}">Refresh to start</a></noscript>
+            </div>
+        {% elif live.phase == "finished" %}
+            <h1 tabindex="-1">{% if solo %}{% if won %}You found {{ goal.name }}{% else %}You gave up{% endif %}{% elif won %}You won!{% else %}{{ opponent }} won{% endif %}</h1>
+            <p class="race-result">
+                {% if conceded and not solo %}{% if won %}{{ opponent }} conceded.{% else %}You conceded.{% endif %}{% endif %}
+                <strong>{{ elapsed }}</strong> · {% if solo %}{{ clicks(live.clicks) }}{% else %}Series {{ score }}{% endif %}
+                {% if optimal %} · Shortest possible route{% endif %}
+            </p>
+            {% if solo %}
+                <form method="post" action="/games/link-race/" class="race-actions">
+                    {% csrf_token %}
+                    <button class="btn btn-primary" name="action" value="random">New race</button>
+                    {% if challenge %}
+                        <button type="button" class="btn btn-outline-primary" data-copy
+                            data-challenge="{{ challenge }}">Copy challenge</button>
+                    {% endif %}
+                </form>
+                <p role="status" data-copied></p>
+            {% else %}
+                {{ ready() }}
+            {% endif %}
+            <section class="race-review">
+                <h2>Your route · {{ clicks(live.clicks) }}</h2>
+                {{ trail(path, true) }}
+                {% if not solo %}
+                    <h2>{{ opponent }}’s route · {{ clicks(live.other_clicks) }}</h2>
+                    {{ trail(other_path, true) }}
+                {% endif %}
+                {% if shortest %}
+                    <h2>{% if optimal %}Another shortest route{% else %}Shortest route{% endif %} · {{ clicks(minimum) }}</h2>
+                    {{ trail(shortest, true) }}
+                {% endif %}
+            </section>
+        {% else %}
+            <form method="post" class="race-board" data-board="{{ current.key }}">
+                {% csrf_token %}
+                <input type="hidden" name="round" value="{{ live.round }}">
+                <input type="hidden" name="clicks" value="{{ live.clicks }}">
+                <header class="race-target">
+                    <div class="race-row">
+                        <div class="race-find">
+                            <strong>Find {{ goal.name }}</strong>
+                            <span>{{ goal.detail }}</span>
+                        </div>
+                        <div class="race-time">
+                            <strong data-clock role="timer">0:00</strong>
+                            <span>{{ clicks(live.clicks) }}</span>
+                        </div>
+                    </div>
+                    {% if not solo %}<div class="race-opponent">{{ opponent }} · <span data-other>{{ clicks(live.other_clicks) }}</span></div>{% endif %}
+                </header>
+                <div class="race-tools">
+                    {% if back %}<button type="submit" name="go" value="{{ back.key }}" title="Back to {{ back.name }} (one click)" class="race-back">← Back</button>{% endif %}
+                    <details>
+                        <summary>Your route</summary>
+                        {{ trail(path) }}
+                    </details>
+                    <details class="race-concede">
+                        <summary>{% if solo %}Give up{% else %}Concede{% endif %}</summary>
+                        <button class="btn btn-outline-danger" name="action" value="concede">{% if solo %}End race and show route{% else %}Concede to {{ opponent }}{% endif %}</button>
+                    </details>
+                </div>
+                {% if unavailable %}
+                    <p role="status">A record in this race is no longer available. <a href="/games/link-race/">Choose another pair</a></p>
+                {% else %}
+                    <h1 tabindex="-1">{{ current.name }}</h1>
+                    {% if current.schools or current.season %}
+                        <div class="race-description">
+                            {% if current.tournament and current.schools %}Hosted by {% endif %}
+                            {% for school in current.schools %}
+                                <button name="go" value="{{ school.key }}">{{ school.name }}</button>{% if not loop.last %}, {% endif %}
+                            {% endfor %}
+                            {% if current.schools and current.season %} · {% endif %}{{ current.season or "" }}
+                        </div>
+                    {% endif %}
+                    {% if current.sections|length > 1 %}
+                        <nav aria-label="Jump to links" class="race-jump">
+                            {% for section in current.sections %}<a href="#links-{{ loop.index }}">{{ section.title }}</a>{% endfor %}
+                        </nav>
+                    {% endif %}
+                    <div class="race-sections">
+                        {% for section in current.sections %}
+                            <section id="links-{{ loop.index }}">
+                                <div class="race-row">
+                                    <h2>{{ section.title }} <span>{{ section.items|length }}</span></h2>
+                                    {% if section.by_year %}
+                                        <label hidden>Last season <select data-season><option value="">All</option></select></label>
+                                    {% endif %}
+                                </div>
+                                <div class="race-links">
+                                    {% for item in section.items %}
+                                        {% if section.by_year and (loop.first or item.season != loop.previtem.season) %}
+                                            <h3>{{ item.season or "Season unknown" }}</h3>
+                                        {% endif %}
+                                        <button name="go" value="{{ item.key }}">
+                                            <span>{{ item.name }}</span>
+                                            {% if item.detail and not section.by_year %}<small>{{ item.detail }}</small>{% endif %}
+                                            {% for award in item.awards %}<small>{{ award }}</small>{% endfor %}
+                                        </button>
+                                    {% endfor %}
+                                </div>
+                            </section>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            </form>
+        {% endif %}
+    </main>
+{% endblock %}

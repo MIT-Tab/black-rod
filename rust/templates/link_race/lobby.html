@@ -1,0 +1,73 @@
+{% extends "base/base.html" %}
+{% block extra_head %}
+    {% render_bundle 'link-race' %}
+{% endblock %}
+{% block title %}APDA Link Race · Games{% endblock %}
+{% block content %}
+    <main class="link-race race-lobby">
+        <a href="/games/">← Games</a>
+        <h1>APDA Link Race</h1>
+        <p>Get from one debater to another using only links to partners, schools, tournaments and teams. Every click counts, even going back.</p>
+        {% for message in messages %}<p class="alert alert-warning" role="alert">{{ message }}</p>{% endfor %}
+        {% if course %}
+            <section class="race-course">
+                <div class="race-row">
+                    <h2>{{ label }}</h2>
+                    <a href="/games/link-race/?shuffle=1" class="race-shuffle">
+                        <svg viewBox="0 0 20 20" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                            <path d="M2 5h2c5 0 6 10 11 10h3m-3-3 3 3-3 3M2 15h2c1.7 0 3-1.4 4-3m4-4c1-1.6 2-3 4-3h2m-3-3 3 3-3 3"/>
+                        </svg>
+                        Shuffle
+                    </a>
+                </div>
+                <div class="race-stops">
+                    <div class="race-stop">
+                        <span>Start at</span>
+                        <strong>{{ start.name }}</strong>
+                        <span>{{ start.detail }}</span>
+                    </div>
+                    <div class="race-stop">
+                        <span>Find</span>
+                        <strong>{{ goal.name }}</strong>
+                        <span>{{ goal.detail }}</span>
+                    </div>
+                </div>
+                <form method="post" action="/games/link-race/" class="race-actions">
+                    {% csrf_token %}
+                    <input type="hidden" name="from" value="{{ course.start }}">
+                    <input type="hidden" name="to" value="{{ course.goal }}">
+                    <button class="btn btn-primary" name="action" value="solo">Start solo race</button>
+                    {% if not daily %}<a href="/games/link-race/">Today’s race</a>{% endif %}
+                </form>
+            </section>
+            <form class="race-friend race-row" method="post" action="/games/link-race/">
+                {% csrf_token %}
+                <div>
+                    <h2>Race a friend</h2>
+                    <p>First to the finish wins. You’ll both see a fresh pair when the countdown ends.</p>
+                </div>
+                <button class="btn btn-outline-primary" name="action" value="invite">Create 1v1 link</button>
+            </form>
+        {% elif daily %}
+            <p role="status">There aren’t enough connected results for a race yet.</p>
+        {% else %}
+            <p role="status">This pair is unavailable. <a href="/games/link-race/">Try today’s race</a></p>
+        {% endif %}
+        {% if recent %}
+            <section class="race-recent">
+                <h2>Recent races</h2>
+                {% for race in recent %}
+                    <a href="/games/link-race/{{ race.code }}/" class="race-row">
+                        <span>
+                            {% if race.opponent %}<strong>vs. {{ race.opponent }}</strong>{% elif not race.solo %}<strong>Invite a friend</strong>{% endif %}
+                            {% if race.start %}<span>{{ race.start.name }} → {{ race.goal.name }}</span>{% endif %}
+                        </span>
+                        <span>
+                            {% if race.outcome %}{{ race.outcome }} · {{ race.clicks }} click{% if race.clicks != 1 %}s{% endif %}{% elif race.start %}Resume{% elif race.opponent %}Open room{% else %}Get link{% endif %} →
+                        </span>
+                    </a>
+                {% endfor %}
+            </section>
+        {% endif %}
+    </main>
+{% endblock %}

@@ -118,6 +118,10 @@ function initPageModules() {
     import(/* webpackChunkName: "replay" */ "./replay");
   }
 
+  if (document.querySelector("[data-link-race]")) {
+    import(/* webpackChunkName: "link-race-app" */ "./link_race");
+  }
+
   if (document.querySelector("[data-immaculate-grid]")) {
     import(/* webpackChunkName: "immaculate-grid-app" */ "./immaculate_grid");
   }

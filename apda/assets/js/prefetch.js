@@ -12,7 +12,6 @@ const ALLOWED_PREFIXES = [
   "/core/coty",
   "/DOTY",
   "/stats/",
-  "/games/",
 ];
 
 const BLOCKED_SUBSTRINGS = [
@@ -57,6 +56,7 @@ function isPrefetchable(anchor) {
   const { pathname } = url;
   const allowed =
     pathname === "/" ||
+    pathname === "/games/" ||
     ALLOWED_PREFIXES.some((prefix) => pathname.startsWith(prefix));
   if (!allowed) return false;
   if (BLOCKED_SUBSTRINGS.some((segment) => pathname.includes(segment))) {

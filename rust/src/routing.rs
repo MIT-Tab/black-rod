@@ -13,11 +13,11 @@ use axum::{Router, routing::get};
 
 use crate::{
     AppState, account, admin, agent, autocomplete, bylaws, claims, debater_profile, directory,
-    discovery, doty, elo, entity_delete, entity_forms, exports, generated_code, immaculate, live,
-    login, merge_requests, motion, oauth, oty_guide, oty_guide_api, oty_guide_options, partnership,
-    private_api, recent_results, replay, resource, robots, schedule, scheduling, school_admin,
-    school_profile, schools, search, site_admin, standings, stats, summernote, team_profile,
-    tournament_import, tournament_profile, video, web,
+    discovery, doty, elo, entity_delete, entity_forms, exports, generated_code, immaculate,
+    link_race, live, login, merge_requests, motion, oauth, oty_guide, oty_guide_api,
+    oty_guide_options, partnership, private_api, recent_results, replay, resource, robots,
+    schedule, scheduling, school_admin, school_profile, schools, search, site_admin, standings,
+    stats, summernote, team_profile, tournament_import, tournament_profile, video, web,
 };
 
 fn api_routes() -> Router<AppState> {
@@ -285,6 +285,14 @@ pub fn app(state: AppState) -> Router {
         .route("/auth/logout/", axum::routing::post(login::logout))
         .route("/standings/replay/", get(web::show))
         .route("/games/", get(web::show))
+        .route(
+            "/games/link-race/",
+            get(link_race::lobby).post(link_race::lobby),
+        )
+        .route(
+            "/games/link-race/{code}/",
+            get(link_race::room).post(link_race::room),
+        )
         .route("/immaculate-grid/", get(immaculate::daily))
         .route(
             "/immaculate-grid/incognito/",
