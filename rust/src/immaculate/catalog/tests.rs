@@ -737,6 +737,53 @@ async fn wins_without_an_award_need_the_speaker_list_of_that_division() {
 }
 
 #[tokio::test]
+async fn attendance_counts_every_team_once_per_tournament() {
+    let tournaments = [
+        (1, "2025-09-06"),
+        (2, "2025-09-13"),
+        (3, "2025-09-20"),
+        (4, "2025-09-27"),
+        (5, "2025-10-04"),
+        (6, "2027-09-04"),
+    ];
+    // Imports created team 31 for debaters 1 and 3 and team 32 for debater 2 and an unknown partner.
+    let sql = [
+        placed(1, 1, &[1, 2]),
+        "INSERT INTO core_debater (id,first_name,last_name,status,dino_judge_contact_opt_in,dino_to_contact_opt_in,
+            region,temporary,elo_manual_opt,synthetic)
+         VALUES (31,'Unknown','Partner',1,FALSE,FALSE,'[]',FALSE,'',TRUE);
+         INSERT INTO core_team (id,name,short_name,synthetic) VALUES (31,'Import','',TRUE),(32,'Import 2','',TRUE);
+         INSERT INTO core_team_debaters (team_id,debater_id) VALUES (31,1),(31,3),(32,2),(32,31);
+         INSERT INTO core_round (tournament_id,gov_id,opp_id,round_number,victor,import_key,import_origin,metadata,round_label,stage)
+         VALUES (1,31,32,1,1,'','','{}','P1','prelim'),(2,31,32,1,1,'','','{}','P1','prelim'),
+                (2,32,31,2,2,'','','{}','P2','prelim'),(3,32,31,1,2,'','','{}','P1','prelim'),
+                (5,31,32,1,0,'','','{}','P1','prelim'),(5,31,32,2,7,'','','{}','P2','prelim'),
+                (6,31,32,1,1,'','','{}','P1','prelim');
+         INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+         VALUES (31,4,1,-1,FALSE,FALSE);"
+            .to_owned(),
+    ]
+    .concat();
+    let pool = small_circuit(&tournaments, &sql).await;
+    let mut conn = pool.acquire().await.unwrap();
+    let day: NaiveDate = "2026-12-28".parse().unwrap();
+    let catalog = load(&mut conn, day, &["partner_count".to_owned()])
+        .await
+        .unwrap();
+    // Tournament 5 has an unfinished round and a bye. Tournament 6 is in the future.
+    let attended = |person: &str| catalog.rarity[person].attendance.unwrap().tournaments;
+    assert_eq!(["d1", "d2", "d3", "d21"].map(attended), [4, 3, 4, 1]);
+    assert_eq!(
+        people(&catalog, "attendance_semester:3"),
+        BTreeSet::from(["d1", "d3"].map(str::to_owned))
+    );
+    assert!(!catalog.rarity.contains_key("d31"));
+    // Imported teams add nothing but attendance.
+    assert_eq!(catalog.progress["partner_count"]["d1"], 1);
+    assert_eq!(catalog.progress["partner_count"]["d3"], 0);
+}
+
+#[tokio::test]
 async fn a_final_tournament_is_the_last_one_attended_and_a_year_old() {
     let tournaments = [
         (1, "2016-10-01"),
@@ -781,9 +828,6 @@ async fn a_final_tournament_is_the_last_one_attended_and_a_year_old() {
         "Did not place at their final tournament"
     );
     assert_eq!(explain("d1"), None, "attendance was not on file yet");
-    // Imported rounds decide this clue alone. They add no attendance or partners.
-    assert_eq!(catalog.rarity["d5"].attendance.unwrap().tournaments, 1);
-    assert_eq!(catalog.rarity["d6"].attendance.unwrap().tournaments, 2);
 
     let next_day = load(&mut conn, day + chrono::Days::new(1), &[])
         .await

@@ -93,15 +93,13 @@ const CO_HOSTS: &str = "
     FROM core_tournament_co_hosts
 ";
 const TEAMS_SQLITE: &str = "
-    SELECT COALESCE(group_concat(
-        m.team_id || ',' || m.debater_id || ',' || CASE WHEN t.synthetic THEN 1 ELSE 0 END, ';'), '')
-    FROM core_team_debaters m JOIN core_team t ON t.id = m.team_id JOIN core_debater d ON d.id = m.debater_id
+    SELECT COALESCE(group_concat(m.team_id || ',' || m.debater_id, ';'), '')
+    FROM core_team_debaters m JOIN core_debater d ON d.id = m.debater_id
     WHERE NOT d.synthetic AND NOT d.temporary
 ";
 const TEAMS_POSTGRES: &str = "
-    SELECT COALESCE(string_agg(CAST(m.team_id AS TEXT) || ',' || CAST(m.debater_id AS TEXT) || ','
-        || CASE WHEN t.synthetic THEN '1' ELSE '0' END, ';'), '')
-    FROM core_team_debaters m JOIN core_team t ON t.id = m.team_id JOIN core_debater d ON d.id = m.debater_id
+    SELECT COALESCE(string_agg(CAST(m.team_id AS TEXT) || ',' || CAST(m.debater_id AS TEXT), ';'), '')
+    FROM core_team_debaters m JOIN core_debater d ON d.id = m.debater_id
     WHERE NOT d.synthetic AND NOT d.temporary
 ";
 const TEAM_RESULTS_SQLITE: &str = "
@@ -148,13 +146,20 @@ const TOURNAMENT_DETAILS_POSTGRES: &str = "
     SELECT CAST(COALESCE(json_agg(json_build_array(CAST(id AS BIGINT), CAST(date AS TEXT), CAST(num_teams AS BIGINT), CAST(qual_type AS BIGINT))), '[]'::json) AS TEXT)
     FROM core_tournament WHERE CAST(date AS TEXT) <= $1
 ";
-const ATTENDANCE_ROUNDS_SQLITE: &str = "
-    SELECT COALESCE(group_concat(tournament_id || ',' || gov_id || ',' || opp_id, ';'), '')
-    FROM core_round WHERE victor NOT IN (0, 7)
+// Every team with a result or a finished round took part, including the teams that imports create.
+const ATTENDANCE_SQLITE: &str = "
+    SELECT COALESCE(group_concat(team_id || ',' || tournament_id, ';'), '') FROM (
+        SELECT team_id, tournament_id FROM core_teamresult
+        UNION ALL SELECT gov_id, tournament_id FROM core_round WHERE victor NOT IN (0, 7)
+        UNION ALL SELECT opp_id, tournament_id FROM core_round WHERE victor NOT IN (0, 7)
+    )
 ";
-const ATTENDANCE_ROUNDS_POSTGRES: &str = "
-    SELECT COALESCE(string_agg(CAST(tournament_id AS TEXT) || ',' || CAST(gov_id AS TEXT) || ',' || CAST(opp_id AS TEXT), ';'), '')
-    FROM core_round WHERE victor NOT IN (0, 7)
+const ATTENDANCE_POSTGRES: &str = "
+    SELECT COALESCE(string_agg(CAST(team_id AS TEXT) || ',' || CAST(tournament_id AS TEXT), ';'), '') FROM (
+        SELECT team_id, tournament_id FROM core_teamresult
+        UNION ALL SELECT gov_id, tournament_id FROM core_round WHERE victor NOT IN (0, 7)
+        UNION ALL SELECT opp_id, tournament_id FROM core_round WHERE victor NOT IN (0, 7)
+    ) attendance
 ";
 const HIDDEN: &str = "
     SELECT CAST(d.id AS BIGINT) AS id, CAST(d.alias_group_id AS BIGINT) AS alias_group
@@ -387,7 +392,6 @@ struct Career {
     novice_breaks: HashSet<i64>,
     novice_awards: HashSet<i64>,
     varsity_awards: HashMap<i64, Option<i32>>, // Tournament to season.
-    last_attended: Option<NaiveDate>,
 }
 
 impl Career {
@@ -405,7 +409,6 @@ impl Career {
         self.season(event.season, event.season, school.is_some());
         self.latest_tournament = self.latest_tournament.max(Some(event.day));
         self.attended.insert(event.id, event.day);
-        self.last_attended = self.last_attended.max(Some(event.day));
         if let Some(school) = school {
             self.school_tournaments
                 .entry(school)
@@ -427,8 +430,6 @@ struct History {
     careers: HashMap<String, Career>,
     affiliations: HashMap<i64, i64>,
     teams: HashMap<i64, Vec<i64>>,
-    // Round imports create their own teams. They show who attended and nothing else.
-    imported_teams: HashMap<i64, Vec<i64>>,
     partners: HashMap<String, HashMap<String, HashSet<i64>>>,
     // Every place on file by tournament and division.
     breaks: HashMap<(i64, i64), HashSet<i64>>,
@@ -660,19 +661,9 @@ async fn profiles(
             affiliated,
         );
     }
-    bulk::int_triples(
-        conn,
-        TEAMS_SQLITE,
-        TEAMS_POSTGRES,
-        |team, debater, imported| {
-            let teams = if imported == 0 {
-                &mut history.teams
-            } else {
-                &mut history.imported_teams
-            };
-            teams.entry(team).or_default().push(debater);
-        },
-    )
+    bulk::int_pairs(conn, TEAMS_SQLITE, TEAMS_POSTGRES, |team, debater| {
+        history.teams.entry(team).or_default().push(debater);
+    })
     .await?;
     Ok(())
 }
@@ -1656,7 +1647,7 @@ fn absence_clues(
         !awarded(id) && recorded(history.speakers.get(&(**id, **division)), 5)
     });
     let mut final_win = None;
-    if let Some(last) = career.last_attended {
+    if let Some(&last) = career.attended.values().max() {
         let finish = career
             .attended
             .iter()
@@ -1754,25 +1745,15 @@ pub(super) async fn load(
         tournament_dates.insert(id, parsed);
         weights.insert(id, tournament_weight(teams, kind));
     }
-    bulk::int_triples(
+    bulk::int_pairs(
         conn,
-        ATTENDANCE_ROUNDS_SQLITE,
-        ATTENDANCE_ROUNDS_POSTGRES,
-        |tournament, gov, opp| {
+        ATTENDANCE_SQLITE,
+        ATTENDANCE_POSTGRES,
+        |team, tournament| {
             if let Some(&event_date) = tournament_dates.get(&tournament) {
-                for team in [gov, opp] {
-                    for (members, imported) in [
-                        (history.teams.get(&team), false),
-                        (history.imported_teams.get(&team), true),
-                    ] {
-                        for id in members.into_iter().flatten() {
-                            if let Some(career) = history.careers.get_mut(&catalog.aliases[id]) {
-                                career.last_attended = career.last_attended.max(Some(event_date));
-                                if !imported {
-                                    career.attended.insert(tournament, event_date);
-                                }
-                            }
-                        }
+                for id in history.teams.get(&team).into_iter().flatten() {
+                    if let Some(career) = history.careers.get_mut(&catalog.aliases[id]) {
+                        career.attended.insert(tournament, event_date);
                     }
                 }
             }
