@@ -4,6 +4,7 @@
 @use "ui/forms";
 @use "ui/overlays";
 @use "ui/utilities";
+@use "public";
 @use "mobile-results";
 @use "standings";
 
@@ -30,7 +31,10 @@ nav.navbar {
     font-weight: 600 !important;
 }
 
-.select2 {
+// Autocomplete's default 20em minimum can exceed the entire form on a phone.
+.select2.select2-container {
+    min-width: 0;
+    max-width: 100%;
     width: 100% !important;
 }
 
@@ -55,7 +59,7 @@ nav.navbar {
 }
 
 .shaded {
-    background-color: rgba(0, 0, 0, 0.05);
+    background-color: var(--ui-stripe);
 }
 
 .replay-panel {
@@ -122,7 +126,7 @@ nav.navbar {
     width: 100%;
     height: 1.5rem;
     margin: 0.625rem 0 0;
-    accent-color: #045fb0;
+    accent-color: var(--link);
 }
 
 .replay-ticks {
@@ -358,8 +362,8 @@ nav.navbar {
 
     dt, dd {
         margin: 0;
-        padding: 0.45rem 0;
-        border-bottom: 1px solid var(--ui-line);
+        padding: 0.45rem 0.625rem;
+        &:nth-of-type(even) { background: var(--ui-stripe); }
     }
 
     dt { font-weight: 400; }

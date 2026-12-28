@@ -22,25 +22,38 @@
   &:hover { text-decoration: none; }
 }
 
-.nav-tabs {
-  border-bottom: 1px solid var(--ui-border);
+.nav-tabs, .nav-pills {
+  align-items: center;
+  gap: 0.25rem 1.25rem;
 
   .nav-link {
-    margin-bottom: -1px;
-    border: 1px solid transparent;
-    border-radius: var(--ui-radius) var(--ui-radius) 0 0;
+    padding: 0.5rem 0;
+    color: var(--link);
+    font-weight: 400;
 
-    &:hover { background: var(--ui-subtle); }
-    &.active {
-      color: var(--ui-ink);
-      background: var(--ui-surface);
-      border-color: var(--ui-border) var(--ui-border) var(--ui-surface);
+    &:is(:hover, .active) {
+      color: var(--heading);
+      text-decoration: underline;
+      text-underline-offset: 0.3em;
+      text-decoration-thickness: 1px;
     }
+    &.active { font-weight: 700; }
+  }
+
+  .dropdown-toggle.active {
+    padding: 0.45rem 0.75rem;
+    font-size: 0.9375rem;
+    font-weight: 500;
+    border-radius: var(--ui-radius);
+    background: var(--nav-background);
+    color: white;
+    text-decoration: none;
+    white-space: nowrap;
+
+    &:hover, &[aria-expanded="true"] { background: #204282; }
   }
 }
 
-.nav-pills .nav-link { border-radius: var(--ui-radius); }
-.nav-pills .nav-link.active { background: var(--ui-accent); color: white; }
 .nav-fill > * { flex: 1 1 auto; }
 .nav-fill .nav-link { text-align: center; }
 
@@ -86,7 +99,7 @@
   width: 100%;
   padding: 0.3rem 0.65rem;
   color: inherit;
-  border-radius: 0.25rem;
+  border-radius: var(--ui-radius);
   white-space: nowrap;
   text-align: left;
 
@@ -102,10 +115,10 @@ dialog.modal {
   max-height: calc(100% - 1.5rem);
   padding: 0;
   border: 1px solid var(--ui-border);
-  border-radius: 0.75rem;
+  border-radius: var(--ui-radius);
   background: var(--ui-surface);
   color: var(--ui-ink);
-  box-shadow: 0 22px 60px rgb(16 34 54 / 24%);
+  box-shadow: 0 5px 20px rgb(13 28 43 / 16%);
 
   &::backdrop { background: rgb(15 26 43 / 54%); }
 }

@@ -4,8 +4,6 @@
         <meta charset="utf-8">
         <meta name="viewport" content="width=device-width, initial-scale=1">
         {% load static %}
-        <link rel="preload" as="font" type="font/woff2" href="{% static 'fonts/bvp-600.woff2' %}" crossorigin>
-        <link rel="preload" as="font" type="font/woff2" href="{% static 'fonts/bvp-400.woff2' %}" crossorigin>
         {% include "base/_theme_head.html" %}
         {% load render_bundle from webpack_loader %}
         {% render_bundle 'main' %}

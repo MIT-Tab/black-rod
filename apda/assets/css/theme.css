@@ -1,44 +1,17 @@
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 400;
-  font-display: block;
-  src: url("/static/fonts/bvp-400.woff2") format("woff2");
-}
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 500;
-  font-display: block;
-  src: url("/static/fonts/bvp-500.woff2") format("woff2");
-}
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 600;
-  font-display: block;
-  src: url("/static/fonts/bvp-600.woff2") format("woff2");
-}
-@font-face {
-  font-family: "Be Vietnam Pro";
-  font-style: normal;
-  font-weight: 700;
-  font-display: block;
-  src: url("/static/fonts/bvp-700.woff2") format("woff2");
-}
-
 :root {
   color-scheme: light;
   --page-background: #fff;
   --surface: #fff;
-  --surface-alt: #f8f9fa;
-  --surface-hover: #edf0f4;
-  --ink: #212529;
-  --muted-ink: #6c757d;
-  --line: #dee2e6;
-  --link: #045fb0;
-  --link-hover: #034c8c;
-  --nav-background: #045fb0;
+  --surface-alt: #f5f8fc;
+  --surface-hover: #edf3fa;
+  --ink: #202b3a;
+  --muted-ink: #56667a;
+  --line: #d8e1ec;
+  --link: #204282;
+  --link-hover: #103466;
+  --nav-background: #103466;
+  --heading: var(--nav-background);
+  --site-font: "Source Sans 3 Variable", system-ui, sans-serif;
 }
 
 :root[data-theme="dark"] {
@@ -50,9 +23,10 @@
   --ink: #e5ebf4;
   --muted-ink: #aebccc;
   --line: #3c4a5b;
-  --link: #8bc4ff;
+  --link: #b6d1fc;
   --link-hover: #bedfff;
-  --nav-background: #172e49;
+  --nav-background: #10315d;
+  --heading: var(--ink);
 }
 
 html[data-theme="dark"] {
@@ -74,8 +48,8 @@ html[data-theme="dark"] {
   overflow-wrap: anywhere;
 }
 
-html body {
-  font-family: "Be Vietnam Pro", system-ui, -apple-system, "Segoe UI", sans-serif;
+body {
+  font-family: var(--site-font);
 }
 
 /* Top unified APDA navbar styles are served from canonical /static/apda-nav/apda-nav.css */

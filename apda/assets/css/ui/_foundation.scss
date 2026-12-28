@@ -5,16 +5,18 @@
   --ui-line: var(--line, #e2e8f0);
   --ui-surface: var(--surface, #fff);
   --ui-subtle: var(--surface-alt, #f5f7fa);
-  --ui-accent: var(--link, #045fb0);
+  --ui-accent: var(--link, #204282);
   --ui-focus: #2474cc;
-  --ui-radius: 0.4rem;
+  --ui-radius: 3px;
+  --ui-stripe: color-mix(in srgb, var(--surface-hover) 50%, var(--page-background));
+  --ui-control-border: #96a7bc;
 }
 
 *, ::before, ::after { box-sizing: border-box; }
 
 body {
   margin: 0;
-  font: 400 0.9rem/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 400 1rem/1.45 var(--site-font);
   color: var(--ui-ink);
   text-align: left;
 }
@@ -23,13 +25,14 @@ h1, h2, h3, h4, h5, h6, .h1, .h2, .h3, .h4, .h5, .h6 {
   margin: 0 0 0.5rem;
   font-weight: 600;
   line-height: 1.2;
+  color: var(--heading);
 }
 
-h1, .h1 { font-size: 2.25rem; letter-spacing: -0.025em; }
-h2, .h2 { font-size: 1.85rem; letter-spacing: -0.018em; }
-h3, .h3 { font-size: 1.55rem; letter-spacing: -0.015em; }
+h1, .h1 { font-size: 2rem; }
+h2, .h2 { font-size: 1.625rem; }
+h3, .h3 { font-size: 1.425rem; }
 h4, .h4 { font-size: 1.35rem; }
-h5, .h5 { font-size: 1.15rem; }
+h5, .h5 { font-size: 1.25rem; }
 h6, .h6 { font-size: 1rem; }
 
 p, ul, ol, dl, figure, blockquote { margin: 0 0 1rem; }
@@ -44,7 +47,7 @@ a {
   color: var(--ui-accent);
   text-decoration: none;
 
-  &:hover { color: #0b4382; text-decoration: underline; }
+  &:hover { color: var(--link-hover); text-decoration: underline; }
 }
 a:not([href]) { color: inherit; text-decoration: none; }
 
