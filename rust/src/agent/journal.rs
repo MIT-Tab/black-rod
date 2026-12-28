@@ -261,6 +261,69 @@ impl Table {
         Ok(())
     }
 
+    /// Every row must set the same columns.
+    pub(crate) async fn update_many(
+        &self,
+        conn: &mut AnyConnection,
+        rows: &[(i64, Map<String, Value>)],
+    ) -> Result<(), ApiError> {
+        let Some((_, first)) = rows.first().filter(|(_, first)| !first.is_empty()) else {
+            return Ok(());
+        };
+        let fields = first
+            .keys()
+            .map(|name| {
+                self.fields
+                    .get(name)
+                    .map(|field| (name, field))
+                    .ok_or(ApiError::Serialization)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        // PostgreSQL and SQLite both name the columns of a VALUES list column1, column2, ...
+        let assignments = fields
+            .iter()
+            .enumerate()
+            .map(|(index, (_, field))| format!("\"{}\"=changed.column{}", field.column, index + 2))
+            .collect::<Vec<_>>()
+            .join(",");
+        let sqlite = conn.backend_name() == "SQLite";
+        let chunk_size = if sqlite {
+            (900 / fields.len()).max(1)
+        } else {
+            500
+        };
+        for chunk in rows.chunks(chunk_size) {
+            let mut bound = Vec::with_capacity(chunk.len() * fields.len());
+            let mut values = Vec::with_capacity(chunk.len());
+            for (id, row) in chunk {
+                if row.len() != fields.len() {
+                    return Err(ApiError::Serialization);
+                }
+                let mut columns = vec![format!("CAST({id} AS BIGINT)")];
+                for (name, field) in &fields {
+                    columns.push(Self::expression(field, bound.len() + 1, sqlite));
+                    let value = row.get(*name).ok_or(ApiError::Serialization)?;
+                    bound.push(Self::storage_param(field, value, sqlite));
+                }
+                values.push(format!("({})", columns.join(",")));
+            }
+            let table = &self.table;
+            let statement = format!(
+                "UPDATE \"{table}\" SET {assignments} FROM (VALUES {}) changed WHERE \"{table}\".id=changed.column1",
+                values.join(",")
+            );
+            let mut query = sqlx::query(AssertSqlSafe(statement));
+            for value in bound {
+                query = query.bind(value);
+            }
+            let updated = query.execute(&mut *conn).await.map_err(storage_error)?;
+            if updated.rows_affected() != chunk.len() as u64 {
+                return Err(sqlx::Error::RowNotFound.into());
+            }
+        }
+        Ok(())
+    }
+
     pub(crate) async fn write(
         &self,
         conn: &mut AnyConnection,
