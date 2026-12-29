@@ -11,7 +11,7 @@ use super::{
     catalog::{
         AWARD_WITHOUT_BREAK, CareerRarity, Catalog, Category, OTY_AWARDS, PARTNERS_TOGETHER,
         RECENT_TOP_SPEAKER, TOP_FIVE_NOVICE_SPEAKER, TOP_SPEAKER_TEAM_FINALS, TOURNAMENT_WIN,
-        WIN_WITHOUT_AWARD, WON_FINAL,
+        WIN_WITHOUT_AWARD, WON_LAST_PLACEMENT,
     },
     scoring::{Board, Clue, WIDTH},
 };
@@ -28,6 +28,7 @@ const BROAD: &[&str] = &[
     "speaker:Pro-Am:5",
     AWARD_WITHOUT_BREAK,
     WIN_WITHOUT_AWARD,
+    WON_LAST_PLACEMENT,
     PARTNERS_TOGETHER,
     "novice_breaks:4",
     "winning_seasons:2",
@@ -46,7 +47,6 @@ const ONE_PER_BOARD: &[&[&str]] = &[
         "top_speaker_team_round:4",
         "top_speaker_team_round:8",
         "top_speaker_team_round:16",
-        WON_FINAL,
     ],
     // Top speaker.
     &[
@@ -260,17 +260,12 @@ fn cooldowns(day: NaiveDate, history: &[HistoryBoard]) -> (HashSet<&str>, HashSe
     (clues, pairs)
 }
 
-fn minimums(scarce: bool) -> (usize, usize) {
-    if scarce { (5, 3) } else { (15, 10) }
+fn minimums(partnered: bool) -> (usize, usize) {
+    if partnered { (5, 3) } else { (15, 10) }
 }
 
 fn partner(clue: &Category) -> bool {
     matches!(clue.kind().0, "partner" | "partner_school")
-}
-
-/// Few people fit these however well known they are, so a square needs fewer answers.
-fn scarce(clue: &Category) -> bool {
-    partner(clue) || clue.display.key == WON_FINAL
 }
 
 /// Whether an entry of the lists above means this clue.
@@ -639,7 +634,6 @@ struct FastCandidate<'a> {
     key: &'a str,
     slot: Slot,
     is_partner: bool,
-    is_scarce: bool,
     people_count: usize,
     bits: Vec<u64>,
     partner_subject_pid: Option<usize>,
@@ -667,7 +661,7 @@ fn fast_compatible(
         return false;
     }
     let partnered = first.is_partner || second.is_partner;
-    let (minimum, recent) = minimums(first.is_scarce || second.is_scarce);
+    let (minimum, recent) = minimums(partnered);
     let mut overlap = 0_usize;
     let mut recent_count = 0_usize;
     for ((&a, &b), &r) in first.bits.iter().zip(&second.bits).zip(recent_bits) {
@@ -731,7 +725,7 @@ pub(super) fn build(
         .clues
         .values()
         .filter(|clue| {
-            let (minimum, recent) = minimums(scarce(clue));
+            let (minimum, recent) = minimums(partner(clue));
             !blocked_clues.contains(clue.display.key.as_str())
                 && clue.people.len() >= minimum
                 // The 100-answer cap still applies per square.
@@ -809,7 +803,6 @@ pub(super) fn build(
                 key,
                 slot: Slot::new(clue, &mut topics),
                 is_partner,
-                is_scarce: scarce(clue),
                 people_count: clue.people.len(),
                 bits,
                 partner_subject_pid,

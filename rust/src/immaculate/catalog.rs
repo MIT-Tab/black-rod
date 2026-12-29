@@ -45,15 +45,11 @@ pub(super) const RECENT_TOP_SPEAKER: &str = "recent_top_speaker";
 pub(super) const OTY_AWARDS: &str = "oty_awards";
 pub(super) const AWARD_WITHOUT_BREAK: &str = "award_without_break";
 pub(super) const WIN_WITHOUT_AWARD: &str = "win_without_award";
-pub(super) const WON_FINAL: &str = "won_final";
+pub(super) const WON_LAST_PLACEMENT: &str = "won_last_placement";
 pub(super) const PARTNERS_TOGETHER: &str = "partners_together";
 // Progress on the clues about what did not happen, for the near-miss hints.
 pub(super) const EVERY_TIME: i64 = 1;
 pub(super) const UNRECORDED: i64 = 2;
-pub(super) const STILL_COMPETING: i64 = 1;
-pub(super) const UNPLACED: i64 = 2;
-// Rounds are on file from this season. Before it, only results show who attended a tournament.
-const FIRST_ROUNDS: i32 = 2017;
 /// Standings, top cutoff and number of awards.
 const OTY_AWARD_COUNTS: [(&str, i64, i64); 6] = [
     ("SOTY", 10, 2),
@@ -1442,6 +1438,25 @@ fn attendance_clues(catalog: &mut Catalog, person: &str, attended: &HashMap<i64,
 }
 
 fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: &Career) {
+    // Start from placements only. A later appearance without a team placement is irrelevant.
+    // A novice and varsity result on the same day count as the better finish.
+    if let Some((&id, &place)) = career
+        .team_places
+        .iter()
+        .min_by_key(|&(id, place)| (std::cmp::Reverse(career.attended[id]), *place, *id))
+    {
+        catalog.measure(WON_LAST_PLACEMENT, person, -place);
+        if place == 1 {
+            catalog.add_lazy(
+                WON_LAST_PLACEMENT,
+                || "Won the last tournament where their team placed".to_owned(),
+                None,
+                person,
+                [id],
+                None,
+            );
+        }
+    }
     for school in &career.schools {
         let full_key = format!("school:{school}");
         let school_name = &history.schools[school];
@@ -1664,13 +1679,7 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
 }
 
 /// Clues about what did not happen need records that would have shown it.
-fn absence_clues(
-    catalog: &mut Catalog,
-    history: &History,
-    person: &str,
-    career: &Career,
-    date: NaiveDate,
-) {
+fn absence_clues(catalog: &mut Catalog, history: &History, person: &str, career: &Career) {
     let broke = |id: &i64| career.team_places.contains_key(id);
     let without_break = career.varsity_awards.iter().filter(|(id, season)| {
         !broke(id)
@@ -1683,48 +1692,20 @@ fn absence_clues(
     let without_award = career.wins.iter().filter(|(id, division)| {
         !awarded(id) && recorded(history.speakers.get(&(**id, **division)), 5)
     });
-    let mut final_win = None;
-    if let Some(&last) = career.attended.values().max() {
-        let finish = career
-            .attended
-            .iter()
-            .filter(|(_, day)| **day == last)
-            .filter_map(|(id, _)| Some((*career.team_places.get(id)?, *id)))
-            .min();
-        // Of the debaters who won and then sat out a year, about 1 in 14 came back.
-        if last >= date.checked_sub_months(Months::new(12)).unwrap_or(date) {
-            catalog.measure(WON_FINAL, person, STILL_COMPETING);
-        } else if last >= NaiveDate::from_ymd_opt(FIRST_ROUNDS, 8, 1).unwrap_or(date) {
-            catalog.measure(
-                WON_FINAL,
-                person,
-                finish.map_or(UNPLACED, |(place, _)| -place),
-            );
-            final_win = finish.filter(|(place, _)| *place == 1).map(|(_, id)| id);
-        }
-    }
     for (key, label, tournaments) in [
         (
             AWARD_WITHOUT_BREAK,
-            "Earned a varsity speaker award without breaking".to_owned(),
+            "Earned a varsity speaker award without breaking",
             without_break.map(|(id, _)| *id).collect::<Vec<_>>(),
         ),
         (
             WIN_WITHOUT_AWARD,
-            "Won a tournament without a speaker award".to_owned(),
+            "Won a tournament without a speaker award",
             without_award.map(|(id, _)| *id).collect(),
-        ),
-        (
-            WON_FINAL,
-            format!(
-                "Won their final tournament since {FIRST_ROUNDS}–{:02}",
-                (FIRST_ROUNDS + 1) % 100
-            ),
-            final_win.into_iter().collect(),
         ),
     ] {
         if !tournaments.is_empty() {
-            catalog.add_lazy(key, || label, None, person, tournaments, None);
+            catalog.add_lazy(key, || label.to_owned(), None, person, tournaments, None);
         }
     }
     let progress = |every| if every { EVERY_TIME } else { UNRECORDED };
@@ -1806,7 +1787,7 @@ pub(super) async fn load(
     let recent = date.checked_sub_months(Months::new(48)).unwrap_or(date);
     for (person, career) in &history.careers {
         career_clues(&mut catalog, &history, person, career);
-        absence_clues(&mut catalog, &history, person, career, date);
+        absence_clues(&mut catalog, &history, person, career);
         attendance_clues(&mut catalog, person, &career.attended);
         let latest = career.latest_season.unwrap_or(end);
         let span = latest - career.first_season.unwrap_or(end);
@@ -1866,7 +1847,7 @@ pub(super) async fn load(
             | "novice_breaks"
             | AWARD_WITHOUT_BREAK
             | WIN_WITHOUT_AWARD
-            | WON_FINAL => Some(false),
+            | WON_LAST_PLACEMENT => Some(false),
             "both_divisions" => Some(true),
             _ => None,
         };

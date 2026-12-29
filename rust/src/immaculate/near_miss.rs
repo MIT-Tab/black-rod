@@ -2,8 +2,8 @@ use std::collections::HashMap;
 
 use super::catalog::{
     AWARD_WITHOUT_BREAK, EVERY_TIME, NOVICE_SPEAKER, OTY_AWARDS, RECENT_TOP_SPEAKER,
-    STILL_COMPETING, TOP_SPEAKER_TEAM_FINALS, TOP_SPEAKER_TEAM_ROUND, TOURNAMENT_WIN, UNPLACED,
-    UNRECORDED, WIN_WITHOUT_AWARD, WON_FINAL,
+    TOP_SPEAKER_TEAM_FINALS, TOP_SPEAKER_TEAM_ROUND, TOURNAMENT_WIN, UNRECORDED, WIN_WITHOUT_AWARD,
+    WON_LAST_PLACEMENT,
 };
 use crate::standings::{ordinal, place_display};
 
@@ -16,6 +16,7 @@ const RANKS: &[&str] = &[
     "top_speaker",
     TOP_SPEAKER_TEAM_ROUND,
     TOURNAMENT_WIN,
+    WON_LAST_PLACEMENT,
     RECENT_TOP_SPEAKER,
     NOVICE_SPEAKER,
 ];
@@ -47,7 +48,7 @@ fn count_labels(category: &str) -> Option<(&'static str, &'static str, &'static 
 pub(super) fn threshold(key: &str) -> Option<(&str, i64)> {
     match key {
         "top_speaker" | RECENT_TOP_SPEAKER | TOURNAMENT_WIN | AWARD_WITHOUT_BREAK
-        | WIN_WITHOUT_AWARD | WON_FINAL => return Some((key, 1)),
+        | WIN_WITHOUT_AWARD | WON_LAST_PLACEMENT => return Some((key, 1)),
         "multiple_finals" | TOP_SPEAKER_TEAM_FINALS => return Some((key, 2)),
         _ => (),
     }
@@ -103,6 +104,7 @@ pub(super) fn explain(
                 "Best team finish in the last three years: {}",
                 place_display(rank)
             ),
+            WON_LAST_PLACEMENT => format!("Last team placement: {}", place_display(rank)),
             RECENT_TOP_SPEAKER => {
                 format!(
                     "Best speaker rank in the last three years: {}",
@@ -123,16 +125,10 @@ pub(super) fn explain(
         (AWARD_WITHOUT_BREAK | WIN_WITHOUT_AWARD, UNRECORDED) => {
             Some("Full results are not on file")
         }
-        (WON_FINAL, STILL_COMPETING) => Some("Competed in the last 12 months"),
-        (WON_FINAL, UNPLACED) => Some("Did not place at their final tournament"),
         _ => None,
     };
     if let Some(note) = note {
         return Some(note.to_owned());
-    }
-    if topic == WON_FINAL && value < -1 {
-        let place = place_display(-value);
-        return Some(format!("Finish at their final tournament: {place}"));
     }
     let award;
     let (prefix, unit, suffix) = if category == OTY_AWARDS {

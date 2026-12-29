@@ -91,8 +91,7 @@ fn a_board_has_one_clue_from_each_group() {
         ("latest:2023", "affiliated:2022"),
         ("affiliated:2022", TOURNAMENT_WIN),
         (TOURNAMENT_WIN, "top_speaker_team_round:8"),
-        ("top_speaker_team_round:16", WON_FINAL),
-        (WON_FINAL, RECENT_TOP_SPEAKER),
+        ("top_speaker_team_round:16", RECENT_TOP_SPEAKER),
         (RECENT_TOP_SPEAKER, "top_speaks:3"),
         ("top_speaks:3", "both_divisions"),
         ("first:2020", TOP_FIVE_NOVICE_SPEAKER),
@@ -113,6 +112,7 @@ fn a_board_has_one_clue_from_each_group() {
     }
     // This one covers every year, unlike the clues about the other rounds.
     assert!(with("first:2020", TOP_SPEAKER_TEAM_FINALS));
+    assert!(with("first:2020", WON_LAST_PLACEMENT));
     assert!(with("wins:3", "lost_finals:3"));
 }
 
@@ -372,8 +372,12 @@ fn shared_topics_block_a_whole_board_even_if_the_clues_would_be_on_the_same_axis
 fn scarce_intersections_need_five_answers_and_three_recent_debaters() {
     let day = "2026-11-18".parse().unwrap();
     let mut keys = CLUES;
-    keys[0] = WON_FINAL;
+    keys[0] = WON_LAST_PLACEMENT;
     let fixture = |scarce: &str, size: usize, recent: bool| {
+        let mut keys = keys;
+        if scarce.starts_with("partner_school:") {
+            keys[1] = scarce;
+        }
         let mut catalog = catalog(keys, 15, 11, [30., 25.]);
         let people = &mut catalog.clues.get_mut(scarce).unwrap().people;
         people.retain(|person| person.len() > 3);
@@ -390,7 +394,8 @@ fn scarce_intersections_need_five_answers_and_three_recent_debaters() {
         }
         catalog
     };
-    for scarce in ["partner:d1", WON_FINAL] {
+    assert!(build(day, fixture(WON_LAST_PLACEMENT, 5, true), &[], None).is_none());
+    for scarce in ["partner:d1", "partner_school:2"] {
         let board = build(day, fixture(scarce, 5, true), &[], None).unwrap();
         let mut sizes: Vec<_> = board.answers.iter().map(HashMap::len).collect();
         sizes.sort_unstable();
