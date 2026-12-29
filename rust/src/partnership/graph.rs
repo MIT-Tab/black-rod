@@ -69,6 +69,19 @@ type RawPerson = (
 );
 
 impl People {
+    // The network needs each profile’s actual school for filters and its
+    // full list of affiliations. Only single-school labels use this view.
+    pub(super) async fn for_display(conn: &mut AnyConnection) -> Result<Self, ApiError> {
+        let mut people = Self::load(conn).await?;
+        for (id, school) in crate::affiliations::primary(conn, None).await? {
+            if let Some(profile) = people.profiles.get_mut(&id) {
+                profile.school_id = Some(school.id);
+                profile.school = Some(school.name);
+            }
+        }
+        Ok(people)
+    }
+
     pub(super) async fn load(conn: &mut AnyConnection) -> Result<Self, ApiError> {
         let mut rows: Vec<RawPerson> =
             bulk::json_rows(conn, PEOPLE_SQLITE, PEOPLE_POSTGRES).await?;

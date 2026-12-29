@@ -987,3 +987,52 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
     assert_eq!(tournament["tab_cards_available"], true);
     assert_eq!(tournament["team_tab_cards"], json!([]));
 }
+
+#[tokio::test]
+async fn recorded_rounds_exclude_not_recorded_before_filling_the_top_ten() {
+    let (_dir, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Video Campus").await;
+    let event = tournament(&pool, "Recorded Invitational", campus).await;
+    let placeholder = profile(&pool, "Not Recorded", campus, None).await;
+    for index in 1..=11 {
+        let person = profile(&pool, &format!("Speaker Number{index}"), campus, None).await;
+        sqlx::query(
+            "INSERT INTO core_video (round,\"case\",description,link,password,permissions,
+            lo_id,mg_id,mo_id,pm_id,tournament_id)
+            VALUES (1,'','','https://example.invalid/round','',0,$1,$1,$1,$2,$3)",
+        )
+        .bind(placeholder)
+        .bind(person)
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let app = support::router(pool.clone());
+    let report = support::send(&app, "GET", "/stats/", &[], "").await;
+    assert_eq!(report.0, StatusCode::OK);
+    let html = Html::parse_document(&report.2);
+    let section = html
+        .select(&Selector::parse("section > h3").unwrap())
+        .find(|h| h.text().collect::<String>().trim() == "Most recorded rounds")
+        .unwrap();
+    let table = ElementRef::wrap(section.parent().unwrap()).unwrap();
+    let names: Vec<_> = table
+        .select(&Selector::parse("tbody tr td:nth-child(2) a").unwrap())
+        .map(|link| link.text().collect::<String>())
+        .collect();
+    assert_eq!(
+        names,
+        (1..=10)
+            .map(|i| format!("Speaker Number{i}"))
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_video WHERE lo_id=$1")
+            .bind(placeholder)
+            .fetch_one(&pool)
+            .await
+            .unwrap(),
+        11
+    );
+}

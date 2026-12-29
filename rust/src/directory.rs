@@ -417,8 +417,13 @@ impl Kind {
             Self::Videos => VIDEO_SOURCE,
             Self::Motions => MOTION_SOURCE,
             Self::Resources { .. } => RESOURCE_SOURCE,
-            Self::Debaters | Self::Outreach { .. } => {
-                "FROM core_debater x LEFT JOIN core_school s ON s.id = x.school_id WHERE NOT x.temporary AND NOT x.synthetic"
+            Self::Debaters => {
+                "FROM core_debater x LEFT JOIN core_school s ON s.id = {school}
+                               WHERE NOT x.temporary AND NOT x.synthetic"
+            }
+            Self::Outreach { .. } => {
+                "FROM core_debater x LEFT JOIN core_school s ON s.id = x.school_id
+                                      WHERE NOT x.temporary AND NOT x.synthetic"
             }
         }
     }
@@ -472,6 +477,30 @@ pub(crate) struct Filters {
 }
 
 impl Filters {
+    // Join the displayed school before counting, sorting and paginating. Bind
+    // the small set of linked profiles as one map, not one query per row.
+    async fn debater_schools(&mut self, pool: &AnyPool) -> Result<(), ApiError> {
+        let mut conn = pool.acquire().await?;
+        let schools: HashMap<_, _> = crate::affiliations::primary(&mut conn, None)
+            .await?
+            .into_iter()
+            .map(|(id, school)| (id, school.id))
+            .collect();
+        let variable = self.argument(FilterValue::Text(serde_json::to_string(&schools)?));
+        let lookup = if crate::bulk::is_postgres(&conn) {
+            format!("CAST(CAST({variable} AS JSONB) ->> CAST(x.id AS TEXT) AS BIGINT)")
+        } else {
+            format!(r#"json_extract({variable}, '$."' || x.id || '"')"#)
+        };
+        self.query = self.query.replace(
+            "{school}",
+            &format!(
+                "COALESCE(CASE WHEN x.alias_group_id IS NOT NULL THEN {lookup} END, x.school_id)"
+            ),
+        );
+        Ok(())
+    }
+
     fn add(&mut self, condition: &str, value: FilterValue) {
         let placeholder = self.argument(value);
         self.query.push_str(" AND ");
@@ -550,9 +579,9 @@ fn filter(kind: Kind, query: &HashMap<&str, &str>, current: i32, user_id: Option
         }
     }
     if matches!(kind, Kind::Debaters | Kind::Outreach { .. }) {
-        for (label, column) in [("school", "school_id"), ("status", "status")] {
+        for (label, column) in [("school", "s.id"), ("status", "x.status")] {
             if let Ok(number) = value(label).parse::<i64>() {
-                result.add(&format!("x.{column} = {{}}"), FilterValue::Number(number));
+                result.add(&format!("{column} = {{}}"), FilterValue::Number(number));
             }
         }
         let continue_season = value("season_filter_1");
@@ -1196,6 +1225,12 @@ pub(crate) async fn page(
     }
     let mut filters = filter(kind, &query, state.current_season, user.id);
     match kind {
+        Kind::Debaters => {
+            if let Err(error) = filters.debater_schools(&state.pool).await {
+                eprintln!("Debater school lookup failed: {error:?}");
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            }
+        }
         Kind::Videos => video_filters(&mut filters, &raw, state.current_season),
         Kind::Motions => motion_filters(&mut filters, &raw, &user),
         Kind::Resources { owned } => resource_filters(&mut filters, &raw, &user, owned),

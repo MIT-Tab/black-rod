@@ -349,6 +349,27 @@ async fn compare(router: &Router, file: &str) {
             normalize_option_rosters(&mut expected);
             normalize_option_rosters(&mut actual);
         }
+        // The historical autocomplete recording predates primary schools.
+        // Profile 7115 has 11 Chicago appearances and two unaffiliated ones.
+        // Keep checking the full label and the untouched profile ID.
+        if req.path.starts_with("/core/debaters/autocomplete?")
+            && let Some(profile) = expected["results"]
+                .as_array_mut()
+                .unwrap()
+                .iter_mut()
+                .find(|row| row["id"] == "7115")
+        {
+            for key in ["text", "selected_text"] {
+                profile[key] = profile[key]
+                    .as_str()
+                    .unwrap()
+                    .replace(
+                        "(Unaffiliated)",
+                        "(University of Chicago) · Unaffiliated profile",
+                    )
+                    .into();
+            }
+        }
         normalize(&mut expected, "$");
         normalize(&mut actual, "$");
         if let Some((path, query)) = req.path.split_once('?') {
@@ -442,6 +463,7 @@ async fn postgres_http_responses_match_the_reference_fixture() {
     people::exercise_profile_serialization(&pool).await;
     duel::exercise(&pool).await;
     link_race::exercise(&pool).await;
+    people::exercise_profile_links(&pool).await;
 }
 
 #[test]

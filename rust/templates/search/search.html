@@ -19,6 +19,7 @@
                         <td>
                             <a href="{{ result.object.get_absolute_url }}">{{ result.object.name }}</a>
                             {% if result.object.school %}(<a href="{{ result.object.school.get_absolute_url }}">{{ result.object.school.name }}</a>){% endif %}
+                            {% if result.object.recorded_school %}<div class="text-muted small">Results for <a href="{{ result.object.recorded_school.url }}">{{ result.object.recorded_school.name }}</a></div>{% endif %}
                             {% if result.object.recovered %}<span class="text-muted small">Recovered</span>{% endif %}
                         </td>
                     </tr>

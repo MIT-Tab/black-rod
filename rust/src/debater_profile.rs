@@ -435,6 +435,8 @@ struct ProfilePayload {
     is_dino: bool,
     contact_preferences: ContactPreferences,
     also_debated_under: Vec<Shared<OwnedDebater>>,
+    #[serde(skip)]
+    primary_school: Option<crate::affiliations::School>,
     teams: Vec<TeamParticipation>,
     standings: StandingsPayload,
     season_summaries: Vec<SeasonSummary>,
@@ -1020,6 +1022,13 @@ async fn load(
     } else {
         Vec::new()
     };
+    let primary_school = if origin.is_empty() && !aliases.is_empty() {
+        crate::affiliations::primary(&mut tx, Some(&[id]))
+            .await?
+            .remove(&id)
+    } else {
+        None
+    };
     let events = events(&mut tx, id).await?;
     let tie_breaker = if origin.is_empty() { "td.id" } else { "t.id" };
     let sql = TEAMS.replace("{tie_breaker}", tie_breaker);
@@ -1123,6 +1132,7 @@ async fn load(
         is_dino,
         contact_preferences: contacts,
         also_debated_under: aliases,
+        primary_school,
         teams: teams_payload,
         standings: StandingsPayload { toty, soty, noty },
         season_summaries,
@@ -1437,6 +1447,7 @@ pub(crate) async fn render_page(
         can_download_tab_cards_csv => crate::exports::can_download(&state.pool,&user,id).await.unwrap_or(false),
         seasons => season_choices, current_season,
         also_debated_under => &data.also_debated_under,
+        primary_school => &data.primary_school,
         totys => &data.standings.toty,
         sotys => &data.standings.soty,
         notys => &data.standings.noty,

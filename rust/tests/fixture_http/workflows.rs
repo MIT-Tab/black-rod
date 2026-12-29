@@ -1584,14 +1584,15 @@ async fn elo_uses_linked_affiliations_for_school_display_season_filters_and_snap
     assert_eq!((casey.rank, casey.name.as_str()), (1, "Casey Debater"));
     assert_eq!((casey.rounds, casey.prelims, casey.outrounds), (2, 1, 1));
     assert!(casey.elo > 1520.0);
+    // The Beta profile played an event. Alpha is an older, empty profile.
     assert_eq!(
         casey.schools,
         [
-            ("Alpha College".to_owned(), format!("/core/schools/{alpha}")),
             (
                 "Beta University".to_owned(),
                 format!("/core/schools/{beta}")
             ),
+            ("Alpha College".to_owned(), format!("/core/schools/{alpha}")),
         ]
     );
     assert_eq!((all[1].rank, all[1].name.as_str()), (2, "Jordan Opponent"));

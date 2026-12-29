@@ -176,11 +176,21 @@ pub(crate) async fn rows(
             groups.insert(id, profiles);
         }
     }
+    let ids: Vec<_> = relevant
+        .iter()
+        .filter(|p| p.alias.is_some())
+        .map(|p| p.id)
+        .collect();
+    let schools = crate::affiliations::primary(&mut *pool.acquire().await?, Some(&ids)).await?;
     let mut entries: Vec<_> = relevant
         .into_iter()
         .map(|profile| {
             if let Some(group_profiles) = profile.alias.and_then(|alias| groups.get(&alias)) {
-                group(group_profiles, profile, judge)
+                let mut entry = group(group_profiles, profile, judge);
+                if let Some(main) = schools.get(&profile.id) {
+                    entry.schools.sort_by_key(|(id, _)| *id != main.id);
+                }
+                entry
             } else {
                 Entry {
                     person: profile,

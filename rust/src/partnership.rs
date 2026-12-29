@@ -73,7 +73,7 @@ async fn paths_page(
             fields.insert("second_debater", json!({"error": last_err}));
         } else {
             let mut tx = read_transaction(&state.pool).await?;
-            let people = People::load(&mut tx).await?;
+            let people = People::for_display(&mut tx).await?;
             let [first, last] = ["first_debater", "second_debater"].map(|key| {
                 let result = selected(&people, &values, key);
                 fields.insert(
@@ -199,8 +199,8 @@ async fn autocomplete_results(
         .max(1);
     let offset = (page - 1).saturating_mul(10);
     let mut sql = String::from(
-        "SELECT CAST(id AS BIGINT) AS id, name, school FROM (
-            SELECT d.id, TRIM(d.first_name || ' ' || d.last_name) AS name,
+        "SELECT CAST(id AS BIGINT) AS id, CAST(alias_group_id AS BIGINT) AS alias_group, name, school FROM (
+            SELECT d.id, d.alias_group_id, TRIM(d.first_name || ' ' || d.last_name) AS name,
                    COALESCE(s.name, 'Unaffiliated') AS school, d.recovered
             FROM core_debater d LEFT JOIN core_school s ON s.id = d.school_id
             WHERE NOT d.synthetic AND NOT d.temporary
@@ -231,13 +231,16 @@ async fn autocomplete_results(
         .bind(offset)
         .fetch_all(&state.pool)
         .await?;
+    let schools = crate::affiliations::for_rows(&state.pool, &rows).await?;
     let results = rows
         .iter()
         .take(10)
         .map(|row| {
             let id: i64 = row.try_get("id")?;
             let name: &str = row.try_get("name")?;
-            let school: &str = row.try_get("school")?;
+            let school = schools
+                .get(&id)
+                .map_or(row.try_get::<&str, _>("school")?, |s| s.name.as_str());
             let label = format!("{name} ({school}) · #{id}");
             Ok(json!({"id":id.to_string(),"text":label,"selected_text":label}))
         })

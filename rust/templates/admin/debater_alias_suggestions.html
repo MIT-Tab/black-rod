@@ -1,100 +1,138 @@
 {% extends "base/base.html" %}
-
+{% block title %}Link debater profiles · APDA Results{% endblock %}
 {% block content %}
-    <div class="work-page row audit-width">
-        <div class="col-12">
-            <div class="card">
-                <div class="card-body">
-                    <div class="d-flex justify-content-between align-items-center mb-3">
-                        <div>
-                            <h1 class="card-title mb-1">Potential Debater Links</h1>
-                            <p class="text-muted mb-0">Same-name debaters from different schools who competed within three seasons.</p>
-                        </div>
-                        <span class="text-muted small">{{ suggestions|length }} suggestions</span>
-                    </div>
-
-                    {% if messages %}
-                        {% for message in messages %}
-                            <div class="alert alert-{{ message.tags }} alert-dismissible fade show" role="alert">
-                                {{ message }}
-                                <button type="button" class="close" data-ui-alert-close aria-label="Close">
-                                    <span aria-hidden="true">&times;</span>
-                                </button>
-                            </div>
-                        {% endfor %}
-                    {% endif %}
-
-                    {% if suggestions %}
-                        <div class="table-responsive">
-                            <table class="table table-sm table-hover align-middle mb-0">
-                                <thead class="thead-light small">
-                                    <tr>
-                                        <th style="min-width: 240px;">Debater</th>
-                                        <th style="min-width: 240px;">Potential Match</th>
-                                        <th style="width: 170px;">Overlap</th>
-                                        <th style="width: 120px;" class="text-right">Action</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {% for pair in suggestions %}
-                                        <tr>
-                                            <td class="align-middle py-2">
-                                                <div class="font-weight-bold">{{ pair.debater_one.name }}</div>
-                                                <div class="text-muted small">
-                                                    ID {{ pair.debater_one.id }}
-                                                    &middot;
-                                                    {% if pair.debater_one.school %}
-                                                        {{ pair.debater_one.school.name }}
-                                                    {% else %}
-                                                        Unknown School
-                                                    {% endif %}
-                                                    &middot;
-                                                    {{ pair.debater_one.first_season|default:"?" }} – {{ pair.debater_one.latest_season|default:"?" }}
-                                                    {% if pair.debater_one.recovered %}&middot; Recovered{% endif %}
-                                                </div>
-                                            </td>
-                                            <td class="align-middle py-2">
-                                                <div class="font-weight-bold">{{ pair.debater_two.name }}</div>
-                                                <div class="text-muted small">
-                                                    ID {{ pair.debater_two.id }}
-                                                    &middot;
-                                                    {% if pair.debater_two.school %}
-                                                        {{ pair.debater_two.school.name }}
-                                                    {% else %}
-                                                        Unknown School
-                                                    {% endif %}
-                                                    &middot;
-                                                    {{ pair.debater_two.first_season|default:"?" }} – {{ pair.debater_two.latest_season|default:"?" }}
-                                                    {% if pair.debater_two.recovered %}&middot; Recovered{% endif %}
-                                                </div>
-                                            </td>
-                                            <td class="align-middle py-2 small">
-                                                {% if pair.season_gap is not None %}
-                                                    {{ pair.season_gap }} yr{% if pair.season_gap != 1 %}s{% endif %} gap
-                                                {% else %}
-                                                    <span class="text-muted">Gap unknown</span>
-                                                {% endif %}
-                                            </td>
-                                            <td class="text-right align-middle py-2">
-                                                <form method="post" class="d-inline">
-                                                    {% csrf_token %}
-                                                    <input type="hidden" name="debater_one" value="{{ pair.debater_one.id }}">
-                                                    <input type="hidden" name="debater_two" value="{{ pair.debater_two.id }}">
-                                                    <button type="submit" class="btn btn-success btn-sm px-3">Link</button>
-                                                </form>
-                                            </td>
-                                        </tr>
-                                    {% endfor %}
-                                </tbody>
-                            </table>
-                        </div>
-                    {% else %}
-                        <div class="alert alert-success mb-0" role="alert">
-                            No outstanding potential matches found.
-                        </div>
-                    {% endif %}
-                </div>
-            </div>
+{% macro profile(person, counts=true) %}
+    <div class="link-person">
+        <div>
+            <a href="/core/debaters/{{ person.id }}">{{ person.name }}</a>
+            <span class="text-muted small">#{{ person.id }}{% if person.recovered %} · Recovered{% endif %}</span>
+        </div>
+        <div>{{ person.school.name if person.school else "No school" }}</div>
+        <div class="text-muted">
+            {% if person.first_season and person.latest_season and person.first_season != person.latest_season %}
+                {{ person.first_season }}–{{ person.latest_season }}
+            {% else %}
+                {{ person.first_season or person.latest_season or "Unknown season" }}
+            {% endif %}
+            {% if counts %}
+                · {{ person.tournaments }} tournament{% if person.tournaments != 1 %}s{% endif %}
+            {% endif %}
         </div>
     </div>
-{% endblock content %}
+{% endmacro %}
+{% macro selection(one, two) %}
+    <input type="hidden" name="debater_one" value="{{ one.id }}">
+    <input type="hidden" name="debater_two" value="{{ two.id }}">
+{% endmacro %}
+<main class="work-page medium-width profile-links">
+    <header class="results-heading">
+        <h1>Link debater profiles</h1>
+        {% if first %}<a href="/core/admin/debater-aliases/">Choose another debater</a>{% endif %}
+    </header>
+    {% for message in messages %}
+        <div class="alert alert-{{ 'danger' if message.tags == 'error' else message.tags }}" role="alert">{{ message.text }}</div>
+    {% endfor %}
+    {% if error %}<div class="alert alert-warning" role="alert">{{ error }}</div>{% endif %}
+    {% if first %}
+        <section aria-label="Current profiles">
+            <div class="link-row">
+                {{ profile(first) }}
+                <a class="btn btn-outline-secondary" href="/core/debaters/{{ first.id }}">View profile</a>
+            </div>
+            {% if linked %}
+                <h2>Also Debated Under</h2>
+                {% for person in linked %}
+                    <div class="link-row">
+                        {{ profile(person) }}
+                        {% if not adding %}
+                            <form method="post">
+                                {% csrf_token %}
+                                {{ selection(first, person) }}
+                                <input type="hidden" name="revision" value="{{ revision }}">
+                                <button class="btn btn-outline-secondary" name="action" value="unlink"
+                                        aria-label="Unlink {{ person.name }} #{{ person.id }}">Unlink</button>
+                            </form>
+                        {% endif %}
+                    </div>
+                {% endfor %}
+            {% endif %}
+            {% if undo and not adding %}
+                <form method="post" class="link-undo">
+                    {% csrf_token %}
+                    <input type="hidden" name="debater_one" value="{{ first.id }}">
+                    <input type="hidden" name="undo" value="{{ undo }}">
+                    <button class="btn btn-link" name="action" value="undo">Undo last change</button>
+                </form>
+            {% endif %}
+        </section>
+    {% endif %}
+
+    {% if adding and second and not error %}
+        <section aria-labelledby="to-link">
+            <h2 id="to-link">{% if adding|length > 1 %}Add these {{ adding|length }} linked profiles{% else %}Add this profile{% endif %}</h2>
+            {% for person in adding %}<div class="link-row">{{ profile(person) }}</div>{% endfor %}
+            <p class="link-effect">
+                {% if primary %}<strong>{{ primary.name }}</strong> will appear with this debater’s name. {% endif %}
+                Linked profiles appear under “Also Debated Under”. Each keeps its own results.
+            </p>
+            <form method="post" class="link-confirm">
+                {% csrf_token %}
+                {{ selection(first, second) }}
+                <input type="hidden" name="revision" value="{{ revision }}">
+                <button type="submit" class="btn btn-primary" name="action" value="link">Link {{ total }} profiles</button>
+                <a href="?debater_one={{ first.id }}&amp;q={{ q|urlencode }}&amp;page={{ page }}">Cancel</a>
+            </form>
+        </section>
+    {% else %}
+        <form class="link-search" method="get" role="search" aria-labelledby="find-profiles">
+            {% if first %}<input type="hidden" name="debater_one" value="{{ first.id }}">{% endif %}
+            <label for="profile-query" id="find-profiles">{% if first %}Find another profile for {{ first.name }}{% else %}Find a debater{% endif %}</label>
+            <input type="search" class="form-control" id="profile-query" name="q" maxlength="200"
+                   placeholder="Name, school, ID or profile link" value="{{ q }}">
+            <button class="btn btn-primary" type="submit">Search</button>
+        </form>
+        {% if results %}
+            <section aria-label="Profile matches">
+                {% if not q %}<h2>Same name</h2>{% endif %}
+                {% for person in results %}
+                    <div class="link-row">
+                        {{ profile(person) }}
+                        {% if first %}
+                            <a class="btn btn-outline-primary" href="?debater_one={{ first.id }}&amp;debater_two={{ person.id }}&amp;q={{ q|urlencode }}&amp;page={{ page }}"
+                               aria-label="Review link with {{ person.name }} #{{ person.id }}">Review</a>
+                        {% else %}
+                            <a class="btn btn-outline-primary" href="?debater_one={{ person.id }}"
+                               aria-label="Choose {{ person.name }} #{{ person.id }}">Choose</a>
+                        {% endif %}
+                    </div>
+                {% endfor %}
+            </section>
+        {% elif q %}
+            <p role="status">No {% if first %}other {% endif %}profiles found for “{{ q }}”. Try a surname or profile ID.</p>
+        {% endif %}
+        {% if first %}
+            <a class="d-inline-block py-2" href="/core/debaters/create?link_to={{ first.id }}">Create another profile for {{ first.name }}</a>
+        {% endif %}
+        {% if more or (page and page > 1) %}
+            <nav aria-label="Profile matches" class="pagination mt-3">
+                {% if page > 1 %}<a class="page-link" href="?{% if first %}debater_one={{ first.id }}&amp;{% endif %}q={{ q|urlencode }}&amp;page={{ page - 1 }}">Previous</a>{% endif %}
+                {% if more %}<a class="page-link" href="?{% if first %}debater_one={{ first.id }}&amp;{% endif %}q={{ q|urlencode }}&amp;page={{ page + 1 }}">Next</a>{% endif %}
+            </nav>
+        {% endif %}
+        {% if suggestions %}
+            <section aria-labelledby="suggested-links">
+                <h2 id="suggested-links">Possible matches</h2>
+                <p class="text-muted">Same name, different schools, within three seasons when dates are known.</p>
+                {% for pair in suggestions %}
+                    <form method="get" class="link-row link-pair">
+                        {{ selection(pair.debater_one, pair.debater_two) }}
+                        {{ profile(pair.debater_one, false) }}
+                        {{ profile(pair.debater_two, false) }}
+                        <button class="btn btn-outline-primary" type="submit" aria-label="Review {{ pair.debater_one.name }} profiles">Review</button>
+                    </form>
+                {% endfor %}
+            </section>
+        {% endif %}
+    {% endif %}
+</main>
+{% endblock %}

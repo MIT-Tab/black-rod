@@ -9,7 +9,7 @@ use minijinja::context;
 use serde_json::json;
 use sqlx::{AnyPool, AssertSqlSafe, Row};
 
-use crate::{ApiError, AppState, claims, is_django_integer, login, session, web};
+use crate::{ApiError, AppState, claims, flash, is_django_integer, login, session, web};
 
 type Fields = BTreeMap<&'static str, String>;
 type Errors = BTreeMap<&'static str, String>;
@@ -68,12 +68,67 @@ async fn school(
     Ok(id)
 }
 
+// The create and edit forms save the individual's own record. Only the
+// review page can join it to the other profile and any existing links.
+async fn link_target(
+    pool: &AnyPool,
+    value: &str,
+    editing: Option<i64>,
+    fields: &mut Fields,
+    choices: &mut Fields,
+    prefill: bool,
+) -> Result<Result<i64, &'static str>, ApiError> {
+    let invalid = "Choose an existing debater profile.";
+    let Ok(id) = value.parse::<i64>() else {
+        return Ok(Err(invalid));
+    };
+    if Some(id) == editing {
+        return Ok(Err("Choose a different profile to link."));
+    }
+    let row = sqlx::query(
+        "SELECT CAST(d.id AS BIGINT) AS id, d.first_name, d.last_name, COALESCE(s.name,'Unaffiliated') AS school,
+             CAST(d.alias_group_id AS BIGINT) AS alias_group,
+             CASE WHEN d.alias_group_id=(SELECT alias_group_id FROM core_debater WHERE id=$2)
+                  THEN 1 ELSE 0 END AS linked
+         FROM core_debater d LEFT JOIN core_school s ON s.id=d.school_id
+         WHERE d.id=$1 AND NOT d.temporary AND NOT d.synthetic
+           AND LOWER(TRIM(TRIM(d.first_name) || ' ' || TRIM(d.last_name))) <> 'not recorded'",
+    )
+    .bind(id)
+    .bind(editing)
+    .fetch_optional(pool)
+    .await?;
+    let Some(row) = row else {
+        return Ok(Err(invalid));
+    };
+    if row.try_get::<i32, _>("linked")? == 1 {
+        return Ok(Err("These profiles are already linked."));
+    }
+    let first: String = row.try_get("first_name")?;
+    let last: String = row.try_get("last_name")?;
+    let school: &str = row.try_get("school")?;
+    let primary = crate::affiliations::for_rows(pool, std::slice::from_ref(&row)).await?;
+    let label = crate::affiliations::profile_label(
+        format!("{first} {last}").trim(),
+        school,
+        primary.get(&id),
+    );
+    choices.insert("existing_debater", format!("<{id}> {label}"));
+    if prefill {
+        fields.insert("first_name", first);
+        fields.insert("last_name", last);
+        fields.insert("existing_debater", id.to_string());
+    }
+    Ok(Ok(id))
+}
+
 async fn debater(
     state: &AppState,
     fields: &Fields,
     errors: &mut Errors,
     choices: &mut BTreeMap<&'static str, String>,
     debater_id: Option<i64>,
+    set_group: bool,
 ) -> Result<Option<i64>, ApiError> {
     validate_text(errors, "first_name", &fields["first_name"], 32, true);
     validate_text(errors, "last_name", &fields["last_name"], 32, false);
@@ -86,10 +141,6 @@ async fn debater(
         (
             "alias_group",
             "SELECT label FROM core_debateraliasgroup WHERE id=$1",
-        ),
-        (
-            "existing_debater",
-            "SELECT TRIM(first_name || ' ' || last_name) FROM core_debater WHERE id=$1 AND NOT temporary AND NOT synthetic",
         ),
     ] {
         let value = &fields[field];
@@ -139,7 +190,8 @@ async fn debater(
         };
     let id = if let Some(id) = debater_id {
         let query = format!(
-            "UPDATE core_debater SET first_name=$1,last_name=$2,school_id=$3,alias_group_id=$4,
+            "UPDATE core_debater SET first_name=$1,last_name=$2,school_id=$3,
+            alias_group_id=CASE WHEN $6 THEN $4 ELSE alias_group_id END,
             dino_judge_contact_opt_in=(status=2 AND dino_judge_contact_opt_in),
             region=CASE WHEN dino_to_contact_opt_in OR (status=2 AND dino_judge_contact_opt_in)
                 THEN {normalized_region} ELSE {empty_region} END
@@ -152,6 +204,7 @@ async fn debater(
             .bind(ids.get("school"))
             .bind(ids.get("alias_group"))
             .bind(id)
+            .bind(set_group)
             .fetch_optional(&mut *tx)
             .await?;
         if updated.is_some() {
@@ -294,10 +347,43 @@ async fn page(state: &AppState, request: Request) -> Result<Response, ApiError> 
         included = submitted
             .get("included_in_oty")
             .is_some_and(|input| !input.is_empty() && !input.eq_ignore_ascii_case("false"));
+        let mut link = None;
+        if !is_school && !values["existing_debater"].is_empty() {
+            if !user.is_superuser {
+                return Ok(web::permission_denied(state, &user, &uri));
+            }
+            if submitted.contains_key("ajax") {
+                return Ok(StatusCode::BAD_REQUEST.into_response());
+            }
+            let selected = values["existing_debater"].clone();
+            if !values["alias_group"].is_empty() {
+                errors.insert(
+                    "existing_debater",
+                    "Choose a profile or an alias group, not both.".into(),
+                );
+            } else {
+                match link_target(&state.pool, &selected, id, &mut values, &mut choices, false)
+                    .await?
+                {
+                    Ok(target) => link = Some(target),
+                    Err(error) => {
+                        errors.insert("existing_debater", error.to_owned());
+                    }
+                }
+            }
+        }
         let result = if is_school {
             school(&state.pool, &values, &mut errors, included, id).await?
         } else {
-            debater(state, &values, &mut errors, &mut choices, id).await?
+            debater(
+                state,
+                &values,
+                &mut errors,
+                &mut choices,
+                id,
+                submitted.contains_key("alias_group") && link.is_none(),
+            )
+            .await?
         };
         if let Some(id) = result {
             if is_school {
@@ -306,6 +392,23 @@ async fn page(state: &AppState, request: Request) -> Result<Response, ApiError> 
             if !is_school && submitted.contains_key("ajax") {
                 return Ok(Html(id.to_string()).into_response());
             }
+            if let Some(target) = link {
+                let location =
+                    format!("/core/admin/debater-aliases/?debater_one={target}&debater_two={id}");
+                let mut response =
+                    (StatusCode::FOUND, [(header::LOCATION, location)]).into_response();
+                if let Some(secret) = state.secret.as_deref() {
+                    flash::push(
+                        &mut response,
+                        &parts.headers,
+                        secret,
+                        20,
+                        "Profile saved. Review the link before confirming.",
+                        secure,
+                    );
+                }
+                return Ok(response);
+            }
             let kind = if is_school { "schools" } else { "debaters" };
             return Ok((
                 StatusCode::FOUND,
@@ -313,6 +416,16 @@ async fn page(state: &AppState, request: Request) -> Result<Response, ApiError> 
             )
                 .into_response());
         }
+    } else if user.is_superuser
+        && !is_school
+        && id.is_none()
+        && let Some(target) =
+            login::form_values(uri.query().unwrap_or_default().as_bytes()).get("link_to")
+        && link_target(&state.pool, target, None, &mut values, &mut choices, true)
+            .await?
+            .is_err()
+    {
+        return Ok(StatusCode::NOT_FOUND.into_response());
     }
     let Ok((csrf, token)) = login::csrf_tokens(&parts.headers) else {
         return Ok(StatusCode::INTERNAL_SERVER_ERROR.into_response());

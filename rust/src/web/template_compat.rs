@@ -6,7 +6,6 @@ use regex::{Captures, Regex};
 
 fn adapt_debater_profile(template: &str) -> String {
     template
-        .replace("{% url 'core:school_detail' pk=object.school.id %}", r#""{{ object.school.url }}""#)
         .replace("{% url 'api:debater_detail' object.id %}", "{{ object.api_url }}")
         .replace("{% url 'admin:core_teamresult_changelist' %}", "/admin/core/teamresult/")
         .replace("{% url 'admin:core_speakerresult_changelist' %}", "/admin/core/speakerresult/")
@@ -119,13 +118,6 @@ pub(super) fn adapt_template(name: &str, template: &str) -> String {
                     .replace(&format!("{{{{ form.{name} }}}}"),&format!(r#"{{% with field="{name}", field_info=form.{name} %}}{{% include "school_admin/merge_controls.html" %}}{{% endwith %}}"#));
             }
             adapted = html;
-            &adapted
-        }
-        "admin/debater_alias_suggestions.html" => {
-            adapted = template
-                .replace(r#"|default:"?""#, r#"|default("?", true)"#)
-                .replace("pair.season_gap is not None", "pair.season_gap is not none")
-                .replace("{{ message }}", "{{ message.text }}");
             &adapted
         }
         "admin/merge_suggestions.html" | "admin/synthetic_resolution_suggestions.html" => {

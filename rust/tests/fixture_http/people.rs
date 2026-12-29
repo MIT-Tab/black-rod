@@ -1478,6 +1478,52 @@ async fn merge_suggestions_exclude_synthetic_and_pending_debaters() {
     );
 }
 
+const LINKS: &str = "/core/admin/debater-aliases/";
+
+async fn memberships(pool: &AnyPool, start: i64, end: i64) -> Vec<Option<i64>> {
+    sqlx::query_scalar("SELECT CAST(alias_group_id AS BIGINT) FROM core_debater WHERE id BETWEEN $1 AND $2 ORDER BY id")
+        .bind(start).bind(end).fetch_all(pool).await.unwrap()
+}
+
+fn revision(markup: &str) -> String {
+    let page = Html::parse_document(markup);
+    page.select(&Selector::parse("input[name=revision]").unwrap())
+        .next()
+        .unwrap()
+        .attr("value")
+        .unwrap()
+        .to_owned()
+}
+
+async fn link_profiles(app: &Router, browser: &Browser, a: i64, b: i64) -> String {
+    let review = browser
+        .get(app, &format!("{LINKS}?debater_one={a}&debater_two={b}"))
+        .await;
+    assert_eq!(review.0, StatusCode::OK);
+    assert!(review.2.contains("Each keeps its own results"));
+    let result = browser
+        .submit(
+            app,
+            LINKS,
+            &[
+                ("action", "link"),
+                ("debater_one", &a.to_string()),
+                ("debater_two", &b.to_string()),
+                ("revision", &revision(&review.2)),
+            ],
+        )
+        .await;
+    assert_eq!(result.0, StatusCode::FOUND);
+    assert_eq!(
+        result.1[header::LOCATION],
+        format!("{LINKS}?debater_one={a}")
+    );
+    support::cookie(&result.1, "profile_link_undo")
+        .unwrap()
+        .0
+        .to_owned()
+}
+
 fn proposed_aliases(markup: &str) -> Vec<BTreeSet<i64>> {
     let page = Html::parse_document(markup);
     let forms = Selector::parse("form:has(input[name='debater_one'])").unwrap();
@@ -1523,23 +1569,10 @@ async fn alias_suggestions_prioritize_known_seasons_and_combine_existing_groups(
     assert!(first_position < second_position);
     assert_eq!(pairs.last(), Some(&old_pair));
 
-    for [a, b] in [
-        [known_a, known_b],
-        [missing_a, missing_b],
-        [known_a, missing_a],
-    ] {
-        let result = browser
-            .submit(
-                &app,
-                path,
-                &[
-                    ("debater_one", &a.to_string()),
-                    ("debater_two", &b.to_string()),
-                ],
-            )
-            .await;
-        assert_eq!(result.0, StatusCode::FOUND);
-    }
+    link_profiles(&app, &browser, known_a, known_b).await;
+    link_profiles(&app, &browser, missing_a, missing_b).await;
+    let prior = memberships(&pool, known_a, missing_b).await;
+    let undo = link_profiles(&app, &browser, known_a, missing_a).await;
     let groups: Vec<i64> = sqlx::query_scalar(
         "SELECT CAST(alias_group_id AS BIGINT) FROM core_debater WHERE id IN ($1,$2,$3,$4)
          ORDER BY id",
@@ -1566,6 +1599,10 @@ async fn alias_suggestions_prioritize_known_seasons_and_combine_existing_groups(
     let pairs = proposed_aliases(&list.2);
     assert!(!pairs.contains(&known_pair));
     assert!(!pairs.contains(&missing_pair));
+    browser
+        .submit(&app, path, &[("action", "undo"), ("undo", &undo)])
+        .await;
+    assert_eq!(memberships(&pool, known_a, missing_b).await, prior);
 }
 
 #[tokio::test]
@@ -2034,4 +2071,404 @@ async fn tied_speakers_keep_the_first_rank_on_both_pages_and_in_both_divisions()
             .collect();
         assert_eq!(labels, [expected.clone(), expected]);
     }
+}
+
+#[tokio::test]
+async fn debater_forms_review_links_and_preserve_the_group_on_later_edits() {
+    let (_dir, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    exercise_profile_links(&pool).await;
+}
+
+pub(super) async fn exercise_profile_links(pool: &AnyPool) {
+    let campus = school(pool, "Profile Link College").await;
+    let anchor = profile(pool, "Robin Fields", campus, Some("2018")).await;
+    let other = profile(pool, "Robyn Field", campus, Some("2023")).await;
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let create = format!("/core/debaters/create?link_to={anchor}");
+    let initial = admin.get(&app, &create).await;
+    assert_eq!(initial.0, StatusCode::OK);
+    let has_target = |body: &str| {
+        let selector = Selector::parse(&format!(
+            "#id_existing_debater option[value='{anchor}'][selected]"
+        ))
+        .unwrap();
+        Html::parse_document(body)
+            .select(&selector)
+            .next()
+            .is_some()
+    };
+    assert!(has_target(&initial.2));
+    assert!(initial.2.contains("value=\"Robin\""));
+    assert!(!initial.2.contains("id_alias_group"));
+    let fields = [
+        ("first_name", "R."),
+        ("last_name", "Field"),
+        ("school", &campus.to_string()),
+        ("existing_debater", &anchor.to_string()),
+    ];
+    let missing = admin
+        .submit(&app, &create, &[fields[0], fields[1], fields[3]])
+        .await;
+    assert!(missing.2.contains("This field is required.") && has_target(&missing.2));
+    let saved = admin.submit(&app, &create, &fields).await;
+    assert_eq!(saved.0, StatusCode::FOUND);
+    let created: i64 = sqlx::query_scalar(
+        "SELECT CAST(id AS BIGINT) FROM core_debater
+        WHERE school_id=$1 AND first_name='R.' AND last_name='Field'",
+    )
+    .bind(campus)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let review = |first, second| format!("{LINKS}?debater_one={first}&debater_two={second}");
+    assert_eq!(saved.1[header::LOCATION], review(anchor, created));
+    assert_eq!(memberships(pool, anchor, created).await, [None, None, None]);
+    link_profiles(&app, &admin, anchor, created).await;
+    let initial_group = memberships(pool, anchor, created).await;
+    assert!(has_target(&admin.get(&app, &create).await.2));
+    let edit = format!("/core/debaters/{created}/edit");
+    let update = admin.submit(&app, &edit, &fields[..3]).await;
+    assert_eq!(update.0, StatusCode::FOUND);
+    assert_eq!(memberships(pool, anchor, created).await, initial_group);
+    let invalid = admin.submit(&app, &edit, &fields).await;
+    assert!(invalid.2.contains("These profiles are already linked."));
+    let mut fields = fields;
+    let id = other.to_string();
+    fields[3].1 = &id;
+    let update = admin.submit(&app, &edit, &fields).await;
+    assert_eq!(update.1[header::LOCATION], review(other, created));
+    assert_eq!(memberships(pool, anchor, created).await, initial_group);
+    let token = link_profiles(&app, &admin, other, created).await;
+    assert_eq!(
+        memberships(pool, anchor, created).await,
+        [initial_group[0]; 3]
+    );
+    admin
+        .submit(&app, LINKS, &[("action", "undo"), ("undo", &token)])
+        .await;
+    assert_eq!(memberships(pool, anchor, created).await, initial_group);
+    // Removing the last link retires its group. Undo must restore the same
+    // group ID, including on PostgreSQL where it is an identity column.
+    let path = format!("{LINKS}?debater_one={anchor}");
+    let remove = admin
+        .submit(
+            &app,
+            LINKS,
+            &[
+                ("action", "unlink"),
+                ("debater_one", &anchor.to_string()),
+                ("debater_two", &created.to_string()),
+                ("revision", &revision(&admin.get(&app, &path).await.2)),
+            ],
+        )
+        .await;
+    assert_eq!(memberships(pool, anchor, created).await, [None; 3]);
+    let undo = support::cookie(&remove.1, "profile_link_undo").unwrap().0;
+    admin
+        .submit(&app, LINKS, &[("action", "undo"), ("undo", undo)])
+        .await;
+    assert_eq!(memberships(pool, anchor, created).await, initial_group);
+}
+
+#[tokio::test]
+async fn profile_links_search_review_relink_and_undo_are_scoped_to_the_selected_profiles() {
+    let (_dir, pool) = support::empty_sqlite().await;
+    let staff = support::create_staff(&pool).await;
+    sqlx::query("INSERT INTO core_user (username,password,email,first_name,last_name,date_joined,
+        is_active,is_staff,is_superuser,can_view_private_videos)
+        SELECT 'regular', password,'','','',CURRENT_TIMESTAMP,TRUE,TRUE,FALSE,FALSE FROM core_user WHERE id=$1")
+        .bind(staff).execute(&pool).await.unwrap();
+    let campus = school(&pool, "Lakeside Academy").await;
+    let one = profile(&pool, "Charlie Finch", campus, Some("2025")).await;
+    let two = profile(&pool, "Robin Wren", campus, Some("2012")).await;
+    let three = profile(&pool, "Rae Wren", campus, None).await;
+    let synthetic = profile(&pool, "Synthetic Wren", campus, None).await;
+    let temporary = profile(&pool, "Temporary Wren", campus, None).await;
+    sqlx::query("UPDATE core_debater SET synthetic=id=$1, temporary=id=$2, recovered=id=$3")
+        .bind(synthetic)
+        .bind(temporary)
+        .bind(two)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let app = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let (ordinary, _) = Browser::signin_as(&app, "regular", false, "/").await;
+    let detail = format!("/core/debaters/{one}");
+    let path = format!("{LINKS}?debater_one={one}");
+    assert_eq!(ordinary.get(&app, &path).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(
+        ordinary.submit(&app, LINKS, &[]).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert!(!ordinary.get(&app, &detail).await.2.contains(&path));
+    assert!(admin.get(&app, &detail).await.2.contains(&path));
+    for q in [
+        "wren+lake".to_owned(),
+        format!("%23{two}"),
+        format!("https%3A%2F%2Fexample.invalid%2Fcore%2Fdebaters%2F{two}%3Fseason%3D2012"),
+    ] {
+        let matches = admin.get(&app, &format!("{path}&q={q}")).await;
+        assert!(matches.2.contains("Robin Wren"));
+        assert!(matches.2.contains("Recovered"));
+        assert!(!matches.2.contains("Temporary Wren"));
+        assert!(!matches.2.contains("Synthetic Wren"));
+    }
+    assert!(
+        !admin
+            .get(&app, &format!("{path}&q=%25"))
+            .await
+            .2
+            .contains("Robin Wren")
+    );
+    let stale = revision(
+        &admin
+            .get(&app, &format!("{path}&debater_two={three}"))
+            .await
+            .2,
+    );
+    for invalid in [one, temporary, synthetic, 999999] {
+        let invalid = admin
+            .get(&app, &format!("{path}&debater_two={invalid}"))
+            .await;
+        assert!(!invalid.2.contains("value=\"link\""));
+    }
+    sqlx::query("UPDATE core_debater SET first_name='Raye' WHERE id=$1")
+        .bind(three)
+        .execute(&pool)
+        .await
+        .unwrap();
+    admin
+        .submit(
+            &app,
+            LINKS,
+            &[
+                ("action", "link"),
+                ("debater_one", &one.to_string()),
+                ("debater_two", &three.to_string()),
+                ("revision", &stale),
+            ],
+        )
+        .await;
+    assert_eq!(memberships(&pool, one, three).await, [None; 3]);
+    let stale = revision(
+        &admin
+            .get(&app, &format!("{path}&debater_two={three}"))
+            .await
+            .2,
+    );
+    let old_undo = link_profiles(&app, &admin, one, two).await;
+    let once = memberships(&pool, one, three).await;
+    assert!(once[0].is_some() && once[0] == once[1] && once[2].is_none());
+    let public = support::send(&app, "GET", &detail, &[], "").await.2;
+    assert!(public.contains("Also Debated Under") && public.contains("Robin Wren"));
+    assert!(!public.contains("Manage linked profiles"));
+    let linked = admin.get(&app, &format!("{path}&q=Wren")).await.2;
+    assert_eq!(linked.matches("Review link with").count(), 1);
+    admin
+        .submit(
+            &app,
+            LINKS,
+            &[
+                ("action", "link"),
+                ("debater_one", &one.to_string()),
+                ("debater_two", &three.to_string()),
+                ("revision", &stale),
+            ],
+        )
+        .await;
+    assert_eq!(memberships(&pool, one, three).await, once);
+    link_profiles(&app, &admin, one, three).await;
+    let all = memberships(&pool, one, three).await;
+    assert_eq!(all, vec![once[0]; 3]);
+    admin
+        .submit(&app, LINKS, &[("action", "undo"), ("undo", &old_undo)])
+        .await;
+    assert_eq!(memberships(&pool, one, three).await, all);
+    let remove = admin
+        .submit(
+            &app,
+            LINKS,
+            &[
+                ("action", "unlink"),
+                ("debater_one", &one.to_string()),
+                ("debater_two", &two.to_string()),
+                ("revision", &revision(&admin.get(&app, &path).await.2)),
+            ],
+        )
+        .await;
+    assert_eq!(
+        memberships(&pool, one, three).await,
+        vec![once[0], None, once[0]]
+    );
+    let undo = support::cookie(&remove.1, "profile_link_undo").unwrap().0;
+    admin
+        .submit(&app, LINKS, &[("action", "undo"), ("undo", undo)])
+        .await;
+    assert_eq!(memberships(&pool, one, three).await, all);
+}
+
+#[tokio::test]
+async fn linked_school_counts_distinct_tournaments_across_profiles_and_preserves_recorded_schools()
+{
+    let (_dir, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let brief = school(&pool, "Brief College").await;
+    let frequent = school(&pool, "Frequent University").await;
+    let former = profile(&pool, "Echo Former", brief, Some("2026")).await;
+    let current = profile(&pool, "Echo Transfer", frequent, Some("2024")).await;
+    let extra = profile(&pool, "Echo Alternate", frequent, Some("2023")).await;
+    let one = tournament(&pool, "First", brief).await;
+    let two = tournament(&pool, "Second", brief).await;
+    let three = tournament(&pool, "Third", frequent).await;
+    sqlx::raw_sql(
+        "INSERT INTO core_team (id,name,short_name,synthetic) VALUES
+        (1,'Former Team','',FALSE),(2,'Other Team','',FALSE),(3,'Imported Team','',TRUE)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core_team_debaters (team_id,debater_id) VALUES (1,$1),(3,$2)")
+        .bind(former)
+        .bind(current)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_round (round_number,victor,gov_id,opp_id,tournament_id,import_key,import_origin,metadata,round_label,stage)
+        VALUES (1,1,1,2,$1,'','manual','{}','P1','prelim'), (2,2,1,2,$1,'','manual','{}','P2','prelim'),
+               (1,1,2,3,$2,'import-1','manual','{}','P1','prelim'),(1,0,1,2,$3,'','manual','{}','P1','prelim')")
+        .bind(one).bind(two).bind(three).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,counts_for_points,ghost_points)
+        VALUES (1,$1,1,1,TRUE,FALSE)").bind(one).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_speakerresult (debater_id,tournament_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+        VALUES ($1,$3,1,1,FALSE,TRUE,FALSE),($2,$4,1,1,FALSE,TRUE,FALSE)")
+        .bind(former).bind(extra).bind(one).bind(three).execute(&pool).await.unwrap();
+    // Warm the public pages on a separate worker before editing any links.
+    let app = support::router(pool.clone());
+    let reader = support::router(pool.clone());
+    let (admin, _) = Browser::signin(&app, false, "/").await;
+    let grid = async |q: &str| {
+        let result = admin
+            .get(&app, &format!("/immaculate-grid/search/?q={q}"))
+            .await;
+        assert_eq!(result.0, StatusCode::OK);
+        serde_json::from_str::<Value>(&result.2).unwrap()["results"][0].clone()
+    };
+    let get = async |path: &str| {
+        let result = support::send(&reader, "GET", path, &[], "").await;
+        assert_eq!(result.0, StatusCode::OK, "{path}");
+        result.2
+    };
+    let detail = format!("/core/debaters/{former}");
+    assert!(get(&detail).await.contains("Brief College"));
+    assert!(
+        get(&format!("/core/debaters/?id={former}"))
+            .await
+            .contains("Brief College")
+    );
+    assert!(
+        get("/search/?q=Echo+Former")
+            .await
+            .contains("Brief College")
+    );
+    assert!(get("/stats/").await.contains("Brief College"));
+    link_profiles(&app, &admin, former, current).await;
+    // One event each despite multiple ballots and awards. The latest school wins a tie.
+    assert_eq!(grid("Echo+Transfer").await["school"], "Brief College");
+    let undo = link_profiles(&app, &admin, former, extra).await;
+    for (q, id) in [
+        ("Echo+Transfer", current),
+        ("Echo+Alternate", extra),
+        ("Echo+Former", former),
+    ] {
+        let row = grid(q).await;
+        assert_eq!(row["id"], id);
+        assert_eq!(row["school"], "Frequent University");
+    }
+    let profile = get(&detail).await;
+    assert!(profile.contains("Echo Former, Frequent University"));
+    assert!(profile.contains("Results here are for"));
+    assert!(profile.contains("Brief College"));
+    let cell_text = |markup: &str, selector: &str| {
+        Html::parse_document(markup)
+            .select(&Selector::parse(selector).unwrap())
+            .next()
+            .expect("school cell")
+            .text()
+            .collect::<String>()
+            .trim()
+            .to_owned()
+    };
+    let search = get("/search/?q=Echo+Former").await;
+    assert_eq!(
+        cell_text(
+            &search,
+            &format!("tbody td > a[href='/core/schools/{frequent}']")
+        ),
+        "Frequent University"
+    );
+    let directory = get(&format!("/core/debaters/?id={former}")).await;
+    assert_eq!(
+        cell_text(&directory, "tbody tr td:nth-child(4)"),
+        "Frequent University"
+    );
+    let filtered = get(&format!(
+        "/core/debaters/?school={frequent}&school__name__icontains=Frequent&sort=school_name"
+    ))
+    .await;
+    let doc = Html::parse_document(&filtered);
+    let school_cells = Selector::parse("tbody tr td:nth-child(4)").unwrap();
+    assert_eq!(doc.select(&school_cells).count(), 3);
+    assert!(
+        doc.select(&school_cells)
+            .all(|c| c.text().collect::<String>().trim() == "Frequent University")
+    );
+    let results = get("/core/debaters/partnership-paths/autocomplete/?q=Echo+Former").await;
+    assert!(results.contains("Echo Former (Frequent University)"));
+    let picker = get("/core/debaters/autocomplete?q=Echo+Former").await;
+    let picker: Value = serde_json::from_str(&picker).unwrap();
+    let former_id = former.to_string();
+    let choice = picker["results"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|item| item["id"] == former_id)
+        .unwrap();
+    assert_eq!(
+        choice["text"],
+        format!("<{former}> Echo Former (Frequent University) · Brief College profile")
+    );
+    assert_eq!(choice["text"], choice["selected_text"]);
+    let stats = get("/stats/").await;
+    assert_eq!(
+        cell_text(
+            &stats,
+            &format!("tbody tr:has(a[href='/core/debaters/{former}']) td:nth-child(3) a")
+        ),
+        "Frequent University"
+    );
+    assert_eq!(
+        sqlx::query_scalar::<_, i64>(
+            "SELECT CAST(school_id AS BIGINT) FROM core_debater WHERE id=$1"
+        )
+        .bind(former)
+        .fetch_one(&pool)
+        .await
+        .unwrap(),
+        brief
+    );
+    admin
+        .submit(&app, LINKS, &[("action", "undo"), ("undo", &undo)])
+        .await;
+    assert_eq!(grid("Echo+Transfer").await["school"], "Brief College");
+    assert!(!get(&detail).await.contains("Results here are for"));
+    assert_eq!(
+        cell_text(
+            &get("/stats/").await,
+            &format!("tbody tr:has(a[href='/core/debaters/{former}']) td:nth-child(3) a")
+        ),
+        "Brief College"
+    );
 }

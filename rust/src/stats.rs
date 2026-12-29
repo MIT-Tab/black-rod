@@ -55,6 +55,7 @@ pub(crate) struct CachedStats {
 }
 
 const PEOPLE_COLUMNS: &str = "CAST(d.id AS BIGINT) AS id, d.first_name, d.last_name,
+    CAST(d.alias_group_id AS BIGINT) AS alias_group,
     CAST(s.id AS BIGINT) AS school_id, s.name AS school_name, CAST(c.count AS BIGINT) AS count";
 
 const VIDEOS: &str = "
@@ -68,7 +69,9 @@ const VIDEOS: &str = "
     )
     SELECT {people}
     FROM counts c JOIN core_debater d ON d.id = c.debater_id LEFT JOIN core_school s ON s.id = d.school_id
-    WHERE NOT d.synthetic AND NOT d.temporary ORDER BY c.count DESC, d.id LIMIT 10
+    WHERE NOT d.synthetic AND NOT d.temporary
+      AND LOWER(TRIM(TRIM(d.first_name) || ' ' || TRIM(d.last_name))) <> 'not recorded'
+    ORDER BY c.count DESC, d.id LIMIT 10
 ";
 
 fn script_json(rows: &[Value], columns: &[&str]) -> String {
@@ -233,9 +236,12 @@ async fn attendance_table(pool: &AnyPool) -> Result<Vec<Value>, ApiError> {
             .then_with(|| a.2.cmp(&b.2))
     });
     candidates.truncate(10);
+    let ids: Vec<_> = candidates.iter().map(|row| row.3).collect();
+    let schools = crate::affiliations::primary(&mut conn, Some(&ids)).await?;
     Ok(candidates
         .into_iter()
         .map(|(count, last, first, id, school)| {
+            let school = schools.get(&id).map_or(school, |s| json!(s));
             json!({
                 "name": format!("{first} {last}").trim(),
                 "url": format!("/core/debaters/{id}"),
@@ -254,16 +260,20 @@ async fn people_table(pool: &AnyPool, rounds: bool) -> Result<Vec<Value>, ApiErr
     }
     let query = VIDEOS.replace("{people}", PEOPLE_COLUMNS);
     let rows = sqlx::query(AssertSqlSafe(query)).fetch_all(pool).await?;
+    let schools = crate::affiliations::for_rows(pool, &rows).await?;
     let mut values = Vec::new();
     for row in rows {
         let id: i64 = row.try_get("id")?;
         let first: &str = row.try_get("first_name")?;
         let last: &str = row.try_get("last_name")?;
-        let school = match row.try_get::<Option<i64>, _>("school_id")? {
-            Some(id) => {
-                json!({"name":row.try_get::<&str,_>("school_name")?, "url":format!("/core/schools/{id}")})
-            }
-            None => Value::Null,
+        let school = match schools.get(&id) {
+            Some(s) => json!(s),
+            None => match row.try_get::<Option<i64>, _>("school_id")? {
+                Some(id) => {
+                    json!({"name":row.try_get::<&str,_>("school_name")?, "url":format!("/core/schools/{id}")})
+                }
+                None => Value::Null,
+            },
         };
         values.push(
             json!({"name":format!("{first} {last}").trim(), "url":format!("/core/debaters/{id}"),
@@ -461,7 +471,10 @@ pub(crate) async fn page(
 ) -> Response {
     let data = state
         .stats
-        .try_get_with((), data(&state.pool, state.current_season))
+        .try_get_with(
+            crate::search::generation(&state).await,
+            data(&state.pool, state.current_season),
+        )
         .await;
     let Ok(data) = data else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();

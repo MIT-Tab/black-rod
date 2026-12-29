@@ -11,12 +11,12 @@
         <div id="div_id_{{ name }}" class="form-group">
             <label for="id_{{ name }}"{% if required %} class="requiredField"{% endif %}>{{ label }}{% if required %}<span class="asteriskField">*</span>{% endif %}</label>
             <div>
-                <select name="{{ name }}" id="id_{{ name }}" class="modelselect2 form-control{% if errors[name] %} is-invalid{% endif %}" data-rust-select-url="{{ url }}"{% if required %} required{% endif %}>
+                <select name="{{ name }}" id="id_{{ name }}" class="modelselect2 form-control{% if errors[name] %} is-invalid{% endif %}" data-rust-select-url="{{ url }}"{% if required %} required{% endif %}{% if errors[name] %} aria-errormessage="error_1_id_{{ name }}" aria-invalid="true"{% endif %}{% if help %} aria-describedby="hint_id_{{ name }}"{% endif %}>
                     <option value=""></option>
                     {% if choices[name] %}<option value="{{ fields[name] }}" selected>{{ choices[name] }}</option>{% endif %}
                 </select>
                 {% if errors[name] %}<p id="error_1_id_{{ name }}" class="invalid-feedback d-block"><strong>{{ errors[name] }}</strong></p>{% endif %}
-                {% if help %}<small class="form-text text-muted">{{ help }}</small>{% endif %}
+                {% if help %}<small id="hint_id_{{ name }}" class="form-text text-muted">{{ help }}</small>{% endif %}
             </div>
         </div>
     {% endmacro %}
@@ -31,8 +31,11 @@
             {{ text_field("first_name", "First name", 32, true) }}
             {{ text_field("last_name", "Last name", 32) }}
             {{ select("school", "School", "/core/schools/autocomplete", true) }}
-            {{ select("alias_group", "Alias group", "/core/debater-alias-groups/autocomplete", false, "Optional: link this affiliation to an existing alias group.") }}
-            {{ select("existing_debater", "Link to Existing Debater", "/core/debaters/autocomplete", false, "If this debater already exists under a different spelling, link them here.") }}
+            {% if user.is_superuser %}
+                {{ select("existing_debater", "Link to Existing Debater", "/core/debaters/autocomplete", false, "Optional. Save this profile, then review the link under “Also Debated Under”.") }}
+            {% else %}
+                {{ select("alias_group", "Alias group", "/core/debater-alias-groups/autocomplete", false, "Optional. Link this affiliation to an existing alias group.") }}
+            {% endif %}
             <input type="hidden" name="tournament_id" value="{{ fields.tournament_id|default('') }}" id="id_tournament_id">
             <input type="hidden" name="school_name" value="{{ fields.school_name|default('') }}" id="id_school_name">
         {% endif %}

@@ -87,6 +87,7 @@ impl Kind {
             ),
             Self::Debater => (
                 "x.first_name, x.last_name, COALESCE(s.name, 'Unaffiliated') AS school,
+                 CAST(x.alias_group_id AS BIGINT) AS alias_group,
                  CAST(CASE WHEN x.temporary THEN 1 ELSE 0 END AS BIGINT) AS temporary,
                  CAST(CASE WHEN x.synthetic THEN 1 ELSE 0 END AS BIGINT) AS synthetic,
                  CAST(CASE WHEN x.recovered THEN 1 ELSE 0 END AS BIGINT) AS recovered",
@@ -316,6 +317,11 @@ async fn lookup(
         true
     };
     let more = rows.len() > 10;
+    let primary = if matches!(resource, Kind::Debater) {
+        crate::affiliations::for_rows(pool, &rows).await?
+    } else {
+        HashMap::new()
+    };
     let mut entries = Vec::new();
     for row in rows.iter().take(10) {
         let id: i64 = row.try_get("id")?;
@@ -342,7 +348,12 @@ async fn lookup(
                     ""
                 };
                 let mark = mark(row)?;
-                format!("<{id}> {}{new} ({school}){mark}", name.trim())
+                let label = crate::affiliations::profile_label(
+                    &format!("{}{new}", name.trim()),
+                    school,
+                    primary.get(&id),
+                );
+                format!("<{id}> {label}{mark}")
             }
             Kind::Team => {
                 name = row.try_get("name")?;

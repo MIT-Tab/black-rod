@@ -1,3 +1,5 @@
+mod changes;
+
 use std::{cmp::Reverse, collections::HashMap};
 
 use axum::{
@@ -7,19 +9,26 @@ use axum::{
 };
 use minijinja::context;
 use serde::Serialize;
-use sqlx::{Any, AssertSqlSafe, Row, Transaction, any::AnyRow};
+use sqlx::{AnyConnection, AssertSqlSafe, Row, any::AnyRow};
 
-use crate::{ApiError, AppState, flash, login, web};
+use crate::{ApiError, AppState, affiliations, autocomplete, flash, login, session, web};
+
+const PAGE_SIZE: usize = 20;
+const SELECTED: &str = "(d.id IN ($1,$2) OR d.alias_group_id IN (
+    SELECT alias_group_id FROM core_debater WHERE id IN ($1,$2)
+))";
 
 const LIST: &str = "
     SELECT CAST(d.id AS BIGINT) AS id, TRIM(d.first_name || ' ' || d.last_name) AS name,
         LOWER(d.first_name) AS first, LOWER(d.last_name) AS last,
-        d.first_season, d.latest_season, CAST(d.alias_group_id AS BIGINT) AS alias_id,
+        d.first_season, d.latest_season, CAST(d.alias_group_id AS BIGINT) AS alias_id, g.label AS alias_label,
         CAST(d.school_id AS BIGINT) AS school_id, s.name AS school_name,
-        CASE WHEN s.temporary THEN 1 ELSE 0 END AS school_temporary,
+        CASE WHEN s.temporary OR s.synthetic THEN 1 ELSE 0 END AS school_temporary,
         CASE WHEN d.recovered THEN 1 ELSE 0 END AS recovered
     FROM core_debater d LEFT JOIN core_school s ON s.id=d.school_id
+    LEFT JOIN core_debateraliasgroup g ON g.id=d.alias_group_id
     WHERE NOT d.temporary AND NOT d.synthetic
+      AND LOWER(TRIM(TRIM(d.first_name) || ' ' || TRIM(d.last_name))) <> 'not recorded'
 ";
 
 #[derive(Serialize)]
@@ -40,6 +49,9 @@ struct Debater {
     school_id: Option<i64>,
     #[serde(skip)]
     alias_id: Option<i64>,
+    #[serde(skip)]
+    alias_label: Option<String>,
+    tournaments: usize,
 }
 
 impl Debater {
@@ -53,6 +65,8 @@ impl Debater {
             latest_season: row.try_get("latest_season")?,
             school_id: row.try_get("school_id")?,
             alias_id: row.try_get("alias_id")?,
+            alias_label: row.try_get("alias_label")?,
+            tournaments: 0,
             school: school.map(|name| School { name, temporary }),
             recovered: row.try_get::<i32, _>("recovered")? == 1,
         })
@@ -62,6 +76,10 @@ impl Debater {
         [&self.first_season, &self.latest_season]
             .into_iter()
             .filter_map(|value| value.as_ref()?.trim().parse().ok())
+    }
+
+    fn linked(&self, other: &Self) -> bool {
+        self.alias_id.is_some() && self.alias_id == other.alias_id
     }
 
     fn label(&self) -> String {
@@ -132,69 +150,193 @@ fn suggestions<'a>(people: &'a [(String, String, Debater)]) -> Vec<Suggestion<'a
     suggestions
 }
 
-async fn link(
-    tx: &mut Transaction<'_, Any>,
-    one: i64,
-    two: i64,
-) -> Result<Option<String>, ApiError> {
-    for id in [one.min(two), one.max(two)] {
-        sqlx::query("UPDATE core_debater SET id=id WHERE id=$1")
-            .bind(id)
-            .execute(&mut **tx)
-            .await?;
-    }
-    let sql = format!("{LIST} AND d.id IN ($1,$2)");
-    let people = sqlx::query(AssertSqlSafe(sql))
+async fn selected(conn: &mut AnyConnection, one: i64, two: i64) -> Result<Vec<Debater>, ApiError> {
+    let sql = format!("{LIST} AND {SELECTED} ORDER BY d.id");
+    Ok(sqlx::query(AssertSqlSafe(sql))
         .bind(one)
         .bind(two)
-        .fetch_all(&mut **tx)
+        .fetch_all(conn)
         .await?
         .iter()
         .map(Debater::read)
-        .collect::<Result<Vec<_>, _>>()?;
-    let (Some(first), Some(second)) = (
-        people.iter().find(|person| person.id == one),
-        people.iter().find(|person| person.id == two),
-    ) else {
-        return Ok(None);
-    };
-    let group = if let Some(group) = first.alias_id.or(second.alias_id) {
-        if let Some(old) = second.alias_id.filter(|other| *other != group) {
-            sqlx::query("UPDATE core_debater SET alias_group_id=$1 WHERE alias_group_id=$2")
-                .bind(group)
-                .bind(old)
-                .execute(&mut **tx)
-                .await?;
-            sqlx::query("DELETE FROM core_debateraliasgroup WHERE id=$1")
-                .bind(old)
-                .execute(&mut **tx)
-                .await?;
-        }
-        group
-    } else {
-        let label = if first.name.is_empty() {
-            &second.name
-        } else {
-            &first.name
+        .collect::<Result<_, _>>()?)
+}
+
+fn profile_number(q: &str) -> Option<i64> {
+    let text = q
+        .trim()
+        .split(['?', '#'])
+        .next()
+        .unwrap_or_default()
+        .trim_end_matches('/');
+    let id = text
+        .rsplit_once("/core/debaters/")
+        .map_or(q.trim_start_matches('#'), |(_, id)| id);
+    id.parse::<i64>().ok().filter(|id| *id > 0)
+}
+
+async fn search(
+    conn: &mut AnyConnection,
+    q: &str,
+    current: Option<&Debater>,
+    page: usize,
+) -> Result<Vec<Debater>, ApiError> {
+    let mut sql = LIST.to_owned();
+    let mut args = Vec::new();
+    let number = profile_number(q);
+    if number.is_some() {
+        sql.push_str(" AND d.id=$1");
+    } else if q.is_empty() {
+        let Some(person) = current else {
+            return Ok(Vec::new());
         };
-        sqlx::query_scalar::<_, i64>(
-            "INSERT INTO core_debateraliasgroup (label) VALUES ($1) RETURNING CAST(id AS BIGINT)",
-        )
-        .bind(label)
-        .fetch_one(&mut **tx)
+        sql.push_str(" AND LOWER(TRIM(d.first_name || ' ' || d.last_name))=LOWER($1)");
+        args.push(person.name.clone());
+    } else {
+        for word in q.split_whitespace() {
+            args.push(autocomplete::quote_pattern(word));
+            sql.push_str(&format!(
+                " AND LOWER(d.first_name || ' ' || d.last_name || ' ' || COALESCE(s.name,'')) LIKE LOWER(${}) ESCAPE '!'",
+                args.len()
+            ));
+        }
+    }
+    if let Some(person) = current {
+        sql.push_str(&format!(" AND d.id<>{}", person.id));
+        if let Some(group) = person.alias_id {
+            sql.push_str(&format!(
+                " AND (d.alias_group_id IS NULL OR d.alias_group_id<>{group})"
+            ));
+        }
+    }
+    let skip = (page - 1).saturating_mul(PAGE_SIZE).min(i64::MAX as usize);
+    sql.push_str(&format!(" ORDER BY d.recovered, LOWER(d.last_name), LOWER(d.first_name), COALESCE(d.latest_season,'') DESC, d.id LIMIT {} OFFSET {skip}", PAGE_SIZE+1));
+    let mut query = sqlx::query(AssertSqlSafe(sql));
+    if let Some(id) = number {
+        query = query.bind(id);
+    } else {
+        for value in args {
+            query = query.bind(value);
+        }
+    }
+    Ok(query
+        .fetch_all(conn)
         .await?
+        .iter()
+        .map(Debater::read)
+        .collect::<Result<_, _>>()?)
+}
+
+async fn view(
+    state: &AppState,
+    query: &str,
+    undo: Option<&str>,
+    user: i64,
+) -> Result<minijinja::Value, ApiError> {
+    let fields = login::form_values(query.as_bytes());
+    let id = |key| fields.get(key).and_then(|s| s.parse::<i64>().ok());
+    let one = id("debater_one");
+    let two = id("debater_two");
+    let q: String = fields
+        .get("q")
+        .map_or("", |s| s.trim())
+        .chars()
+        .take(200)
+        .collect();
+    let page = fields
+        .get("page")
+        .and_then(|p| p.parse::<usize>().ok())
+        .unwrap_or(1)
+        .max(1);
+    let mut conn = state.pool.acquire().await?;
+    if !fields.contains_key("debater_one") && q.is_empty() {
+        let sql = format!("{LIST} AND d.first_name<>'' AND d.last_name<>'' ORDER BY d.id DESC");
+        let rows = sqlx::query(AssertSqlSafe(sql))
+            .fetch_all(&mut *conn)
+            .await?;
+        let people = rows
+            .iter()
+            .map(|row| {
+                Ok((
+                    row.try_get("first")?,
+                    row.try_get("last")?,
+                    Debater::read(row)?,
+                ))
+            })
+            .collect::<Result<Vec<_>, sqlx::Error>>()?;
+        return Ok(context! {suggestions => suggestions(&people)});
+    }
+    let mut group = match one {
+        Some(id) => selected(&mut conn, id, two.unwrap_or(id)).await?,
+        None => Vec::new(),
     };
-    sqlx::query("UPDATE core_debater SET alias_group_id=$1 WHERE id IN ($2,$3)")
-        .bind(group)
-        .bind(one)
-        .bind(two)
-        .execute(&mut **tx)
-        .await?;
-    Ok(Some(format!(
-        "Linked {} and {}.",
-        first.label(),
-        second.label()
-    )))
+    let first = group.iter().find(|p| Some(p.id) == one);
+    if fields.contains_key("debater_one") && first.is_none() {
+        return Ok(context! {error => "That profile is unavailable. Search for another debater."});
+    }
+    let mut results = if two.is_none() {
+        search(&mut conn, &q, first, page).await?
+    } else {
+        Vec::new()
+    };
+    let more = results.len() > PAGE_SIZE;
+    results.truncate(PAGE_SIZE);
+    let ids: Vec<_> = group.iter().chain(&results).map(|p| p.id).collect();
+    let events = affiliations::appearances(&mut conn, &ids).await?;
+    let mut tally = affiliations::Tally::default();
+    for p in &group {
+        if let (Some(id), Some(school)) = (p.school_id, &p.school)
+            && !school.temporary
+        {
+            tally.add(
+                id,
+                &school.name,
+                p.latest_season
+                    .as_deref()
+                    .or(p.first_season.as_deref())
+                    .unwrap_or_default(),
+                events.get(&p.id),
+            );
+        }
+    }
+    for person in group.iter_mut().chain(&mut results) {
+        person.tournaments = events.get(&person.id).map_or(0, |t| t.len());
+    }
+    let first = group.iter().find(|p| Some(p.id) == one);
+    let second = group.iter().find(|p| Some(p.id) == two);
+    let mut linked = Vec::new();
+    let mut adding = Vec::new();
+    let mut error = None;
+    if let Some(person) = first {
+        for p in &group {
+            if p.id != person.id {
+                if person.linked(p) {
+                    linked.push(p);
+                } else {
+                    adding.push(p);
+                }
+            }
+        }
+        if fields.contains_key("debater_two") {
+            error = match second {
+                None => Some("That profile is unavailable."),
+                Some(other) if other.id == person.id => Some("Choose a different profile to link."),
+                Some(other) if person.linked(other) => Some("These profiles are already linked."),
+                _ => None,
+            };
+        }
+    }
+    let undo = undo.filter(|token| {
+        state
+            .secret
+            .as_deref()
+            .is_some_and(|secret| one.is_some_and(|id| changes::available(token, secret, user, id)))
+    });
+    let revision = changes::revision(&group)?;
+    Ok(context! {
+        first, linked, adding, second, error, q, results, more, page, undo,
+        revision, primary => tally.primary(), total => group.len(),
+    })
 }
 
 async fn page(state: &AppState, request: Request) -> Result<Response, ApiError> {
@@ -222,55 +364,57 @@ async fn page(state: &AppState, request: Request) -> Result<Response, ApiError> 
         ) {
             return Ok(login::csrf_failure());
         }
-        let selected = |key| form.get(key).filter(|input| !input.is_empty());
-        let notice =
-            if let (Some(one), Some(two)) = (selected("debater_one"), selected("debater_two")) {
-                let mut tx = state.pool.begin().await?;
-                let updated = match (one.parse(), two.parse()) {
-                    (Ok(one), Ok(two)) => link(&mut tx, one, two).await?,
-                    _ => None,
-                };
-                if let Some(message) = updated {
-                    tx.commit().await?;
-                    crate::elo::invalidate(state).await;
-                    (25, message)
+        let (Some(secret), Some(user_id)) = (state.secret.as_deref(), user.id) else {
+            return Ok(StatusCode::FORBIDDEN.into_response());
+        };
+        let mut response = StatusCode::FOUND.into_response();
+        let (profile, level, message) = match changes::save(state, secret, user_id, &form).await? {
+            Ok(saved) => {
+                let age = if saved.undo.is_empty() {
+                    0
                 } else {
-                    (
-                        40,
-                        "Unable to find one of the selected debaters.".to_owned(),
-                    )
-                }
-            } else {
-                (40, "Missing debater selection.".to_owned())
-            };
-        let mut response =
-            (StatusCode::FOUND, [(header::LOCATION, parts.uri.path())]).into_response();
-        if let Some(secret) = state.secret.as_deref() {
-            flash::push(
-                &mut response,
-                &parts.headers,
-                secret,
-                notice.0,
-                &notice.1,
-                secure,
-            );
+                    changes::MAX_AGE
+                };
+                login::set_cookie(
+                    &mut response,
+                    changes::COOKIE,
+                    &saved.undo,
+                    Some(age),
+                    secure,
+                    true,
+                );
+                (Some(saved.profile), 25, saved.message)
+            }
+            Err(error) => (
+                form.get("debater_one").and_then(|s| s.parse().ok()),
+                40,
+                error.to_owned(),
+            ),
+        };
+        let mut location = parts.uri.path().to_owned();
+        if let Some(id) = profile {
+            location.push_str(&format!("?debater_one={id}"));
         }
+        response
+            .headers_mut()
+            .insert(header::LOCATION, location.parse().unwrap());
+        flash::push(
+            &mut response,
+            &parts.headers,
+            secret,
+            level,
+            &message,
+            secure,
+        );
         return Ok(response);
     }
-    let sql = format!("{LIST} AND d.first_name<>'' AND d.last_name<>'' ORDER BY d.id DESC");
-    let rows = sqlx::query(AssertSqlSafe(sql))
-        .fetch_all(&state.pool)
-        .await?;
-    let people = rows
-        .iter()
-        .map(|row| {
-            Ok((
-                row.try_get("first")?,
-                row.try_get("last")?,
-                Debater::read(row)?,
-            ))
-        })
-        .collect::<Result<Vec<_>, sqlx::Error>>()?;
+    let data = view(
+        state,
+        parts.uri.query().unwrap_or_default(),
+        session::cookie(&parts.headers, changes::COOKIE),
+        user.id.unwrap_or_default(),
+    )
+    .await?;
     let Ok((csrf, token)) = login::csrf_tokens(&parts.headers) else {
         return Ok(StatusCode::INTERNAL_SERVER_ERROR.into_response());
     };
@@ -280,14 +424,25 @@ async fn page(state: &AppState, request: Request) -> Result<Response, ApiError> 
         .map(|secret| flash::alerts(&parts.headers, secret))
         .unwrap_or_default();
     let common = web::base_context(state, &user, &parts.uri);
-    let bindings = context! {csrf=>token,messages=>&messages,suggestions=>suggestions(&people)};
-    let Ok(html) = web::render(
+    let bindings = context! {csrf=>token,messages=>&messages,..data};
+    let html = match web::render(
         "admin/debater_alias_suggestions.html",
         context! {..bindings,..common},
-    ) else {
-        return Ok(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+    ) {
+        Ok(html) => html,
+        Err(error) => {
+            eprintln!("Debater link template failed: {error}");
+            return Ok(StatusCode::INTERNAL_SERVER_ERROR.into_response());
+        }
     };
-    let mut response = ([(header::VARY, "Cookie")], Html(html)).into_response();
+    let mut response = (
+        [
+            (header::VARY, "Cookie"),
+            (header::CACHE_CONTROL, "private, no-store"),
+        ],
+        Html(html),
+    )
+        .into_response();
     login::set_csrf_cookie(&mut response, &csrf, secure);
     if !messages.is_empty() {
         flash::clear(&mut response, secure);

@@ -1120,7 +1120,7 @@ pub(crate) fn menu(user: &User, path: &str) -> Vec<MenuItem> {
                 ("Merge Debater Requests", "/core/merge-debaters/review/"),
                 ("Claim Debater Requests", "/core/claim-debater/review/"),
                 ("Manage School Admins", "/core/manage-school-admins/"),
-                ("Potential Debater Links", "/core/admin/debater-aliases/"),
+                ("Link Debater Profiles", "/core/admin/debater-aliases/"),
                 ("Potential Debater Merges", "/core/admin/merge-suggestions/"),
             ],
             path,
