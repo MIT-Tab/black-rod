@@ -75,8 +75,8 @@ pub(super) async fn archived(pool: &AnyPool, code: &str, round: i64) -> Result<G
     Ok(serde_json::from_str(&raw)?)
 }
 
-// Public tables show each player's best eligible finish, plus the viewer's
-// exact rank even below the top ten. Personal tables allow repeated finishes.
+// Rank finishes, including repeated runs by the same player. Keep the viewer's
+// best on the first page even when it falls below the displayed scores.
 const RANKINGS: &str = "
 WITH scores AS (
     SELECT code, round_number, player_id, day, elapsed_ms, links,
@@ -85,19 +85,21 @@ WITH scores AS (
     FROM core_linkraceresult
     WHERE category=$2 AND mode IN ('both',$1) AND day BETWEEN $3 AND $4
         AND ($5=0 OR player_id=$6)
-), bests AS (
-    SELECT *, ROW_NUMBER() OVER (PARTITION BY player_id ORDER BY primary_score,secondary_score,day,code,round_number) AS personal
-    FROM scores
 ), ranked AS (
     SELECT *, RANK() OVER (ORDER BY primary_score,secondary_score) AS place,
-        ROW_NUMBER() OVER (ORDER BY primary_score,secondary_score,player_id,personal) AS slot,
+        ROW_NUMBER() OVER (ORDER BY primary_score,secondary_score,player_id,day,code,round_number) AS slot,
         COUNT(*) OVER () AS total
-    FROM bests WHERE $5=1 OR personal=1
+    FROM scores
+), paged AS (
+    SELECT *, MIN(CASE WHEN player_id=$6 THEN slot END) OVER () AS own_best,
+        CASE WHEN $7 < total THEN $7 ELSE 0 END AS skipped
+    FROM ranked
 )
-SELECT r.player_id,r.code,r.round_number,r.day,r.elapsed_ms,r.links,r.place,r.total,
+SELECT r.player_id,r.code,r.round_number,r.day,r.elapsed_ms,r.links,r.place,r.total,r.skipped,r.slot,
     u.username,u.first_name,u.last_name,u.grid_incognito_key
-FROM ranked r JOIN core_user u ON u.id=r.player_id
-WHERE r.slot <= $7 OR ($5=0 AND r.player_id=$6)
+FROM paged r JOIN core_user u ON u.id=r.player_id
+WHERE (r.slot > r.skipped AND r.slot <= r.skipped + $8)
+   OR ($5=0 AND r.skipped=0 AND r.slot=r.own_best)
 ORDER BY r.slot";
 
 pub(super) async fn board(
@@ -107,7 +109,7 @@ pub(super) async fn board(
     mode: Mode,
     period: &str,
     day: NaiveDate,
-    limit: i64,
+    slots: std::ops::Range<i64>,
 ) -> Result<Value, ApiError> {
     let first = match period {
         "today" => day.to_string(),
@@ -115,6 +117,7 @@ pub(super) async fn board(
         _ => "".to_owned(),
     };
     let personal = period == "mine";
+    let limit = slots.end - slots.start;
     let rows = sqlx::query(RANKINGS)
         .bind(mode.key())
         .bind(category)
@@ -122,11 +125,13 @@ pub(super) async fn board(
         .bind(day.to_string())
         .bind(i64::from(personal))
         .bind(viewer)
+        .bind(slots.start)
         .bind(limit)
         .fetch_all(pool)
         .await?;
     let mut entries = Vec::new();
     let mut total = 0_i64;
+    let mut skipped = 0_i64;
     let mut own = Value::Null;
     for row in rows {
         let player: i64 = row.try_get("player_id")?;
@@ -135,11 +140,12 @@ pub(super) async fn board(
             .parse()
             .map_err(|_| ApiError::InvalidStoredDate)?;
         total = row.try_get("total")?;
+        skipped = row.try_get("skipped")?;
         let mut entry = json!({
             "rank":row.try_get::<i64,_>("place")?, "name":player_name(&row,player)?,
             "day":date.format("%b %-d, %Y").to_string(),
             "elapsed":duration(row.try_get("elapsed_ms")?), "links":row.try_get::<i64,_>("links")?,
-            "me":player==viewer
+            "me":player==viewer, "pinned":row.try_get::<i64,_>("slot")? > skipped + limit
         });
         if player == viewer {
             let code: &str = row.try_get("code")?;
@@ -155,9 +161,12 @@ pub(super) async fn board(
         }
         entries.push(entry);
     }
-    Ok(
-        json!({"entries":entries,"total":total,"own":own,"personal":personal,"label":mode.label(),"mode":mode}),
-    )
+    let page = skipped / limit + 1;
+    Ok(json!({
+        "entries":entries,"total":total,"own":own,"personal":personal,"label":mode.label(),"mode":mode,
+        "first":skipped+1, "last":(skipped+limit).min(total),
+        "previous":(skipped>0).then_some(page-1), "next":(skipped+limit<total).then_some(page+1)
+    }))
 }
 
 pub(super) async fn streak(
