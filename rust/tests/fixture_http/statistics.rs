@@ -982,7 +982,7 @@ async fn tab_cards_count_wins_on_both_sides_and_preserve_missing_ballot_scores()
     );
     assert_eq!(
         tournament["speaker_awards"]["novice"][0]["display_place"],
-        0
+        1
     );
     assert_eq!(tournament["tab_cards_available"], true);
     assert_eq!(tournament["team_tab_cards"], json!([]));

@@ -95,7 +95,7 @@ pub(crate) struct Tournament {
     #[serde(skip_serializing_if = "Vec::is_empty")]
     co_hosts: Vec<School>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
-    recovered: bool,
+    pub(crate) recovered: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     source_url: String,
     url: String,

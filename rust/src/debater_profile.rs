@@ -22,7 +22,7 @@ use crate::{
     session::{self, User},
     standings::{place_display, tournament_place},
     team_profile::{Card, SCHOOL_COLUMNS, ScoreColumns, cards, read_transaction, school},
-    tournament_profile::videos,
+    tournament_profile::{speaker_rank_query, videos},
 };
 
 const PERSON: &str = "
@@ -55,8 +55,9 @@ const SPEAKER_RESULTS: &str = "
     SELECT CAST(r.id AS BIGINT) AS id, CAST(r.tournament_id AS BIGINT) AS tournament_id,
            CAST(r.place AS BIGINT) AS place, CAST(r.type_of_place AS BIGINT) AS division,
            CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT) AS tie,
+           r.display_place, r.tie_display,
            CAST(CASE WHEN r.hidden_from_profile THEN 1 ELSE 0 END AS BIGINT) AS hidden
-    FROM core_speakerresult r WHERE r.debater_id = $1
+    FROM ranked_speakers r WHERE r.debater_id = $1
 ";
 const ROUNDS: &str = "
     WITH eligible AS (
@@ -318,6 +319,10 @@ struct TeamAwardPayload {
 
 #[derive(Serialize)]
 struct SpeakerAwardPayload {
+    #[serde(skip)]
+    display_place: i64,
+    #[serde(skip)]
+    tie_display: bool,
     id: i64,
     place: i64,
     tie: bool,
@@ -458,6 +463,8 @@ struct TeamAward {
 }
 
 struct SpeakerAward {
+    display_place: i64,
+    tie_display: bool,
     id: i64,
     place: i64,
     division: i64,
@@ -476,10 +483,13 @@ async fn events(conn: &mut AnyConnection, id: i64) -> Result<ProfileEvents, ApiE
         .bind(id)
         .fetch_all(&mut *conn)
         .await?;
-    let speaker_awards = sqlx::query(SPEAKER_RESULTS)
-        .bind(id)
-        .fetch_all(&mut *conn)
-        .await?;
+    let speaker_awards = sqlx::query(AssertSqlSafe(speaker_rank_query(
+        "s.tournament_id IN (SELECT tournament_id FROM core_speakerresult WHERE debater_id = $1)",
+        SPEAKER_RESULTS,
+    )))
+    .bind(id)
+    .fetch_all(&mut *conn)
+    .await?;
     let rounds = sqlx::query(ROUNDS).bind(id).fetch_all(conn).await?;
     let mut buckets: BTreeMap<i64, SeasonEvent> = BTreeMap::new();
     let mut redacted_pairs = HashSet::new();
@@ -522,6 +532,8 @@ async fn events(conn: &mut AnyConnection, id: i64) -> Result<ProfileEvents, ApiE
             .or_default()
             .speaker_awards
             .push(SpeakerAward {
+                display_place: result.try_get("display_place")?,
+                tie_display: result.try_get::<i64, _>("tie_display")? != 0,
                 id: result.try_get("id")?,
                 place: result.try_get("place")?,
                 division,
@@ -779,6 +791,8 @@ async fn summaries(
         let speaker_awards = speaker_results
             .into_iter()
             .map(|award| SpeakerAwardPayload {
+                display_place: award.display_place,
+                tie_display: award.tie_display,
                 id: award.id,
                 place: award.place,
                 tie: award.tied,
@@ -1188,7 +1202,15 @@ struct PageDebater<'a> {
 #[serde(untagged)]
 enum PageAward<'a> {
     Team(&'static str, &'a TeamAwardPayload),
-    Speaker(&'static str, &'a SpeakerAwardPayload),
+    Speaker(&'static str, PageSpeakerAward<'a>),
+}
+
+#[derive(Serialize)]
+struct PageSpeakerAward<'a> {
+    #[serde(flatten)]
+    award: &'a SpeakerAwardPayload,
+    display_place: i64,
+    tie_display: bool,
 }
 
 #[derive(Serialize)]
@@ -1305,7 +1327,14 @@ pub(crate) async fn render_page(
                 awards.push(PageAward::Team("team", award));
             }
             for award in &event.speaker_results {
-                awards.push(PageAward::Speaker("speaker", award));
+                awards.push(PageAward::Speaker(
+                    "speaker",
+                    PageSpeakerAward {
+                        award,
+                        display_place: award.display_place,
+                        tie_display: award.tie_display,
+                    },
+                ));
             }
             let tab_card = state
                 .debater_tab_cards

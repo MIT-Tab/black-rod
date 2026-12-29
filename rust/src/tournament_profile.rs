@@ -31,19 +31,48 @@ const AWARDS: &str = "
     SELECT CAST(r.id AS BIGINT) AS id, CAST(r.team_id AS BIGINT) AS team_id,
            CAST(r.place AS BIGINT) AS place, CAST(r.type_of_place AS BIGINT) AS division,
            CAST(CASE WHEN r.ghost_points THEN 1 ELSE 0 END AS BIGINT) AS ghost,
+           CAST(CASE WHEN r.counts_for_points THEN 1 ELSE 0 END AS BIGINT) AS scoring,
            t.name AS team_name
     FROM core_teamresult r JOIN core_team t ON t.id = r.team_id
     WHERE r.tournament_id = $1 AND r.place > 0 AND r.type_of_place IN (0,1)
-    ORDER BY r.type_of_place DESC, r.place
+    ORDER BY r.type_of_place DESC, r.place, r.id
 ";
+// A tie flag belongs to the entry following the first speaker at that rank.
+// Compute ranks on the whole division before selecting an individual profile.
+// A missing predecessor cannot move a speaker into a gap or a different division.
+pub(crate) fn speaker_rank_query(scope: &'static str, select: &'static str) -> String {
+    format!(
+        "WITH neighbors AS (
+            SELECT s.*,
+                   LAG(place) OVER by_place AS previous_place,
+                   LEAD(place) OVER by_place AS next_place,
+                   LEAD(tie) OVER by_place AS next_tie
+            FROM core_speakerresult s
+            WHERE {scope}
+            WINDOW by_place AS (PARTITION BY tournament_id, type_of_place ORDER BY place, id)
+        ), ranked_speakers AS (
+            SELECT *,
+                   CAST(MAX(CASE WHEN tie AND place > 1 AND previous_place = place - 1
+                                 THEN NULL ELSE place END)
+                        OVER (PARTITION BY tournament_id, type_of_place ORDER BY place, id
+                              ROWS UNBOUNDED PRECEDING) AS BIGINT) AS display_place,
+                   CAST(CASE WHEN (tie AND place > 1 AND previous_place = place - 1)
+                                   OR (next_tie AND place > 0 AND next_place = place + 1)
+                             THEN 1 ELSE 0 END AS BIGINT) AS tie_display
+            FROM neighbors
+        ) {select}"
+    )
+}
+
 const SPEAKERS: &str = "
     SELECT {debater}, {school}, CAST(r.id AS BIGINT) AS result_id,
            CAST(r.place AS BIGINT) AS place, CAST(r.type_of_place AS BIGINT) AS division,
-           CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT) AS tie
-    FROM core_speakerresult r JOIN core_debater d ON d.id = r.debater_id
+           CAST(CASE WHEN r.tie THEN 1 ELSE 0 END AS BIGINT) AS tie,
+           r.display_place, r.tie_display
+    FROM ranked_speakers r JOIN core_debater d ON d.id = r.debater_id
     LEFT JOIN core_school s ON s.id = d.school_id
     WHERE r.tournament_id = $1 AND r.type_of_place IN (0,1)
-    ORDER BY r.type_of_place DESC, r.place
+    ORDER BY r.type_of_place DESC, r.place, r.id
 ";
 const VIDEO_COLUMNS: &str = "
     CAST(v.id AS BIGINT) AS id, CAST(v.round AS BIGINT) AS round,
@@ -211,8 +240,10 @@ fn division_label(division: i64) -> &'static str {
     if division == 1 { "Varsity" } else { "Novice" }
 }
 
-/// Varsity awards, novice awards, and the novice places left out because the
-/// team is already listed in varsity.
+/// Keep both lists as recorded at recovered events. The same applies when
+/// a non-scoring supplement adds a novice award or a varsity finish for
+/// a novice pair. Re-applying the exclusion can erase a published winner.
+/// A stray varsity entry must not change an otherwise ordinary novice list.
 async fn team_awards(
     conn: &mut AnyConnection,
     tournament: &Tournament,
@@ -230,7 +261,24 @@ async fn team_awards(
     team_ids.dedup();
     let all_members = crate::team_profile::members_for(&mut *conn, &team_ids, origin).await?;
     let empty_members = Vec::new();
+    // AWARDS is ordered varsity first. Decide how to handle the whole
+    // novice list before omitting an overlap or adjusting any lower place.
+    let mut as_recorded = tournament.recovered;
     let mut varsity_ids = HashSet::new();
+    let mut supplemental_varsity = HashSet::new();
+    for row in &rows {
+        let team_id = row.try_get::<i64, _>("team_id")?;
+        let supplemental = row.try_get::<i64, _>("scoring")? == 0;
+        if row.try_get::<i64, _>("division")? == 1 {
+            varsity_ids.insert(team_id);
+            if supplemental {
+                supplemental_varsity.insert(team_id);
+            }
+        } else if supplemental || supplemental_varsity.contains(&team_id) {
+            as_recorded = true;
+            break;
+        }
+    }
     let mut varsity = Vec::new();
     let mut novice = Vec::new();
     let mut listed_in_varsity = Vec::new();
@@ -238,7 +286,7 @@ async fn team_awards(
         let division = row.try_get::<i64, _>("division")?;
         let team_id = row.try_get::<i64, _>("team_id")?;
         let place: i64 = row.try_get("place")?;
-        if division == 0 && varsity_ids.contains(&team_id) {
+        if !as_recorded && division == 0 && varsity_ids.contains(&team_id) {
             listed_in_varsity.push(place);
             continue;
         }
@@ -258,7 +306,6 @@ async fn team_awards(
             "team": team, "tournament": tournament,
         });
         if division == 1 {
-            varsity_ids.insert(team_id);
             varsity.push(result);
         } else {
             novice.push(result);
@@ -272,7 +319,7 @@ async fn speaker_awards(
     tournament: &Tournament,
     origin: &str,
 ) -> Result<(Vec<Value>, Vec<Value>), ApiError> {
-    let query = SPEAKERS
+    let query = speaker_rank_query("s.tournament_id = $1", SPEAKERS)
         .replace("{debater}", DEBATER_COLUMNS)
         .replace("{school}", SCHOOL_COLUMNS);
     let rows = sqlx::query(AssertSqlSafe(query))
@@ -281,18 +328,12 @@ async fn speaker_awards(
         .await?;
     let mut varsity = Vec::new();
     let mut novice = Vec::new();
-    for (index, row) in rows.iter().enumerate() {
+    for row in &rows {
         let division = row.try_get::<i64, _>("division")?;
         let place = row.try_get::<i64, _>("place")?;
         let tie = row.try_get::<i64, _>("tie")? != 0;
-        let next = rows.get(index + 1);
-        let tie_display = if let Some(next) = next {
-            tie || (next.try_get::<i64, _>("division")? == division
-                && next.try_get::<i64, _>("tie")? != 0)
-        } else {
-            tie
-        };
-        let display_place = place - i64::from(if division == 1 { tie } else { tie_display });
+        let tie_display = row.try_get::<i64, _>("tie_display")? != 0;
+        let display_place = row.try_get::<i64, _>("display_place")?;
         let payload = json!({
             "id": row.try_get::<i64, _>("result_id")?, "place": place,
             "type": division_label(division), "type_code": division, "tie": tie,
@@ -447,7 +488,7 @@ async fn html(
     let tournament = tournament(&mut tx, id, "").await?;
     let (varsity_team_results, mut novice_team_results, listed_in_varsity) =
         team_awards(&mut tx, &tournament, "").await?;
-    // The other novice teams move up. A place missing from the records stays missing.
+    // Only move past an actual exclusion. Missing places never close up.
     for row in &mut novice_team_results {
         let place = row["place"].as_i64().unwrap_or_default();
         let skipped = listed_in_varsity
