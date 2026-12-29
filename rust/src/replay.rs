@@ -314,7 +314,7 @@ async fn coty(
             if let Some(qual_type) = qual_type {
                 let label = match qual_type {
                     0 => json!("Points"),
-                    1..=16 => qualification_label(qual_type),
+                    1..=16 => qualification_label(qual_type, row.try_get("tournament_name")?),
                     _ => json!("Qual"),
                 };
                 marker["qualification"] = json!({"type": qual_type, "label": label});

@@ -743,7 +743,11 @@ async fn base_coty(pool: &AnyPool, season: i32) -> Result<Coty, ApiError> {
             "core_qualpoints",
             "CAST(r.points AS DOUBLE PRECISION) AS points",
         ),
-        ("core_qual", "CAST(r.qual_type AS BIGINT) AS qual_type"),
+        (
+            "core_qual",
+            "CAST(r.qual_type AS BIGINT) AS qual_type,
+            (SELECT t.name FROM core_tournament t WHERE t.id=r.tournament_id) AS tournament_name",
+        ),
     ] {
         let query = format!("SELECT {PERSON_COLUMNS}, {value}
             FROM {table} r JOIN core_debater d ON r.debater_id = d.id
@@ -770,7 +774,7 @@ async fn base_coty(pool: &AnyPool, season: i32) -> Result<Coty, ApiError> {
                 if code > 0 {
                     entry
                         .quals
-                        .push(json!({"label": qualification_label(code), "live": false}));
+                        .push(json!({"label": qualification_label(code, row.try_get("tournament_name")?), "live": false}));
                 }
             }
         }
@@ -954,7 +958,7 @@ async fn apply(
                 let label = if code == 0 {
                     json!("Points")
                 } else {
-                    qualification_label(code)
+                    qualification_label(code, text(&tournament["name"]))
                 };
                 if !entry.quals.iter().any(|qual| qual["label"] == label) {
                     entry.quals.push(json!({"label":label,"live":true}));

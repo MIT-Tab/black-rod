@@ -12,7 +12,7 @@
                     {% if result.tie %}<span class="font-weight-bold text-danger">(Tie)</span>{% endif %}
                 </td>
                 <td>
-                    <a href="{% url 'core:debater_detail' pk=result.debater.id %}">{{ result.debater.name }}</a>
+                    <a href="{% url 'core:debater_detail' pk=result.debater.id %}{% if no_speaker_points %}?season={{ object.season }}{% endif %}">{{ result.debater.name }}</a>
                 </td>
                 <td>
                     <a href="{{ result.debater.school.get_absolute_url }}">{{ result.debater.school.name }}</a>
