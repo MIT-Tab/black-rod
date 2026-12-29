@@ -869,18 +869,28 @@ async fn attendance_counts_every_team_once_per_tournament() {
 }
 
 #[tokio::test]
-async fn a_final_tournament_is_the_last_one_attended_and_a_year_old() {
+async fn last_team_placement_ignores_later_rounds_speaker_awards_and_unplaced_entries() {
     let tournaments = [
         (1, "2016-10-01"),
         (2, "2022-10-01"),
         (3, "2022-10-08"),
-        (4, "2025-12-28"),
+        (4, "2026-12-28"),
+        (5, "2026-12-29"),
     ];
     let sql = [
         placed(1, 1, &[1]),
         placed(2, 1, &[2, 3]),
         placed(2, 0, &[5, 6]),
         placed(4, 1, &[4]),
+        placed(5, 1, &[3, 4]),
+        spoke(3, 1, &[2, 5]),
+        // The two profiles are linked. Their last placement is a loss, then a
+        // novice win on the same date. Use the best finish on that date.
+        placed(1, 0, &[8]),
+        placed(3, 1, &[7, 9]),
+        placed(3, 0, &[9]),
+        "INSERT INTO core_teamresult (team_id,tournament_id,type_of_place,place,ghost_points,counts_for_points)
+         VALUES (2,3,1,-1,FALSE,FALSE);".to_owned(),
         // An imported team shows that debater 5 competed again. Debater 6 did so with a real team.
         "INSERT INTO core_team (id,name,short_name,synthetic) VALUES (31,'Import','',TRUE),(32,'Import 2','',TRUE);
          INSERT INTO core_team_debaters (team_id,debater_id) VALUES (31,5),(32,29);
@@ -891,33 +901,36 @@ async fn a_final_tournament_is_the_last_one_attended_and_a_year_old() {
     .concat();
     let pool = small_circuit(&tournaments, &sql).await;
     let mut conn = pool.acquire().await.unwrap();
-    let hints = progress(&[WON_FINAL]);
+    let hints = progress(&[WON_LAST_PLACEMENT]);
     let day: NaiveDate = "2026-12-28".parse().unwrap();
     let catalog = load(&mut conn, day, &hints).await.unwrap();
     assert_eq!(
-        people(&catalog, WON_FINAL),
-        BTreeSet::from(["d2", "d22", "d25"].map(str::to_owned))
+        people(&catalog, WON_LAST_PLACEMENT),
+        BTreeSet::from(
+            [
+                "d1", "d21", "d2", "d22", "d4", "d24", "d5", "d25", "d7", "d27", "a1", "d28", "d29"
+            ]
+            .map(str::to_owned)
+        )
     );
     assert_eq!(
-        catalog.clues[WON_FINAL].display.label,
-        "Won their final tournament since 2017–18"
+        catalog.clues[WON_LAST_PLACEMENT].display.label,
+        "Won the last tournament where their team placed"
     );
-    let explain = |person| hint(&catalog, WON_FINAL, person);
+    let explain = |person| hint(&catalog, WON_LAST_PLACEMENT, person);
+    assert_eq!(explain("d3").unwrap(), "Last team placement: 2nd");
+    assert_eq!(explain("d6").unwrap(), "Last team placement: 2nd");
+    assert_eq!(explain("d1"), None);
     assert_eq!(
-        explain("d3").unwrap(),
-        "Finish at their final tournament: 2nd"
+        catalog.clues[WON_LAST_PLACEMENT].occurrences["a1"].as_slice(),
+        &[3]
     );
-    assert_eq!(explain("d4").unwrap(), "Competed in the last 12 months");
-    assert_eq!(
-        explain("d5").unwrap(),
-        "Did not place at their final tournament"
-    );
-    assert_eq!(explain("d1"), None, "attendance was not on file yet");
 
     let next_day = load(&mut conn, day + chrono::Days::new(1), &[])
         .await
         .unwrap();
-    assert!(people(&next_day, WON_FINAL).contains("d4"));
+    assert!(people(&next_day, WON_LAST_PLACEMENT).contains("d3"));
+    assert!(!people(&next_day, WON_LAST_PLACEMENT).contains("d4"));
 }
 
 #[test]

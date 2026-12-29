@@ -33,11 +33,11 @@ async fn signed_in(pool: &AnyPool, user: i64, secret: &str) -> (HeaderMap, Strin
 }
 
 fn fixture_board(id: u128) -> Board {
-    let clues = |axis: &str| {
-        (0..3)
-            .map(|i| super::super::scoring::Clue {
-                key: format!("{axis}-{i}"),
-                label: format!("{axis} clue {i}"),
+    let clues = |keys: [&str; 3]| {
+        keys.into_iter()
+            .map(|key| super::super::scoring::Clue {
+                key: key.to_owned(),
+                label: key.to_owned(),
                 subject: None,
             })
             .collect()
@@ -45,9 +45,9 @@ fn fixture_board(id: u128) -> Board {
     Board {
         id,
         date: "2026-11-18".parse().unwrap(),
-        rows: clues("row"),
-        columns: clues("column"),
-        answers: vec![Default::default(); 9],
+        rows: clues(["partner:d10", "first:2020", "school:2"]),
+        columns: clues(["host:1:8", "SOTY:10", "hybrid"]),
+        answers: vec![(30..45).map(|id| (format!("d{id}"), 10)).collect(); 9],
         aliases: Default::default(),
         explanations: Vec::new(),
         clue_memberships: Default::default(),
@@ -223,6 +223,10 @@ async fn exercise_practice_completion(give_up: bool) {
         .unwrap();
 
     let state = AppState::new(pool.clone(), 2026).with_session_secret(secret.to_owned());
+    // Open the leaderboard while this old game is still in progress.
+    super::super::archive::refresh(&state, game_day())
+        .await
+        .unwrap();
     let review = async || {
         let path = format!("/immaculate-grid/answers/?day={date}&board={id}&cell=0&mode=infinite");
         super::super::answers(
@@ -271,7 +275,9 @@ async fn exercise_practice_completion(give_up: bool) {
     }
     assert_eq!(saved.guesses[0].name, "Practice 0");
     assert_eq!(review().await.status(), StatusCode::OK);
-    let daily_summary = super::super::rankings(&pool, date, 1, true).await.unwrap();
+    let daily_summary = super::super::rankings(&pool, date, 1, super::super::RankingView::Current)
+        .await
+        .unwrap();
     assert!(daily_summary.all_time.is_empty());
     for scores in [
         daily_summary.today,
@@ -282,7 +288,7 @@ async fn exercise_practice_completion(give_up: bool) {
         assert_eq!(scores[0]["score"].as_f64(), Some(50.0));
     }
     assert_eq!(
-        rankings(&pool, 1).await.unwrap().leaders[0]["score"],
+        rankings(&pool, 1, false).await.unwrap().leaders[0]["score"],
         expected_score
     );
     let mut request = Request::get(URL).body(Body::empty()).unwrap();
@@ -294,8 +300,14 @@ async fn exercise_practice_completion(give_up: bool) {
         .unwrap();
     let html = std::str::from_utf8(&body).unwrap();
     assert!(html.contains("Copy results and link"));
-    assert!(html.contains("/immaculate-grid/leaderboard/#leaders-infinite-personal"));
-    assert!(html.contains(&format!("<strong>{expected_score}</strong>")));
+    // This fixture has no tournament results, so its saved partner clue no
+    // longer exists. The finished game still has its score and review link.
+    assert!(html.contains("/immaculate-grid/leaderboard/?archived=1#leaders-infinite-personal"));
+    assert!(html.contains("Clue no longer available"));
+    assert!(rankings(&pool, 1, false).await.unwrap().personal.is_empty());
+    let archived = rankings(&pool, 1, true).await.unwrap();
+    assert_eq!(archived.personal[0]["score"], expected_score);
+    assert_eq!(archived.leaders[0]["score"], expected_score);
     assert!(!html.contains("New personal best!") && !html.contains("You tied"));
     let results: Vec<(String, String)> = sqlx::query_as(
         "SELECT share_key,guesses FROM core_immaculategridinfiniteplay WHERE user_id=1",
@@ -361,7 +373,7 @@ async fn practice_rankings_limit_completed_games_and_apply_miss_penalties() {
         vec![json!({"cell":0,"person":"d30","name":"Incomplete","score":999})],
     )
     .await;
-    let results = rankings(&pool, 1).await.unwrap();
+    let results = rankings(&pool, 1, false).await.unwrap();
     assert!(results.personal.is_empty());
     let rows = results.leaders;
     assert_eq!(rows.len(), 10);
@@ -400,6 +412,13 @@ async fn practice_rankings_limit_completed_games_and_apply_miss_penalties() {
     personal_summary(&pool, 1, &mut in_progress).await.unwrap();
     assert_eq!(in_progress["personal_best"]["score"], 540);
     assert!(in_progress["tied_best"].is_null() && in_progress["previous_best"].is_null());
+    sqlx::query("UPDATE core_immaculategridinfiniteplay SET archive_reason='Multiple time clues' WHERE user_id=1 AND score=540")
+        .execute(&pool).await.unwrap();
+    let mut old = json!({"board_id":"103","finished":true,"score":540});
+    personal_summary(&pool, 1, &mut old).await.unwrap();
+    assert_eq!(old["personal_best"]["score"], 450);
+    assert_eq!(old["archive_reason"], "Multiple time clues");
+    assert!(old["tied_best"].is_null() && old["previous_best"].is_null());
     let key = format!("{incomplete:032x}");
     let response = result(
         State(AppState::new(pool, 2026)),
@@ -517,7 +536,7 @@ async fn completed_games_survive_sessions_and_share_only_public_results() {
     save(&mut conn, &play, 1).await.unwrap();
     save(&mut conn, &play, 1).await.unwrap();
     drop(conn);
-    let leaders = rankings(&pool, 1).await.unwrap().leaders;
+    let leaders = rankings(&pool, 1, false).await.unwrap().leaders;
     assert_eq!(leaders.len(), 1);
     assert_eq!(leaders[0]["score"], 625);
     assert_eq!(leaders[0]["name"], "Incognito");
@@ -583,7 +602,7 @@ async fn stored_scores_match_the_rules_and_every_tie_for_tenth_is_ranked_by_name
     for user in 1..=14 {
         store(user as u128, user, &game(if user < 9 { 60 } else { 50 })).await;
     }
-    let leaders = rankings(&pool, 1).await.unwrap().leaders;
+    let leaders = rankings(&pool, 1, false).await.unwrap().leaders;
     let ids: Vec<_> = leaders
         .iter()
         .map(|row| row["id"].as_i64().unwrap())

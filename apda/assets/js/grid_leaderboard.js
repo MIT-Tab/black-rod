@@ -2,11 +2,12 @@
 export default function initLeaderboard(board) {
   const groups = board.querySelectorAll("[data-ranking-group]");
   const modes = board.querySelectorAll(".ranking-modes a");
+  const rankingSwitch = board.querySelector("[data-ranking-switch]");
   const groupFor = (id) =>
     document.getElementById(id)?.closest("[data-ranking-group]");
 
   function selectRanking() {
-    const id = window.location.hash.slice(1);
+    const id = window.location.hash.slice(1) || modes[0]?.hash.slice(1);
     const active = groupFor(id) || groups[0];
     groups.forEach((group) => {
       group.toggleAttribute("hidden", group !== active);
@@ -30,6 +31,12 @@ export default function initLeaderboard(board) {
     // A 1v1 link identifies both the rules and whose results to show.
     // Switching either control keeps the other choice, including on Back.
     const section = selected?.getAttribute("aria-labelledby");
+    if (rankingSwitch && section) {
+      rankingSwitch.hash =
+        section === "leaders-today" && rankingSwitch.search
+          ? "leaders-all-time"
+          : section;
+    }
     if (section?.startsWith("duel-")) {
       const mode = section.replace(/-personal$/, "");
       const suffix = section.endsWith("-personal") ? "-personal" : "";

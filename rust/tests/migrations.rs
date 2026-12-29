@@ -53,6 +53,12 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
          DROP TABLE core_immaculategridduelplay;
          DROP TABLE core_immaculategridduelgame;
          DROP TABLE core_immaculategridduelseries;
+         DROP INDEX grid_archived_best;
+         DROP INDEX grid_archived_personal;
+         ALTER TABLE core_immaculategridinfiniteplay DROP COLUMN archive_reason;
+         ALTER TABLE core_immaculategridinfiniteplay DROP COLUMN archive_clues;
+         ALTER TABLE core_immaculategridboard DROP COLUMN archive_reason;
+         ALTER TABLE core_immaculategridboard DROP COLUMN archive_clues;
          DROP TRIGGER grid_infinite_score_new;
          DROP TRIGGER grid_infinite_score_changed;
          DROP TRIGGER grid_daily_score_new;
@@ -155,7 +161,7 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
             .fetch_one(&pool)
             .await
             .unwrap(),
-        10
+        11
     );
     let qualification_totals = sqlx::query_as::<_, (String, i64, f64, f64)>(
         "SELECT q.season,CAST(q.qual_type AS BIGINT),CAST(p.points AS DOUBLE PRECISION),

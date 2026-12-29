@@ -118,7 +118,9 @@
                 {% for message in messages %}<p class="mb-1">{{ message }}</p>{% endfor %}
                 {% if finished %}
                     <p class="mb-1">
-                        {% if solved and previous_best %}
+                        {% if archive_reason %}
+                            <a href="{% url 'core:immaculate_grid_leaderboard' %}?archived=1#{% if infinite %}leaders-infinite-personal{% else %}leaders-personal{% endif %}">Archived score</a> · {{ archive_reason }}
+                        {% elif solved and previous_best %}
                             <strong>New personal best!</strong>
                             You beat {{ previous_best.score }} by {{ score - previous_best.score }} point{% if score - previous_best.score != 1 %}s{% endif %}.
                         {% elif solved and (tied_best or (not infinite and personal_best and score == personal_best.score and personal_best.day != day)) %}

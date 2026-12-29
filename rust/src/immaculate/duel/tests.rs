@@ -186,10 +186,22 @@ async fn concurrent_players_cannot_both_win_a_race() {
     assert_eq!(result.phase(now_ms()), "finished");
     assert_eq!(result.me.solved + result.opponent.solved, 9);
     assert_eq!(
-        rankings(&pool, a).await.unwrap()[0]["entries"]
+        rankings(&pool, a, false).await.unwrap()[0]["entries"]
             .as_array()
             .unwrap()
             .len(),
         1
     );
+    let winner = if result.me.solved == 9 { a } else { guest };
+    sqlx::query("UPDATE core_immaculategridduelgame SET archive_reason='Multiple time clues'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let main = rankings(&pool, winner, false).await.unwrap();
+    let old = rankings(&pool, winner, true).await.unwrap();
+    for section in ["entries", "personal"] {
+        assert_eq!(main[0][section], json!([]));
+        assert_eq!(old[0][section][0]["rank"], 1);
+        assert_eq!(old[0][section][0]["archive_reason"], "Multiple time clues");
+    }
 }

@@ -30,6 +30,7 @@
                                 <time datetime="{{ entry.day|date:'Y-m-d' }}">{{ entry.day|date:"M j, Y" }}</time>
                             {% endif %}
                         </a>
+                        {% if entry.archive_reason %}<span class="archive-reason">{{ entry.archive_reason }}</span>{% endif %}
                     </th>
                     <td>
                         <div class="personal-grid-preview" aria-hidden="true">
@@ -51,7 +52,9 @@
             {% empty %}
                 <tr>
                     <td colspan="6">
-                        {% if mode == "race" %}
+                        {% if archived %}
+                            You have no archived scores here.
+                        {% elif mode == "race" %}
                             Win a <a href="/immaculate-grid/infinite/1v1/">race</a> to see your time here.
                         {% elif mode %}
                             Make a guess in a finished <a href="/immaculate-grid/infinite/1v1/">{{ heading }}</a> round to see it here.

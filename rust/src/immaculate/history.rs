@@ -60,6 +60,7 @@ impl PersonalBests {
         infinite_id: Option<i64>,
         score: scoring::Score,
         guesses: &[Guess],
+        archive_reason: Option<&str>,
     ) {
         if !score.finished {
             return;
@@ -85,6 +86,7 @@ impl PersonalBests {
             entry["attempts"] = json!(score.attempts);
             entry["penalty"] = json!(score.penalty);
             entry["squares"] = squares(guesses);
+            entry["archive_reason"] = json!(archive_reason);
         }
         self.entries.insert(key, entry);
         if self.entries.len() > limit {
@@ -114,6 +116,7 @@ pub(super) struct Saved {
     pub finished_at: DateTime<Utc>,
     pub query: String,
     pub section: String,
+    pub archive_reason: Option<String>,
     pub duel: Option<Value>,
 }
 
@@ -130,7 +133,7 @@ pub(super) async fn load(
         };
         let Some(row) = sqlx::query(
             "SELECT CAST(board AS TEXT) AS board, CAST(guesses AS TEXT) AS guesses,
-                    CAST(completed_at AS TEXT) AS completed_at
+                    CAST(completed_at AS TEXT) AS completed_at, archive_reason
              FROM core_immaculategridinfiniteplay WHERE id=$1 AND user_id=$2",
         )
         .bind(id)
@@ -151,6 +154,7 @@ pub(super) async fn load(
             finished_at: completed_at(row.try_get("completed_at")?)?,
             query: format!("infinite={id}"),
             section: "leaders-infinite-personal".into(),
+            archive_reason: row.try_get("archive_reason")?,
             duel: None,
         }));
     }
@@ -202,6 +206,7 @@ pub(super) async fn page(
     data["own_board"] = json!(true);
     data["read_only"] = json!(true);
     data["section"] = json!(saved.section);
+    data["archive_reason"] = json!(saved.archive_reason);
     data["saved_query"] = json!(saved.query);
     if let Some(mut round) = saved.duel {
         // A timed round can finish with blank squares. Its stored score already includes time penalties.

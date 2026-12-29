@@ -402,6 +402,14 @@ async fn upgrade_preserves_old_rooms_and_does_not_publish_them() {
         DROP INDEX link_race_daily_player;
         ALTER TABLE core_linkrace DROP COLUMN daily_day;
         DROP TABLE core_linkracedaily;
+        DROP INDEX grid_archived_best;
+        DROP INDEX grid_archived_personal;
+        ALTER TABLE core_immaculategridinfiniteplay DROP COLUMN archive_reason;
+        ALTER TABLE core_immaculategridinfiniteplay DROP COLUMN archive_clues;
+        ALTER TABLE core_immaculategridboard DROP COLUMN archive_reason;
+        ALTER TABLE core_immaculategridboard DROP COLUMN archive_clues;
+        ALTER TABLE core_immaculategridduelgame DROP COLUMN archive_reason;
+        ALTER TABLE core_immaculategridduelgame DROP COLUMN archive_clues;
         DROP TRIGGER grid_infinite_score_new;
         DROP TRIGGER grid_infinite_score_changed;
         DROP TRIGGER grid_daily_score_new;

@@ -4,16 +4,24 @@
     {% render_bundle 'immaculate-grid' %}
 {% endblock extra_head %}
 {% block title %}
-    Immaculate Grid Leaderboard · APDA Standings
+    Immaculate Grid {% if archived %}Archived scores{% else %}Leaderboard{% endif %} · APDA Standings
 {% endblock title %}
 {% block content %}
     <main class="immaculate-grid immaculate-leaderboard mx-auto my-4 my-md-5">
         <header class="immaculate-heading">
-            <a href="{% url 'core:immaculate_grid' %}">Immaculate Grid</a>
-            <h1 class="mt-1 mb-3">Leaderboard</h1>
+            <div class="d-flex justify-content-between align-items-center">
+                <a href="{% url 'core:immaculate_grid' %}">Immaculate Grid</a>
+                <a data-ranking-switch class="py-2" href="{% url 'core:immaculate_grid_leaderboard' %}{% if not archived %}?archived=1{% endif %}#leaders-all-time">{% if archived %}Current scores{% else %}Archived scores{% endif %}</a>
+            </div>
+            {% if archived %}
+                <h1 class="mt-1 mb-2">Archived scores</h1>
+                <p>These grids break a current rule or can no longer be played with today’s results. Their scores count only here.</p>
+            {% else %}
+                <h1 class="mt-1 mb-3">Leaderboard</h1>
+            {% endif %}
         </header>
         <nav class="ranking-modes" aria-label="Leaderboard sections">
-            <a href="#leaders-today">Daily</a>
+            <a href="#{% if archived %}leaders-all-time{% else %}leaders-today{% endif %}">Daily</a>
             <a href="#leaders-career-total">Career</a>
             <a href="#leaders-infinite">Infinite</a>
             <a href="#leaders-duel">1v1</a>
@@ -52,13 +60,14 @@
                                 <th scope="row" class="immaculate-ranking-player">
                                     {{ entry.name }}
                                     {% if entry.is_viewer %}<span class="font-weight-normal">(you)</span>{% endif %}
+                                    {% if entry.archive_reason %}<span class="archive-reason">{{ entry.archive_reason }}</span>{% endif %}
                                 </th>
                                 <td><time datetime="{{ entry.day|date:'Y-m-d' }}">{{ entry.day|date:"M j, Y" }}</time></td>
                                 <td class="text-right font-weight-bold">{{ entry.score }}</td>
                             </tr>
                         {% empty %}
                             <tr>
-                                <td colspan="4">No completed daily grids yet.</td>
+                                <td colspan="4">{% if archived %}No archived daily scores.{% else %}No completed daily grids yet.{% endif %}</td>
                             </tr>
                         {% endfor %}
                     </tbody>
@@ -68,7 +77,7 @@
                 {% include "immaculate_grid/personal_table.html" %}
             {% endwith %}
             <p class="ranking-note">Scores include guess penalties. The week starts on Monday.</p>
-            {% if not can_view_boards %}<p class="ranking-note">Finish today's grid to see how other players answered it.</p>{% endif %}
+            {% if today_leaders and not can_view_boards %}<p class="ranking-note">Finish today's grid to see how other players answered it.</p>{% endif %}
         </div>
         <div data-ranking-group>
             <nav class="ranking-periods" aria-label="Career rankings">
@@ -77,7 +86,7 @@
             </nav>
             {% include "immaculate_grid/career_table.html" with leaders=career_total_leaders heading="Career total" section_id="leaders-career-total" average=False %}
             {% include "immaculate_grid/career_table.html" with leaders=career_average_leaders heading="Career average" section_id="leaders-career-average" average=True %}
-            <p class="ranking-note">Every daily grid with at least one guess counts, even if unfinished. Averages are per grid played. Incognito players are excluded.</p>
+            <p class="ranking-note">{% if archived %}Only archived daily grids count.{% else %}Only current daily grids count.{% endif %} A game counts from the first guess. Averages are per game. Incognito players are excluded.</p>
         </div>
         <div data-ranking-group>
             <div class="ranking-heading">

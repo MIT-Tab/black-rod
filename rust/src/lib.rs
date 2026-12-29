@@ -327,6 +327,7 @@ pub struct AppState {
     link_race: Cache<u64, Arc<link_race::Graph>>,
     page_html_generation: Arc<AtomicU64>,
     next_board: Arc<immaculate::practice::NextBoard>,
+    grid_archive: Arc<immaculate::archive::Index>,
     stats: Cache<(), Arc<stats::CachedStats>>,
     recent_results: Cache<bool, Arc<String>>,
     search_marker: Option<Arc<str>>,
@@ -410,6 +411,7 @@ impl AppState {
                 .build(),
             page_html_generation: Arc::new(AtomicU64::new(1)),
             next_board: Arc::new(immaculate::practice::NextBoard::new(!lifetime.is_zero())),
+            grid_archive: Default::default(),
             replay: Cache::builder()
                 .time_to_live(lifetime)
                 .max_capacity(12)
