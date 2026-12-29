@@ -276,8 +276,9 @@ pub(crate) async fn coty_breakdowns(
     let quals = sqlx::query(
         "
         SELECT CAST(q.debater_id AS BIGINT) AS debater_id,
-               CAST(q.qual_type AS BIGINT) AS qual_type
+               CAST(q.qual_type AS BIGINT) AS qual_type, t.name AS tournament_name
         FROM core_qual q
+        LEFT JOIN core_tournament t ON t.id = q.tournament_id
         JOIN core_debater d ON d.id = q.debater_id
         WHERE q.season = $1
           AND (d.school_id = $2 OR (CAST($2 AS BIGINT) IS NULL AND EXISTS (
@@ -289,12 +290,14 @@ pub(crate) async fn coty_breakdowns(
     .bind(school)
     .fetch_all(pool)
     .await?;
-    let mut qual_types: HashMap<i64, BTreeSet<i64>> = HashMap::new();
+    let mut qual_types: HashMap<i64, BTreeSet<(i64, String)>> = HashMap::new();
     for row in quals {
+        let code = row.try_get("qual_type")?;
+        let label = qualification_label(code, row.try_get("tournament_name")?);
         qual_types
             .entry(row.try_get("debater_id")?)
             .or_default()
-            .insert(row.try_get("qual_type")?);
+            .insert((code, label.as_str().unwrap_or_default().to_owned()));
     }
     let query = format!("
         SELECT {DEBATER_COLUMNS}, CAST(s.id AS BIGINT) AS school_id, s.name AS school_name,
@@ -328,15 +331,13 @@ pub(crate) async fn coty_breakdowns(
         let bonus = types.is_some_and(|types| {
             types
                 .iter()
-                .any(|code| season < 2026 || !matches!(code, 1 | 2 | 3 | 5 | 6 | 16))
+                .any(|(code, _)| season < 2026 || !matches!(code, 1 | 2 | 3 | 5 | 6 | 16))
         });
         let mut named_quals = types
             .into_iter()
             .flatten()
-            .copied()
-            .filter(|code| *code > 0)
-            .map(qualification_label)
-            .filter_map(|label| label.as_str().map(str::to_owned))
+            .filter(|(code, label)| *code > 0 && !label.is_empty())
+            .map(|(_, label)| label.clone())
             .collect::<Vec<_>>();
         if alphabetize_qualifications {
             named_quals.sort_unstable();

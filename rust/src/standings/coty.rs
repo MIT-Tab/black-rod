@@ -41,7 +41,7 @@ pub(crate) async fn sources(
     let mut by_debater: HashMap<i64, Vec<Value>> = HashMap::new();
     for row in rows {
         let mut event = if let Some(kind) = row.try_get::<Option<i64>, _>("kind")? {
-            json!({"qualification": qualification_label(kind)})
+            json!({"qualification": qualification_label(kind, row.try_get("name")?)})
         } else {
             let place = row.try_get("place")?;
             let points = team_points_for_size(

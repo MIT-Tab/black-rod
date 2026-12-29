@@ -22,6 +22,8 @@ pub(crate) const TOURNAMENT_COLUMNS: &str =
            CAST(CASE WHEN t.toty THEN 1 ELSE 0 END AS BIGINT) AS toty,
            CAST(CASE WHEN t.soty THEN 1 ELSE 0 END AS BIGINT) AS soty,
            CAST(CASE WHEN t.qual THEN 1 ELSE 0 END AS BIGINT) AS qual,
+           CAST(CASE WHEN t.noty THEN 1 ELSE 0 END AS BIGINT) AS noty,
+           CAST(CASE WHEN t.online_qual_points THEN 1 ELSE 0 END AS BIGINT) AS online_points,
            CAST(CASE WHEN t.recovered THEN 1 ELSE 0 END AS BIGINT) AS recovered, t.source_url,
            CAST(s.id AS BIGINT) AS host_id, s.name AS host_name,
            CAST(CASE WHEN s.included_in_oty THEN 1 ELSE 0 END AS BIGINT) AS host_included,
@@ -96,6 +98,10 @@ pub(crate) struct Tournament {
     co_hosts: Vec<School>,
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub(crate) recovered: bool,
+    #[serde(skip)]
+    pub(crate) no_speaker_points: bool,
+    #[serde(skip)]
+    pub(crate) no_team_points: bool,
     #[serde(skip_serializing_if = "String::is_empty")]
     source_url: String,
     url: String,
@@ -214,7 +220,21 @@ struct TournamentOption {
     linked: bool,
 }
 
-pub(crate) fn qualification_label(code: i64) -> Value {
+/// Some historical IV slots were used for a different tournament. Keep the
+/// code for scoring and use the linked event to describe the qualification.
+pub(crate) fn qualification_label(code: i64, event: Option<&str>) -> Value {
+    if let Some(name) = event.map(str::trim) {
+        let last = name.split_whitespace().next_back().unwrap_or_default();
+        if matches!(code, 1..=3) && last.eq_ignore_ascii_case("USUDC") {
+            return json!("USUDC");
+        }
+        if matches!(code, 1..=3) && last.eq_ignore_ascii_case("NAUDC") {
+            return json!("NAUDC");
+        }
+        if matches!(code, 1 | 2) && name.contains(' ') && last.eq_ignore_ascii_case("IV") {
+            return json!(name);
+        }
+    }
     let label = match code {
         0 => "Regular (Points)",
         1 => "Brandeis IV",
@@ -239,6 +259,7 @@ pub(crate) fn qualification_label(code: i64) -> Value {
 }
 
 fn otys(name: &str, season: i32, qual_type: i64, autoqual_bar: i64, mut points: [bool; 3]) -> Oty {
+    let qual_label = qualification_label(qual_type, Some(name));
     let name = name.to_lowercase();
     let gm = qual_type == 10
         || name.contains("gender minority")
@@ -285,7 +306,7 @@ fn otys(name: &str, season: i32, qual_type: i64, autoqual_bar: i64, mut points: 
         toty_points: points[0],
         soty_points: points[1],
         coty_points: points[2],
-        qual_type: qualification_label(qual_type),
+        qual_type: qual_label,
         autoqual_bar,
         notes,
     }
@@ -323,6 +344,17 @@ impl Tournament {
             .try_get::<Option<&str>, _>("co_hosts")?
             .map_or_else(Vec::new, |encoded| co_hosts(encoded, origin));
         let display = name.split(" (").next().unwrap_or_default().to_owned();
+        // A non-scoring speaking award and a team autoqual can coexist.
+        // Older recovered events may have no scoring metadata at all.
+        let invitational = matches!(row.try_get::<i64, _>("qual_type")?, 1 | 2 | 3 | 5 | 6 | 16)
+            && row.try_get::<i64, _>("recovered")? == 0;
+        let no_speaker_points = invitational
+            && row.try_get::<i64, _>("soty")? == 0
+            && row.try_get::<i64, _>("noty")? == 0;
+        let no_team_points = invitational
+            && row.try_get::<i64, _>("toty")? == 0
+            && row.try_get::<i64, _>("qual")? == 0
+            && row.try_get::<i64, _>("online_points")? == 0;
         Ok(Self {
             id,
             name,
@@ -337,6 +369,8 @@ impl Tournament {
             co_hosts,
             num_teams: row.try_get("num_teams")?,
             num_novice_debaters: row.try_get("num_novice_debaters")?,
+            no_speaker_points,
+            no_team_points,
             recovered: row.try_get::<i64, _>("recovered")? != 0,
             source_url: row.try_get("source_url")?,
             url: format!("{origin}/core/tournaments/{id}"),

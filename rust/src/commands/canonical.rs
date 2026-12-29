@@ -85,11 +85,11 @@ fn path(resource: &str, id: i64) -> String {
     format!("/core/{resource}/{id}")
 }
 
-fn qualification_label(value: i64) -> Value {
+fn qualification_label(value: i64, event: Option<&str>) -> Value {
     match value {
         0 => json!("Points"),
         11..=14 => json!(value),
-        value => schedule::qualification_label(value),
+        value => schedule::qualification_label(value, event),
     }
 }
 
@@ -431,7 +431,7 @@ async fn payload(state: &AppState, season: &str) -> Result<Value> {
     ).fetch_all(&mut *tx).await? {
         if included_people.contains(&debater) {
             quals.push(json!({"id":id,"debater_id":debater,"season":season,"qual_type":kind,
-                "qual_type_display":qualification_label(kind),"tournament_id":tournament,"tournament_name":tournament_name,
+                "qual_type_display":qualification_label(kind, tournament_name.as_deref()),"tournament_id":tournament,"tournament_name":tournament_name,
                 "tournament_profile_path":tournament.map(|id|path("tournaments",id))}));
         }
     }

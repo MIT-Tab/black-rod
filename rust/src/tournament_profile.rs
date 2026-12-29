@@ -506,6 +506,17 @@ async fn html(
         row["place"] = row["display_place"].clone();
         row["tie"] = row["tie_display"].clone();
     }
+    let autoquals = if tournament.no_team_points {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(DISTINCT debater_id) FROM core_qual
+             WHERE tournament_id=$1 AND qual_type>0",
+        )
+        .bind(id)
+        .fetch_one(&mut *tx)
+        .await?
+    } else {
+        0
+    };
     let recipients_rows = sqlx::query(
         "
         SELECT CAST(d.id AS BIGINT) AS id, d.first_name, d.last_name
@@ -583,6 +594,9 @@ async fn html(
     let specific = minijinja::context! {
         object => tournament,
         hosts => tournament.hosts(),
+        no_speaker_points => tournament.no_speaker_points,
+        no_team_points => tournament.no_team_points,
+        autoquals,
         perms,
         buttons => crate::web::from_json_slice(&buttons),
         recipients => crate::web::from_json_slice(&recipients),

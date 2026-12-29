@@ -574,3 +574,136 @@ async fn rebuilding_the_current_club_board_corrects_an_old_bp_bonus_without_chan
     assert_eq!(qualifications(&pool, person, "2025").await, [(2, None)]);
     assert_eq!(qualifications(&pool, person, "2026").await, [(2, Some(bp))]);
 }
+
+#[tokio::test]
+async fn historical_qualifications_show_the_event_and_preserve_the_original_bonus() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let (app, browser) = admin(&pool, 2026).await;
+    let mut cases = Vec::new();
+    for (index, (name, slot, label, filter)) in [
+        ("HWS USUDC", 1, "USUDC", 16),
+        ("Dartmouth USUDC", 2, "USUDC", 16),
+        ("Penn IV", 2, "Penn IV", -1),
+        ("Yale IV", 2, "Yale IV", 2),
+        ("Brandeis IV", 1, "Brandeis IV", 1),
+        ("College NAUDC", 3, "NAUDC", 6),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let campus = school(&pool, &format!("Campus {index}")).await;
+        let person = profile(&pool, "Alex Speaker", campus, Some("2025")).await;
+        let id = event(&pool, campus, name, slot, 2025, 9).await;
+        save(&app, &browser, id, &[person], None).await;
+        cases.push((campus, person, id, name, slot, label, filter));
+    }
+    let (_, _, page) = browser.get(&app, "/?season=2025&default=coty").await;
+    let markup = Html::parse_document(&page);
+    let replay = get_json(&app, "/api/standings/replay/?season=2025&board=coty").await;
+    for (campus, person, id, name, slot, label, filter) in &cases {
+        let path = format!("/api/schools/{campus}/detail/?season=2025");
+        let summary = &get_json(&app, &path).await["season_summary"]["coty_breakdown"][0];
+        assert_eq!(summary["auto_quals"], *label, "{name}");
+        assert_eq!(summary["contribution"].as_f64(), Some(6.0));
+        assert_eq!(
+            qualifications(&pool, *person, "2025").await,
+            [(*slot, Some(*id))]
+        );
+        let target = Selector::parse(&format!(
+            "[data-coty-sources]:has(a[href*='/debaters/{person}?'])"
+        ))
+        .unwrap();
+        let data = markup
+            .select(&target)
+            .next()
+            .unwrap()
+            .attr("data-coty-sources")
+            .unwrap();
+        let source = &serde_json::from_str::<Value>(data).unwrap()[0];
+        assert_eq!(source["qualification"], *label);
+        assert_eq!(source["name"], *name);
+        let standing = replay["standings"]["coty"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|row| row["school"]["id"] == *campus)
+            .unwrap();
+        let marker = &standing["all_markers"][0];
+        assert_eq!(marker["qualification"]["label"], *label);
+        assert_eq!(marker["qualification"]["type"], *slot);
+        assert_eq!(marker["points"].as_f64(), Some(6.0));
+        let url = format!("/core/tournaments/?season=2025&qual_type={filter}");
+        let (status, _, body) = browser.get(&app, &url).await;
+        assert_eq!(status, StatusCode::OK);
+        let directory = Html::parse_document(&body);
+        let links = Selector::parse("table tbody a").unwrap();
+        for (_, _, other, _, _, _, group) in &cases {
+            let href = format!("/core/tournaments/{other}");
+            assert_eq!(
+                directory
+                    .select(&links)
+                    .any(|a| a.attr("href") == Some(href.as_str())),
+                filter == group,
+                "{url} {href}"
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn speaker_placements_are_distinct_from_autoquals_on_event_and_debater_pages() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Example University").await;
+    let person = profile(&pool, "Morgan Stone", campus, Some("2025")).await;
+    let partner = profile(&pool, "Riley Lane", campus, Some("2025")).await;
+    let (app, browser) = admin(&pool, 2025).await;
+    let bp = event(&pool, campus, "HWS USUDC", 1, 2025, 9).await;
+    sqlx::query("UPDATE core_tournament SET toty=FALSE, soty=FALSE, num_teams=-1, num_novice_debaters=-1 WHERE id=$1")
+        .bind(bp).execute(&pool).await.unwrap();
+    save(&app, &browser, bp, &[], Some((person, partner, 1))).await;
+    assert_eq!(qualifications(&pool, person, "2025").await, [(1, Some(bp))]);
+    let regular = event(&pool, campus, "Regional Open", 0, 2025, 10).await;
+    for id in [bp, regular] {
+        sqlx::query("INSERT INTO core_speakerresult (debater_id,tournament_id,type_of_place,place,tie,counts_for_points,hidden_from_profile) VALUES ($1,$2,1,1,FALSE,$3,FALSE)")
+            .bind(person).bind(id).bind(id==regular).execute(&pool).await.unwrap();
+        let url = format!("/core/tournaments/{id}");
+        let (status, _, body) = support::send(&app, "GET", &url, &[], "").await;
+        assert_eq!(status, StatusCode::OK);
+        let doc = Html::parse_document(&body);
+        let facts = doc
+            .select(&Selector::parse(".event-facts").unwrap())
+            .next()
+            .unwrap()
+            .text()
+            .collect::<String>();
+        assert_eq!(facts.contains("No APDA points"), id == bp, "{facts}");
+        let link = doc
+            .select(&Selector::parse("#varsity_speakers tbody a").unwrap())
+            .next()
+            .unwrap()
+            .attr("href")
+            .unwrap();
+        let suffix = if id == bp { "?season=2025" } else { "" };
+        assert_eq!(link, format!("/core/debaters/{person}{suffix}"));
+        if id == bp {
+            assert!(facts.contains("2 automatic bids to Nationals"), "{facts}");
+            assert!(!facts.contains("-1"));
+            assert_eq!(facts.matches("Not recorded").count(), 2);
+        }
+    }
+    let url = format!("/core/debaters/{person}?season=2025");
+    let (status, _, body) = support::send(&app, "GET", &url, &[], "").await;
+    assert_eq!(status, StatusCode::OK);
+    let doc = Html::parse_document(&body);
+    let entries = doc
+        .select(&Selector::parse(".recorded-rounds tr").unwrap())
+        .map(|r| r.text().collect::<String>())
+        .collect::<Vec<_>>();
+    let notices = entries
+        .iter()
+        .filter(|s| s.contains("No APDA points"))
+        .collect::<Vec<_>>();
+    assert_eq!(notices.len(), 1, "{entries:?}");
+    assert!(notices[0].contains("Speaker Award"));
+    assert_eq!(club_points(&pool, campus, "2025").await, 12.0);
+}

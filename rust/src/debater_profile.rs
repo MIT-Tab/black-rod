@@ -1352,6 +1352,7 @@ pub(crate) async fn render_page(
             results.push(minijinja::context! {
                 id => event.tournament.id,
                 tournament => &event.tournament,
+                no_speaker_points => event.tournament.no_speaker_points,
                 team => &event.team,
                 partner => partner(event.team.as_deref(), id),
                 data => awards,

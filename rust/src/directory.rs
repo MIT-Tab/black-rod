@@ -607,9 +607,19 @@ fn filter(kind: Kind, query: &HashMap<&str, &str>, current: i32, user_id: Option
             result.add("x.season = {}", FilterValue::Text(season.to_owned()));
         }
         if let Ok(qual_type) = value("qual_type").parse::<i64>()
-            && TOURNAMENT_TYPES.iter().any(|(id, _)| *id == qual_type)
+            && (qual_type == -1 || TOURNAMENT_TYPES.iter().any(|(id, _)| *id == qual_type))
         {
-            result.add("x.qual_type = {}", FilterValue::Number(qual_type));
+            // Match the public qualification label, not the reused IV slot.
+            // -1 is a directory-only filter, never a stored qualification type.
+            result.add(
+                "CASE
+                    WHEN x.qual_type IN (1,2,3) AND LOWER(' ' || TRIM(x.name)) LIKE '% usudc' THEN 16
+                    WHEN x.qual_type IN (1,2,3) AND LOWER(' ' || TRIM(x.name)) LIKE '% naudc' THEN 6
+                    WHEN x.qual_type IN (1,2) AND LOWER(TRIM(x.name)) LIKE '% iv' THEN
+                        CASE LOWER(TRIM(x.name)) WHEN 'brandeis iv' THEN 1 WHEN 'yale iv' THEN 2 ELSE -1 END
+                    ELSE x.qual_type END = {}",
+                FilterValue::Number(qual_type),
+            );
         }
         for (name, condition, _) in TOURNAMENT_RANGES {
             if let Ok(number) = value(name).parse::<f64>()
@@ -1568,6 +1578,7 @@ pub(crate) async fn page(
                 .iter()
                 .map(|(id, name)| (id.to_string(), (*name).to_owned())),
         );
+        types.push(("-1".to_owned(), "Other IVs".to_owned()));
         fields.push(input("qual_type", "Tournament type", false, types));
         let mut seasons = vec![(String::new(), "All seasons".to_owned())];
         seasons.extend(web::seasons(state.current_season));

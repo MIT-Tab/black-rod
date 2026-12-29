@@ -47,8 +47,14 @@
             <dd>{% if object.season < "1996" %}{{ object.date|half_season }}{% else %}{{ object.date }}{% endif %}</dd>
         </div>
         <div><dt>Season</dt><dd>{{ object.get_season_display }}</dd></div>
-        <div><dt>Teams</dt><dd>{{ object.num_teams or "Not recorded" }}</dd></div>
-        <div><dt>Novice debaters</dt><dd>{{ object.num_novice_debaters or "Not recorded" }}</dd></div>
+        <div><dt>Teams</dt><dd>{% if object.num_teams > 0 %}{{ object.num_teams }}{% else %}Not recorded{% endif %}</dd></div>
+        <div><dt>Novice debaters</dt><dd>{% if object.num_novice_debaters > 0 %}{{ object.num_novice_debaters }}{% else %}Not recorded{% endif %}</dd></div>
+        {% if no_team_points and (varsity_team_results or novice_team_results) %}
+            <div><dt>Team awards</dt><dd>{% if autoquals %}{{ autoquals }} automatic bid{% if autoquals != 1 %}s{% endif %} to Nationals{% else %}No APDA points recorded{% endif %}</dd></div>
+        {% endif %}
+        {% if no_speaker_points and (varsity_speaker_results or novice_speaker_results) %}
+            <div><dt>Speaker awards</dt><dd>No APDA points</dd></div>
+        {% endif %}
     </dl>
     {% if not request.path is endingwith("/edit") and (varsity_team_results or novice_team_results) and (varsity_speaker_results or novice_speaker_results) %}
         <a class="speaker-jump" href="#speaker-heading">Jump to speaker results</a>

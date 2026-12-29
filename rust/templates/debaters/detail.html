@@ -429,7 +429,7 @@
                                         <td></td>
                                         <td class="short-row">{{ award.get_type_of_place_display }} Speaker Award</td>
                                         <td class="short-row">{{ award.display_place }}{% if award.tie_display %} (Tie){% endif %}</td>
-                                        <td colspan="3" class="short-row"></td>
+                                        <td colspan="3" class="short-row">{% if tournament.no_speaker_points %}No APDA points{% endif %}</td>
                                     {% endif %}
                                 </tr>
                                 {% endif %}
