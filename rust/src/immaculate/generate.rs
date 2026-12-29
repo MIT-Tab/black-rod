@@ -18,8 +18,6 @@ use super::{
 
 const CATEGORY_COOLDOWN: i64 = 21;
 const PAIR_COOLDOWN: i64 = 100;
-// Tournament hosts are the most common clues by far. Leave room for other kinds.
-const MAX_HOSTS: usize = 3;
 // Two clues that nearly always go together make a square with one real clue.
 const MAX_SHARED_PERCENT: usize = 80;
 const MAX_ANSWERS: usize = 100;
@@ -503,8 +501,6 @@ fn columns_fast(
     scratch_secondary: &mut Vec<usize>,
 ) -> Option<[usize; WIDTH]> {
     let row_slots = rows.map(|row| items[row].slot);
-    let hosts = |clues: &[usize]| clues.iter().filter(|clue| items[**clue].is_host).count();
-    let host_room = MAX_HOSTS.saturating_sub(hosts(&rows));
     let rk0 = items[rows[0]].kind_id;
     let rk1 = items[rows[1]].kind_id;
     let rk2 = items[rows[2]].kind_id;
@@ -555,7 +551,6 @@ fn columns_fast(
                     continue;
                 }
                 if (ab_non_placement || !c.is_placement)
-                    && hosts(&[first, second, third]) <= host_room
                     && distinct_kinds([rk0, rk1, rk2, a.kind_id, b.kind_id, c.kind_id]) >= MIN_KINDS
                 {
                     return Some([first, second, third]);

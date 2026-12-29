@@ -1,4 +1,4 @@
-//! A failed saved-board rule is permanent. Otherwise keep only the six keys
+//! Only Infinite and 1v1 boards can be archived. Keep the six keys
 //! needed to recheck today's data, so ranking never has to load full games.
 use std::{
     collections::{HashMap, HashSet},
@@ -73,45 +73,9 @@ fn saved(snapshot: Result<Snapshot, serde_json::Error>) -> Result<Entry, sqlx::E
     .map_err(|e| sqlx::Error::Encode(Box::new(e)))
 }
 
-/// Re-run from a migration when the saved-board rules change. Skip replaced
-/// Daily boards, which are excluded from both scoreboards.
+/// Reclassify saved Infinite and 1v1 games when the board rules change.
+/// A previously rejected board may have no stored keys, so read its snapshot.
 pub(crate) async fn backfill(conn: &mut AnyConnection) -> Result<(), sqlx::Error> {
-    let mut changes = Vec::new();
-    let mut rows = sqlx::query(
-        "SELECT CAST(id AS BIGINT) AS id, CAST(rows AS TEXT) AS rows, CAST(columns AS TEXT) AS columns,
-            CAST(answers AS TEXT) AS answers, CAST(clue_memberships AS TEXT) AS members
-         FROM core_immaculategridboard WHERE replaced_at IS NULL"
-    ).fetch(&mut *conn);
-    while let Some(row) = rows.next().await {
-        let row = row?;
-        let cols = (
-            row.try_get("rows")?,
-            row.try_get("columns")?,
-            row.try_get("answers")?,
-            row.try_get("members")?,
-        );
-        let snapshot = || {
-            Ok(Snapshot {
-                rows: serde_json::from_str(cols.0)?,
-                columns: serde_json::from_str(cols.1)?,
-                answers: serde_json::from_str(cols.2)?,
-                clue_memberships: serde_json::from_str(cols.3)?,
-            })
-        };
-        changes.push((row.try_get::<i64, _>("id")?, saved(snapshot())?));
-    }
-    drop(rows);
-    for (id, entry) in changes {
-        sqlx::query(
-            "UPDATE core_immaculategridboard SET archive_reason=$1, archive_clues=$2 WHERE id=$3",
-        )
-        .bind(entry.reason)
-        .bind(entry.clues)
-        .bind(id)
-        .execute(&mut *conn)
-        .await?;
-    }
-
     let mut changes = Vec::new();
     let mut rows = sqlx::query(
         "SELECT CAST(id AS BIGINT) AS id, CAST(NULL AS TEXT) AS room, CAST(board AS TEXT) AS board
@@ -168,7 +132,7 @@ impl Index {
 /// Coalesce concurrent reads. Use the same results generation as the next
 /// practice board, and expire even without a shared cache or after a raw import.
 pub(super) async fn refresh(state: &AppState, day: NaiveDate) -> Result<(), ApiError> {
-    // Daily and 1v1 boards are saved when dealt. Infinite is saved on
+    // 1v1 boards are saved when dealt. Infinite is saved on
     // completion, potentially days or rule changes after its original draw.
     let (results, last_play) = tokio::join!(
         standings::generation(state),
@@ -189,9 +153,7 @@ pub(super) async fn refresh(state: &AppState, day: NaiveDate) -> Result<(), ApiE
     }
     let since = Instant::now();
     let rows = sqlx::query_as::<_, (String, Option<String>)>(
-        "SELECT archive_clues, archive_reason FROM core_immaculategridboard
-           WHERE replaced_at IS NULL AND archive_clues IS NOT NULL
-         UNION SELECT archive_clues, archive_reason FROM core_immaculategridinfiniteplay WHERE archive_clues IS NOT NULL
+        "SELECT archive_clues, archive_reason FROM core_immaculategridinfiniteplay WHERE archive_clues IS NOT NULL
          UNION SELECT archive_clues, archive_reason FROM core_immaculategridduelgame WHERE archive_clues IS NOT NULL"
     ).fetch_all(&state.pool).await?;
     if !rows.is_empty() {
@@ -215,7 +177,6 @@ pub(super) async fn refresh(state: &AppState, day: NaiveDate) -> Result<(), ApiE
             let mut tx = state.pool.begin().await?;
             for ((layout, _), reason) in changes {
                 for sql in [
-                    "UPDATE core_immaculategridboard SET archive_reason=$1 WHERE archive_clues=$2 AND replaced_at IS NULL",
                     "UPDATE core_immaculategridinfiniteplay SET archive_reason=$1 WHERE archive_clues=$2",
                     "UPDATE core_immaculategridduelgame SET archive_reason=$1 WHERE archive_clues=$2",
                 ] {

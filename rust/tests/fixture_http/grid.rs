@@ -860,17 +860,30 @@ async fn exercise_infinite_history(pool: &AnyPool) {
 
     // An entire top ten can move to Archived. Both score cutoffs must be
     // selected after filtering, even when all ten scores are tied.
-    sqlx::query("UPDATE core_immaculategridinfiniteplay SET archive_reason='Too many host clues' WHERE user_id=$1 OR id=$2")
+    sqlx::query("UPDATE core_immaculategridinfiniteplay SET archive_reason='Multiple time clues' WHERE user_id=$1 OR id=$2")
         .bind(other).bind(first).execute(pool).await.unwrap();
     let archive = format!("{leaders}?archived=1");
     let main = player.get(&app, leaders).await.2;
     let (status, _, old) = player.get(&app, &archive).await;
     assert_eq!(status, StatusCode::OK);
     assert!(main.contains("Archived scores") && old.contains("Current scores"));
+    for section in [
+        "leaders-today",
+        "leaders-week",
+        "leaders-all-time",
+        "leaders-personal",
+        "leaders-career-total",
+        "leaders-career-average",
+    ] {
+        let marker = format!("id=\"{section}\"");
+        assert!(main.contains(&marker), "missing {section}");
+        assert!(!old.contains(&marker), "archived Daily section {section}");
+    }
+    assert!(old.contains("id=\"leaders-infinite\"") && old.contains("id=\"leaders-duel\""));
     assert!(!main.contains(&url(first)) && main.contains(&url(second)));
     assert!(old.contains(&url(first)) && !old.contains(&url(second)));
     assert!(!old.contains(&url(unfinished)));
-    assert!(old.contains("Too many host clues") && !main.contains("Too many host clues"));
+    assert!(old.contains("Multiple time clues") && !main.contains("Multiple time clues"));
     let public = Selector::parse("#leaders-infinite ~ tbody th a").unwrap();
     for (html, expected) in [(&main, 122), (&old, 100)] {
         let document = Html::parse_document(html);

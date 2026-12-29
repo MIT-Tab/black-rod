@@ -272,11 +272,12 @@ async fn fewer_links_can_beat_an_earlier_finish_but_ties_go_to_the_first_finishe
 }
 
 #[tokio::test]
-async fn infinite_boards_keep_one_best_per_mode_and_personal_history() {
+async fn infinite_boards_rank_every_finish_in_its_mode_and_keep_routes_private() {
     let (_dir, pool) = support::empty_sqlite().await;
     let pair = Pair::seed(&pool).await;
     let app = support::router(pool.clone());
     let who = player(&app, &pool, "Soloist").await;
+    let observer = player(&app, &pool, "Observer").await;
     let mut games = vec![];
     for (mode, ms, detour) in [
         ("links", 65000, false),
@@ -293,14 +294,22 @@ async fn infinite_boards_keep_one_best_per_mode_and_personal_history() {
         ));
         games.push(url);
     }
-    for (mode, winner) in [("time", 3), ("links", 0)] {
+    for (mode, winner, runner_up) in [("time", 3, 2), ("links", 0, 1)] {
         let path = format!("{BOARD}?category=infinite&mode={mode}");
         let board = who.get(&app, &path).await.2;
-        assert_eq!(rows(&board).len(), 1);
-        assert!(has_selector(
-            &board,
-            &format!(".race-me a[href='{}']", games[winner])
-        ));
+        assert_eq!(rows(&board).len(), 2);
+        for (place, game) in [(1, winner), (2, runner_up)] {
+            assert!(has_selector(
+                &board,
+                &format!("tr.race-me:nth-child({place}) a[href='{}']", games[game])
+            ));
+        }
+        let public = observer.get(&app, &path).await.2;
+        assert_eq!(rows(&public).len(), 2);
+        assert!(rows(&public).iter().all(|row| row.contains("Soloist")));
+        assert!(!has_selector(&public, ".race-table a"));
+        assert!(!games.iter().any(|url| public.contains(url)));
+        assert!(public.contains("2 scores"));
         let mine = who.get(&app, &format!("{path}&period=mine")).await.2;
         assert_eq!(rows(&mine).len(), 2);
         assert!(has_selector(
@@ -315,6 +324,76 @@ async fn infinite_boards_keep_one_best_per_mode_and_personal_history() {
             .0,
         StatusCode::BAD_REQUEST
     );
+}
+
+#[tokio::test]
+async fn every_round_is_reachable_across_pages_including_ties_and_incognito_wins() {
+    let (_dir, pool) = support::empty_sqlite().await;
+    let app = support::router(pool.clone());
+    let winner = player(&app, &pool, "Winner").await;
+    let visitor = player(&app, &pool, "Visitor").await;
+    sqlx::raw_sql(
+        "UPDATE core_user SET grid_incognito_key='private-player' WHERE username='Winner';
+         INSERT INTO core_linkrace(code,host_id,guest_id,updated_ms,game)
+          SELECT 'privaterematch',a.id,b.id,0,'{}' FROM core_user a, core_user b
+          WHERE a.username='Winner' AND b.username='Visitor';",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for round in 1..=23_i64 {
+        sqlx::query(
+            "INSERT INTO core_linkraceresult(code,round_number,player_id,category,mode,day,elapsed_ms,links)
+             SELECT code,$1,host_id,'1v1','links','2026-01-01',$2,3 FROM core_linkrace WHERE code='privaterematch'",
+        )
+        .bind(round)
+        .bind(if round == 11 { 10000 } else { round * 1000 })
+        .execute(&pool).await.unwrap();
+    }
+    let path = format!("{BOARD}?category=1v1&mode=links&period=today&day=2026-01-01");
+    let mut seen = vec![];
+    for page in 1..=3 {
+        let url = format!("{path}&page={page}");
+        let html = visitor.get(&app, &url).await.2;
+        let scores = rows(&html);
+        assert!(scores.iter().all(|row| row.contains("Incognito")));
+        assert!(!html.contains("Winner") && !html.contains("privaterematch"));
+        assert_eq!(scores.len(), if page == 3 { 3 } else { 10 });
+        if page < 3 {
+            assert!(has_selector(
+                &html,
+                &format!(
+                    "a[rel=next][href='?category=1v1&mode=links&period=today&day=2026-01-01&page={}']",
+                    page + 1
+                )
+            ));
+        }
+        assert_eq!(has_selector(&html, "a[rel=prev]"), page > 1);
+        assert_eq!(has_selector(&html, "a[rel=next]"), page < 3);
+        seen.extend(scores);
+    }
+    assert_eq!(seen.len(), 23);
+    assert!(
+        seen[9].starts_with("10 ") && seen[10].starts_with("10 ") && seen[11].starts_with("12 ")
+    );
+    for page in ["0", "bad", "4294967295"] {
+        assert_eq!(
+            rows(&visitor.get(&app, &format!("{path}&page={page}")).await.2),
+            seen[..10]
+        );
+    }
+    for query in [
+        &path,
+        &format!("{BOARD}?category=1v1&mode=links&period=mine"),
+    ] {
+        let last = winner.get(&app, &format!("{query}&page=3")).await.2;
+        assert_eq!(rows(&last).len(), 3);
+        assert!(last.contains("21–23 of 23"));
+        assert!(has_selector(
+            &last,
+            "tr:last-child a[href$='privaterematch/?round=23']"
+        ));
+    }
 }
 
 #[tokio::test]

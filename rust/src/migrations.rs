@@ -47,6 +47,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         include_str!("../migrations/sqlite/0011_grid_archive.sql"),
         include_str!("../migrations/postgres/0011_grid_archive.sql"),
     ),
+    (
+        include_str!("../migrations/sqlite/0012_grid_daily_scores.sql"),
+        include_str!("../migrations/postgres/0012_grid_daily_scores.sql"),
+    ),
 ];
 
 const LEDGER: &str = "CREATE TABLE black_rod_schema_migrations (version BIGINT PRIMARY KEY)";
@@ -99,7 +103,9 @@ pub async fn migrate(pool: &AnyPool) -> Result<(), sqlx::Error> {
         match version {
             2 => tab_cards::backfill(&mut transaction).await?,
             7 => co_hosts::backfill(&mut transaction).await?,
-            11 => crate::immaculate::archive::backfill(&mut transaction).await?,
+            // Populate the version 11 columns once using the latest rules, including
+            // on upgrades where the previous host limit already archived games.
+            12 => crate::immaculate::archive::backfill(&mut transaction).await?,
             _ => {}
         }
         sqlx::query("INSERT INTO black_rod_schema_migrations (version) VALUES ($1)")

@@ -39,32 +39,28 @@ const PLAY: &str = "
 // The grid needs this week's players plus only the viewer's older plays.
 // Keep the ranges disjoint so the older lookup can use the user_id index.
 const RANKINGS: &str = "
-    SELECT CAST(p.date AS TEXT) AS day, CAST(p.user_id AS BIGINT) AS id, p.archive_reason,
+    SELECT CAST(p.date AS TEXT) AS day, CAST(p.user_id AS BIGINT) AS id,
            CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
     FROM (
-        SELECT b.date, p.user_id, p.guesses, b.archive_reason
+        SELECT b.date, p.user_id, p.guesses
         FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
         WHERE CAST(b.date AS TEXT) BETWEEN $1 AND $2 AND b.replaced_at IS NULL
-          AND (b.archive_reason IS NOT NULL) = $4
         UNION ALL
-        SELECT b.date, p.user_id, p.guesses, b.archive_reason
+        SELECT b.date, p.user_id, p.guesses
         FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
         WHERE p.user_id = $3 AND CAST(b.date AS TEXT) < $1 AND b.replaced_at IS NULL
-          AND (b.archive_reason IS NOT NULL) = $4
     ) p
     JOIN core_user u ON u.id = p.user_id
 ";
 // The ten best daily games, with every game that ties the tenth.
 const ALL_TIME: &str = "
-    SELECT CAST(b.date AS TEXT) AS day, CAST(p.user_id AS BIGINT) AS id, b.archive_reason,
+    SELECT CAST(b.date AS TEXT) AS day, CAST(p.user_id AS BIGINT) AS id,
            CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
     FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
     JOIN core_user u ON u.id = p.user_id
-    WHERE p.finished AND CAST(b.date AS TEXT) <= $1 AND b.replaced_at IS NULL
-      AND (b.archive_reason IS NOT NULL) = $2 AND p.score >= COALESCE(
+    WHERE p.finished AND CAST(b.date AS TEXT) <= $1 AND b.replaced_at IS NULL AND p.score >= COALESCE(
         (SELECT p.score FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
          WHERE p.finished AND CAST(b.date AS TEXT) <= $1 AND b.replaced_at IS NULL
-           AND (b.archive_reason IS NOT NULL) = $2
          ORDER BY p.score DESC LIMIT 1 OFFSET 9),
         (SELECT MIN(score) FROM core_immaculategridplay WHERE finished))
 ";
@@ -75,14 +71,12 @@ const CAREER: &str = "
     FROM core_immaculategridplay p JOIN core_immaculategridboard b ON b.id = p.board_id
     JOIN core_user u ON u.id = p.user_id
     WHERE p.score IS NOT NULL AND CAST(b.date AS TEXT) <= $1 AND b.replaced_at IS NULL
-      AND (b.archive_reason IS NOT NULL) = $2 AND u.grid_incognito_key IS NULL
+      AND u.grid_incognito_key IS NULL
     GROUP BY u.id
 ";
 const PLAYER: &str = "
-    SELECT CAST(p.user_id AS BIGINT) AS id, CAST(p.guesses AS TEXT) AS guesses, b.archive_reason,
-           u.username, u.first_name, u.last_name, u.grid_incognito_key
+    SELECT CAST(p.user_id AS BIGINT) AS id, CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
     FROM core_immaculategridplay p JOIN core_user u ON p.user_id = u.id
-    JOIN core_immaculategridboard b ON b.id = p.board_id
     WHERE p.board_id = $1 AND CASE WHEN $2 = 'me' THEN p.user_id = $3
         ELSE COALESCE(u.grid_incognito_key, CAST(u.id AS TEXT)) = $2 END
 ";
@@ -296,13 +290,7 @@ fn assign_places(rows: &mut [Value]) {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RankingView {
-    Preview,
-    Current,
-    Archived,
-}
-
+#[derive(Default)]
 struct Rankings {
     today: Vec<Value>,
     week: Vec<Value>,
@@ -324,10 +312,8 @@ async fn rankings(
     pool: &AnyPool,
     day: NaiveDate,
     viewer: i64,
-    view: RankingView,
+    all_time: bool,
 ) -> Result<Rankings, ApiError> {
-    let archived = view == RankingView::Archived;
-    let all_time = view != RankingView::Preview;
     let start = week_start(day);
     let dates: Vec<_> = (0..=day.weekday().num_days_from_monday())
         .map(|offset| (start + Days::new(u64::from(offset))).to_string())
@@ -338,16 +324,10 @@ async fn rankings(
         .bind(&monday)
         .bind(&end)
         .bind(viewer)
-        .bind(archived)
         .fetch(pool);
     let mut result = Rankings {
-        today: Vec::new(),
-        week: Vec::new(),
         days: dates,
-        all_time: Vec::new(),
-        personal: Vec::new(),
-        career_total: Vec::new(),
-        career_average: Vec::new(),
+        ..Rankings::default()
     };
     let mut weekly = BTreeMap::<i64, WeeklyPlayer>::new();
     let mut personal = history::PersonalBests::new(all_time);
@@ -360,9 +340,8 @@ async fn rankings(
         let id = row.try_get::<i64, _>("id")?;
         let date: &str = row.try_get("day")?;
         let score = breakdown(&play);
-        let reason = row.try_get::<Option<&str>, _>("archive_reason")?;
         if id == viewer {
-            personal.consider(date, None, score, &play, reason);
+            personal.consider(date, None, score, &play, None);
         }
         if date < monday.as_str() {
             continue;
@@ -370,9 +349,9 @@ async fn rankings(
         let name = player_name(&row, id)?;
         let board_key = board_key(&row, id)?;
         if date == end {
-            let mut item = score_row(id, &name, &board_key, date, score);
-            item["archive_reason"] = json!(reason);
-            result.today.push(item);
+            result
+                .today
+                .push(score_row(id, &name, &board_key, date, score));
         }
         weekly
             .entry(id)
@@ -405,32 +384,20 @@ async fn rankings(
         );
     }
     if all_time {
-        for row in sqlx::query(ALL_TIME)
-            .bind(&end)
-            .bind(archived)
-            .fetch_all(pool)
-            .await?
-        {
+        for row in sqlx::query(ALL_TIME).bind(&end).fetch_all(pool).await? {
             let id = row.try_get("id")?;
             let play: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
-            let mut entry = score_row(
+            result.all_time.push(score_row(
                 id,
                 &player_name(&row, id)?,
                 &board_key(&row, id)?,
                 row.try_get("day")?,
                 breakdown(&play),
-            );
-            entry["archive_reason"] = json!(row.try_get::<Option<&str>, _>("archive_reason")?);
-            result.all_time.push(entry);
+            ));
         }
         rank(&mut result.all_time, viewer);
         result.all_time.truncate(10);
-        for row in sqlx::query(CAREER)
-            .bind(&end)
-            .bind(archived)
-            .fetch_all(pool)
-            .await?
-        {
+        for row in sqlx::query(CAREER).bind(&end).fetch_all(pool).await? {
             let id = row.try_get("id")?;
             let name = player_name(&row, id)?;
             let (total, games): (i64, i64) = (row.try_get("total")?, row.try_get("games")?);
@@ -514,7 +481,6 @@ async fn generate_daily(state: &AppState, day: NaiveDate) -> Result<Option<Board
 
 async fn save_daily_board(conn: &mut AnyConnection, mut next: Board) -> Result<Board, ApiError> {
     let date = next.date.to_string();
-    let archive = next.archive_entry()?;
     sqlx::query(
         "UPDATE core_immaculategridboard SET replaced_at = CURRENT_TIMESTAMP
         WHERE CAST(date AS TEXT) = $1 AND replaced_at IS NULL",
@@ -523,14 +489,14 @@ async fn save_daily_board(conn: &mut AnyConnection, mut next: Board) -> Result<B
     .execute(&mut *conn)
     .await?;
     let json_sql = if conn.backend_name() == "SQLite" {
-        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships, score_explanations, archive_clues, archive_reason)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING CAST(id AS BIGINT)"
+        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships, score_explanations)
+         VALUES ($1,$2,$3,$4,$5,$6,$7) RETURNING CAST(id AS BIGINT)"
     } else {
-        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships, score_explanations, archive_clues, archive_reason)
+        "INSERT INTO core_immaculategridboard (date, rows, columns, answers, aliases, clue_memberships, score_explanations)
          VALUES (CAST(CAST($1 AS TEXT) AS DATE), CAST(CAST($2 AS TEXT) AS JSONB),
             CAST(CAST($3 AS TEXT) AS JSONB), CAST(CAST($4 AS TEXT) AS JSONB), CAST(CAST($5 AS TEXT) AS JSONB),
             CAST(CAST($6 AS TEXT) AS JSONB),
-            CAST(CAST($7 AS TEXT) AS JSONB), $8, $9) RETURNING CAST(id AS BIGINT)"
+            CAST(CAST($7 AS TEXT) AS JSONB)) RETURNING CAST(id AS BIGINT)"
     };
     let memberships = next
         .clue_memberships
@@ -549,8 +515,6 @@ async fn save_daily_board(conn: &mut AnyConnection, mut next: Board) -> Result<B
         .bind(serde_json::to_string(&next.aliases)?)
         .bind(serde_json::to_string(&memberships)?)
         .bind(serde_json::to_string(&next.explanations)?)
-        .bind(archive.clues)
-        .bind(archive.reason)
         .fetch_one(conn)
         .await?;
     next.id = id as u128;
@@ -561,7 +525,7 @@ async fn stored_daily_view(
     pool: &AnyPool,
     day: NaiveDate,
     user: i64,
-) -> Result<Option<(Board, Vec<Guess>, Option<String>)>, ApiError> {
+) -> Result<Option<(Board, Vec<Guess>)>, ApiError> {
     let mut conn = pool.acquire().await?;
     let answer_shape = if conn.backend_name() == "SQLite" {
         "json_array_length(b.answers) = 9"
@@ -570,7 +534,7 @@ async fn stored_daily_view(
     };
     let query = format!(
         "SELECT CAST(b.id AS BIGINT) AS id, CAST(b.rows AS TEXT) AS rows,
-         CAST(b.columns AS TEXT) AS columns, CAST(p.guesses AS TEXT) AS guesses, b.archive_reason
+         CAST(b.columns AS TEXT) AS columns, CAST(p.guesses AS TEXT) AS guesses
          FROM core_immaculategridboard b
          LEFT JOIN core_immaculategridplay p ON p.board_id=b.id AND p.user_id=$2
          WHERE CAST(b.date AS TEXT)=$1 AND b.replaced_at IS NULL AND ({answer_shape})"
@@ -615,9 +579,7 @@ async fn stored_daily_view(
         };
         board.answers = serde_json::from_str(&answers)?;
     }
-    Ok(board
-        .valid_shape()
-        .then_some((board, guesses, row.try_get("archive_reason")?)))
+    Ok(board.valid_shape().then_some((board, guesses)))
 }
 
 async fn daily_data(
@@ -625,20 +587,18 @@ async fn daily_data(
     day: NaiveDate,
     user: i64,
 ) -> Result<Option<Value>, ApiError> {
-    archive::refresh(state, day).await?;
-    let (board, guesses, reason) = match stored_daily_view(&state.pool, day, user).await? {
+    let (board, guesses) = match stored_daily_view(&state.pool, day, user).await? {
         Some(view) => view,
         None => {
             let Some(board) = generate_daily(state, day).await? else {
                 return Ok(None);
             };
             let guesses = guesses(&state.pool, board.id, user).await?;
-            (board, guesses, None)
+            (board, guesses)
         }
     };
-    let ranks = rankings(&state.pool, day, user, RankingView::Preview).await?;
+    let ranks = rankings(&state.pool, day, user, false).await?;
     let mut result = scoring::grid(&board, &guesses, false);
-    result["archive_reason"] = json!(reason);
     result["today_leaders"] = json!(ranks.today.into_iter().take(3).collect::<Vec<_>>());
     result["week_leaders"] = json!(ranks.week.into_iter().take(3).collect::<Vec<_>>());
     result["week_days"] = json!(ranks.days);
@@ -778,27 +738,28 @@ pub(crate) async fn leaderboard(
     let archived = login::form_values(uri.query().unwrap_or_default().as_bytes())
         .get("archived")
         .is_some_and(|value| value == "1");
-    let view = if archived {
-        RankingView::Archived
+    let (rankings, can_view) = if archived {
+        // Daily and career standings include every unreplaced Daily.
+        (Rankings::default(), false)
     } else {
-        RankingView::Current
-    };
-    let Ok(rankings) = rankings(&state.pool, day, id, view).await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        let Ok(rankings) = rankings(&state.pool, day, id, true).await else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        let Ok(active_board) = board(&state.pool, day).await else {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        };
+        let can_view = if let Some(board) = active_board {
+            let Ok(guesses) = guesses(&state.pool, board.id, id).await else {
+                return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+            };
+            solved(&guesses).len() == CELLS
+        } else {
+            false
+        };
+        (rankings, can_view)
     };
     let Ok(infinite) = practice::rankings(&state.pool, id, archived).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
-    let Ok(active_board) = board(&state.pool, day).await else {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    };
-    let can_view = if let Some(board) = active_board {
-        let Ok(guesses) = guesses(&state.pool, board.id, id).await else {
-            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-        };
-        solved(&guesses).len() == CELLS
-    } else {
-        false
     };
     render(
         &state,
@@ -843,10 +804,10 @@ async fn player_board_on(
         return uncached(login::redirect_to_login(uri));
     };
     let fields = login::form_values(uri.query().unwrap_or_default().as_bytes());
-    if archive::refresh(state, today).await.is_err() {
-        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
-    }
     if player_key == "me" && (fields.contains_key("infinite") || fields.contains_key("room")) {
+        if archive::refresh(state, today).await.is_err() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
         return history::page(state, &user, uri, &fields).await;
     }
     let day = fields
@@ -927,8 +888,6 @@ async fn player_board_on(
     };
     data["player_name"] = json!(name);
     data["personal"] = json!(personal);
-    data["request_day"] = json!(fields.contains_key("day"));
-    data["archive_reason"] = json!(row.get::<Option<&str>, _>("archive_reason"));
     data["read_only"] = json!(true);
     data["own_board"] = json!(viewer == player);
     if viewer != player {

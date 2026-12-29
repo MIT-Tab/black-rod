@@ -1,6 +1,6 @@
 {% if board.entries %}
 <table class="race-table">
-    <caption class="sr-only">{{ board.label }} · {% if board.personal %}Your top 10{% else %}{{ category }} rankings{% endif %}</caption>
+    <caption class="sr-only">{{ board.label }} · {% if board.personal %}Your scores{% else %}{{ category }} rankings{% endif %}</caption>
     <thead>
         <tr>
             <th scope="col"><span class="sr-only">Rank</span><span aria-hidden="true">#</span></th>
@@ -21,6 +21,7 @@
                     {% else %}
                         {{ entry.name }}
                     {% endif %}
+                    {% if entry.pinned and period %}<small>Your best</small>{% endif %}
                     {% if not board.personal and period and period != "today" %}<small>{{ entry.day }}</small>{% endif %}
                 </th>
                 <td>{% if board.mode == "time" %}{{ entry.elapsed }}{% else %}{{ entry.links }}{% endif %}</td>

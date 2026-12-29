@@ -275,9 +275,7 @@ async fn exercise_practice_completion(give_up: bool) {
     }
     assert_eq!(saved.guesses[0].name, "Practice 0");
     assert_eq!(review().await.status(), StatusCode::OK);
-    let daily_summary = super::super::rankings(&pool, date, 1, super::super::RankingView::Current)
-        .await
-        .unwrap();
+    let daily_summary = super::super::rankings(&pool, date, 1, true).await.unwrap();
     assert!(daily_summary.all_time.is_empty());
     for scores in [
         daily_summary.today,

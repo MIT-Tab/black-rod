@@ -26,7 +26,6 @@
                                 {{ entry.name }}
                             {% endif %}
                             {% if entry.is_viewer %}<span class="font-weight-normal">(you)</span>{% endif %}
-                            {% if entry.archive_reason %}<span class="archive-reason">{{ entry.archive_reason }}</span>{% endif %}
                         </th>
                         <td class="text-right font-weight-bold">{{ entry.score }}</td>
                         <td>
@@ -39,7 +38,7 @@
                     </tr>
                 {% empty %}
                     <tr>
-                        <td colspan="8">{% if archived %}No archived scores today.{% else %}No scores today yet.{% endif %}</td>
+                        <td colspan="8">No scores today yet.</td>
                     </tr>
                 {% endfor %}
             </tbody>
@@ -92,7 +91,7 @@
                     </tr>
                 {% empty %}
                     <tr>
-                        <td colspan="{{ week_days|length|add:3 }}">{% if archived %}No archived scores this week.{% else %}No scores this week yet.{% endif %}</td>
+                        <td colspan="{{ week_days|length|add:3 }}">No scores this week yet.</td>
                     </tr>
                 {% endfor %}
             </tbody>

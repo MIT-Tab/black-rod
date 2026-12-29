@@ -25,7 +25,7 @@
             <a href="?category={{ category }}&amp;mode={{ mode }}&amp;period=today"{% if period == "today" and day == today %} aria-current="page"{% endif %}>Today</a>
             <a href="?category={{ category }}&amp;mode={{ mode }}&amp;period=week"{% if period == "week" %} aria-current="page"{% endif %}>This week</a>
             <a href="?category={{ category }}&amp;mode={{ mode }}&amp;period=all"{% if period == "all" %} aria-current="page"{% endif %}>All time</a>
-            <a href="?category={{ category }}&amp;mode={{ mode }}&amp;period=mine"{% if period == "mine" %} aria-current="page"{% endif %}>Your top 10</a>
+            <a href="?category={{ category }}&amp;mode={{ mode }}&amp;period=mine"{% if period == "mine" %} aria-current="page"{% endif %}>Your scores</a>
         </nav>
         <details class="race-calendar">
             <summary>{% if day != today %}{{ date }}{% else %}Date{% endif %}</summary>
@@ -39,8 +39,18 @@
         </details>
     </div>
     {% include "link_race/table.html" %}
-    {% if board.entries and not board.personal %}
-        <p class="race-rules">Best run per player · {{ board.total }} player{% if board.total != 1 %}s{% endif %}{% if board.total > 10 %} · Top 10{% if board.own and board.own.rank > 10 %} and your rank{% endif %}{% endif %}</p>
+    {% if board.previous or board.next %}
+        <nav class="race-row race-rules" aria-label="Score pages">
+            {% if board.previous %}
+                <a class="py-2" rel="prev" href="?category={{ category }}&amp;mode={{ mode }}&amp;period={{ period }}&amp;day={{ day }}&amp;page={{ board.previous }}">Previous</a>
+            {% endif %}
+            <span>{{ board.first }}–{{ board.last }} of {{ board.total }}</span>
+            {% if board.next %}
+                <a class="py-2" rel="next" href="?category={{ category }}&amp;mode={{ mode }}&amp;period={{ period }}&amp;day={{ day }}&amp;page={{ board.next }}">Next</a>
+            {% endif %}
+        </nav>
+    {% elif board.entries %}
+        <p class="race-rules">{{ board.total }} score{% if board.total != 1 %}s{% endif %}</p>
     {% endif %}
     <form class="race-privacy" method="post" id="privacy">
         {% csrf_token %}

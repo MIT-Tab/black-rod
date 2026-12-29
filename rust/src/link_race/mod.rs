@@ -275,7 +275,8 @@ async fn room_data(
         {
             for mode in [Mode::Time, Mode::Links] {
                 let board =
-                    scores::board(&state.pool, room.host, "daily", mode, "today", date, 1).await?;
+                    scores::board(&state.pool, room.host, "daily", mode, "today", date, 0..1)
+                        .await?;
                 data[mode.key()] = json!({"rank":board["own"]["rank"],"total":board["total"]});
             }
             data["share_result"] = json!(format!(

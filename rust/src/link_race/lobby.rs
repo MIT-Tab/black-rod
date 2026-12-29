@@ -54,7 +54,7 @@ pub(super) async fn lobby_data(
         data["date"] = json!(day.format("%A, %B %-d").to_string());
         data["streak"] = json!(scores::streak(&state.pool, id, day).await?);
         data["board"] =
-            scores::board(&state.pool, id, category, Mode::Time, "today", day, 5).await?;
+            scores::board(&state.pool, id, category, Mode::Time, "today", day, 0..5).await?;
         if let Some((code, game)) = store::daily_play(&state.pool, id, &key).await? {
             let run = game.run.as_ref().ok_or(ApiError::Serialization)?;
             data["attempt"] = json!({"url":format!("{LOBBY}{code}/"),"links":game.clicks(0),
@@ -119,7 +119,21 @@ pub(super) async fn leaderboard(
         today
     };
     let mode = Mode::parse(query).unwrap_or_default();
-    let board = scores::board(&state.pool, viewer, category, mode, period, day, 10).await?;
+    let page = query
+        .get("page")
+        .and_then(|p| p.parse::<u32>().ok())
+        .unwrap_or(1);
+    let start = i64::from(page.saturating_sub(1)) * 10;
+    let board = scores::board(
+        &state.pool,
+        viewer,
+        category,
+        mode,
+        period,
+        day,
+        start..start + 10,
+    )
+    .await?;
     let incognito = sqlx::query_scalar::<_, Option<String>>(
         "SELECT grid_incognito_key FROM core_user WHERE id=$1",
     )

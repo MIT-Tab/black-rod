@@ -8,6 +8,18 @@ export default function initLeaderboard(board) {
 
   function selectRanking() {
     const id = window.location.hash.slice(1) || modes[0]?.hash.slice(1);
+    // Old Daily and career archive bookmarks now belong to the main standings.
+    if (
+      rankingSwitch &&
+      !rankingSwitch.search &&
+      /^leaders-(today|week|all-time|personal|career-total|career-average)$/.test(
+        id,
+      )
+    ) {
+      rankingSwitch.hash = id;
+      window.location.replace(rankingSwitch.href);
+      return;
+    }
     const active = groupFor(id) || groups[0];
     groups.forEach((group) => {
       group.toggleAttribute("hidden", group !== active);
@@ -32,10 +44,9 @@ export default function initLeaderboard(board) {
     // Switching either control keeps the other choice, including on Back.
     const section = selected?.getAttribute("aria-labelledby");
     if (rankingSwitch && section) {
-      rankingSwitch.hash =
-        section === "leaders-today" && rankingSwitch.search
-          ? "leaders-all-time"
-          : section;
+      rankingSwitch.hidden =
+        !section.startsWith("leaders-infinite") && !section.startsWith("duel-");
+      rankingSwitch.hash = section;
     }
     if (section?.startsWith("duel-")) {
       const mode = section.replace(/-personal$/, "");
