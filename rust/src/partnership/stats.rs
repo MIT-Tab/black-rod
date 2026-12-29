@@ -54,7 +54,7 @@ impl Cache {
 
 async fn whole_graph(state: &AppState) -> Result<(People, Graph), ApiError> {
     let mut tx = read_transaction(&state.pool).await?;
-    let people = People::load(&mut tx).await?;
+    let people = People::for_display(&mut tx).await?;
     let mut graph = people
         .groups
         .keys()
@@ -462,6 +462,16 @@ pub(crate) async fn stats(
         .unwrap_or_else(failed)
 }
 
+pub(crate) async fn invalidate(state: &AppState) {
+    if let Some(cache) = &state.memcached {
+        shared::clear(cache).await;
+    }
+    state
+        .partnership_stats
+        .generation
+        .fetch_add(1, Ordering::AcqRel);
+}
+
 pub(crate) async fn clear(State(state): State<AppState>, request: Request) -> Response {
     let (parts, body) = request.into_parts();
     let form = match login::parse_form(&parts.headers, body, 2_621_440).await {
@@ -484,13 +494,7 @@ pub(crate) async fn clear(State(state): State<AppState>, request: Request) -> Re
     if !user.is_superuser {
         return web::permission_denied(&state, &user, &parts.uri);
     }
-    if let Some(cache) = &state.memcached {
-        shared::clear(cache).await;
-    }
-    state
-        .partnership_stats
-        .generation
-        .fetch_add(1, Ordering::AcqRel);
+    invalidate(&state).await;
     let mut response = (
         StatusCode::FOUND,
         [(header::LOCATION, format!("{PATH}stats/"))],

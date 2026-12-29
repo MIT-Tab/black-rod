@@ -659,7 +659,19 @@ pub(super) async fn public_page_cache(
         .uri()
         .path_and_query()
         .map_or_else(|| path.to_owned(), |pq| pq.as_str().to_owned());
-    let key = (state.page_html_generation(), uri_key, state.bundles());
+    let profiles = if path.starts_with("/core/debaters/")
+        || matches!(path, "/stats/" | "/core/dino-judges/" | "/core/dino-tos/")
+    {
+        Some(crate::search::generation(&state).await)
+    } else {
+        None
+    };
+    let key = (
+        state.page_html_generation(),
+        profiles,
+        uri_key,
+        state.bundles(),
+    );
     if let Some(cached) = state.page_html.get(&key).await {
         return cached.to_response(&page_request, crate::CacheStatus::Hit);
     }

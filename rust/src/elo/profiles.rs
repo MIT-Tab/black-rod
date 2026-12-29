@@ -99,6 +99,7 @@ pub(super) async fn dashboard(
             .into_iter()
             .collect();
     result.qual_data_available = !qual_ids.is_empty();
+    let primary = crate::affiliations::primary(conn, None).await?;
     let mut appearances: HashMap<i64, HashMap<String, HashSet<i64>>> = HashMap::new();
     for row in sqlx::query(
         "SELECT DISTINCT CAST(s.debater_id AS BIGINT) AS debater_id,
@@ -228,7 +229,8 @@ pub(super) async fn dashboard(
                 name: name.clone(),
             })
             .collect();
-        schools.sort_by_cached_key(|school| school.name.to_lowercase());
+        let main = primary.get(id).map(|s| s.id);
+        schools.sort_by_cached_key(|school| (Some(school.id) != main, school.name.to_lowercase()));
         result.ranking_rows.push(Ranking {
             rank: 0,
             name,

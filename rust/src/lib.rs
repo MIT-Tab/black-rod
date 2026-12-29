@@ -17,6 +17,7 @@ pub(crate) fn rescored(season: &str) -> bool {
 
 mod account;
 mod admin;
+mod affiliations;
 mod agent;
 mod autocomplete;
 mod bulk;
@@ -288,7 +289,12 @@ type HomeHtmlKey = (
     &'static str,
     Arc<web::AssetBundles>,
 );
-type PageHtmlKey = (u64, String, Arc<web::AssetBundles>);
+type PageHtmlKey = (
+    u64,
+    Option<search::SearchGeneration>,
+    String,
+    Arc<web::AssetBundles>,
+);
 
 #[derive(Clone)]
 pub struct AppState {
@@ -324,11 +330,11 @@ pub struct AppState {
     home: Cache<(uuid::Uuid, i32), Arc<standings::Boards>>,
     home_html: Cache<HomeHtmlKey, Arc<CachedHtml>>,
     page_html: Cache<PageHtmlKey, Arc<CachedHtml>>,
-    link_race: Cache<u64, Arc<link_race::Graph>>,
+    link_race: Cache<(u64, search::SearchGeneration), Arc<link_race::Graph>>,
     page_html_generation: Arc<AtomicU64>,
     next_board: Arc<immaculate::practice::NextBoard>,
     grid_archive: Arc<immaculate::archive::Index>,
-    stats: Cache<(), Arc<stats::CachedStats>>,
+    stats: Cache<search::SearchGeneration, Arc<stats::CachedStats>>,
     recent_results: Cache<bool, Arc<String>>,
     search_marker: Option<Arc<str>>,
     search: Cache<search::SearchGeneration, Arc<search::SearchIndex>>,

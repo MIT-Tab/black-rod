@@ -1,10 +1,11 @@
 {% extends "base/detail.html" %}
 {% load tags %}
+{% set display_school = primary_school or object.school %}
 {% block extra_head %}
     {{ block.super }}
     <meta name="llm:api:debater" content="{% url 'api:debater_detail' object.id %}">
     <meta name="description" content="{{ object }} debated
-        {%- if object.school and object.school.name != "Unaffiliated" %} for {{ object.school.name }}{% endif %} in the American Parliamentary Debate Association
+        {%- if display_school and display_school.name != "Unaffiliated" %} for {{ display_school.name }}{% endif %} in the American Parliamentary Debate Association
         {%- if object.first_season %}, {{ object.first_season }}
             {%- if object.latest_season != object.first_season %} to {{ object.latest_season }}{% endif %}
         {%- endif %}.
@@ -12,7 +13,7 @@
             {{- " " }}{{ award }} of the Year: {{ finishes.0.place|ordinal }} in {{ finishes.0.season_display }}.
         {%- endfor %} Tournament results, speaker awards and partners.">
 {% endblock extra_head %}
-{% block title %}{{ object }}{% if object.school and object.school.name != "Unaffiliated" %}, {{ object.school.name }}{% endif %} · APDA Debate Results{% endblock title %}
+{% block title %}{{ object }}{% if display_school and display_school.name != "Unaffiliated" %}, {{ display_school.name }}{% endif %} · APDA Debate Results{% endblock title %}
 {% block staff_actions %}
     {% if request.user.is_staff %}
         {% if perms.core.change_teamresult %}
@@ -41,7 +42,10 @@
                 <tr>
                     <th scope="row">School</th>
                     <td>
-                        <a href={% url 'core:school_detail' pk=object.school.id %}>{{ object.school.name }}</a>
+                        {% if display_school %}<a href="{{ display_school.url }}">{{ display_school.name }}</a>{% else %}—{% endif %}
+                        {% if object.school and object.school.id != display_school.id %}
+                            <div class="text-muted small">Results here are for <a href="{{ object.school.url }}">{{ object.school.name }}</a>.</div>
+                        {% endif %}
                     </td>
                 </tr>
                 <tr>
@@ -91,8 +95,9 @@
             </tbody>
         </table>
     </div>
-    {% if also_debated_under %}
+    {% if also_debated_under or user.is_superuser %}
         <div class="mt-3">
+            {% if also_debated_under %}
             <h6 class="text-muted">Also Debated Under</h6>
             <ul class="pl-3">
                 {% for alias in also_debated_under %}
@@ -104,6 +109,12 @@
                     </li>
                 {% endfor %}
             </ul>
+            {% endif %}
+            {% if user.is_superuser %}
+                <a class="btn btn-sm btn-outline-secondary" href="/core/admin/debater-aliases/?debater_one={{ object.id }}">
+                    {% if also_debated_under %}Manage linked profiles{% else %}Link another profile{% endif %}
+                </a>
+            {% endif %}
         </div>
     {% endif %}
 {% endblock detail_view %}

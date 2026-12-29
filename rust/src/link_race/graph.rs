@@ -77,11 +77,13 @@ pub(crate) struct Graph {
 }
 
 pub(super) async fn cached(state: &AppState) -> Result<Arc<Graph>, ApiError> {
+    let key = (
+        state.page_html_generation(),
+        crate::search::generation(state).await,
+    );
     state
         .link_race
-        .try_get_with(state.page_html_generation(), async {
-            Graph::load(&state.pool).await.map(Arc::new)
-        })
+        .try_get_with(key, async { Graph::load(&state.pool).await.map(Arc::new) })
         .await
         .map_err(|error| {
             eprintln!("Link Race records unavailable: {error:?}");
@@ -127,6 +129,7 @@ impl Graph {
         {
             graph.add(School(id), name, None);
         }
+        let primary = crate::affiliations::primary(&mut tx, None).await?;
         // Do not turn a hidden clue (including a linked name), an unverified
         // historical match, or a temporary/synthetic record into a game page.
         for row in sqlx::query(
@@ -139,13 +142,17 @@ impl Graph {
              FROM core_debater d WHERE NOT d.synthetic AND NOT d.temporary AND NOT d.recovered
                AND NOT EXISTS (SELECT 1 FROM hidden h WHERE h.id=d.id OR h.alias_group_id=d.alias_group_id)"
         ).fetch_all(&mut *tx).await? {
-            let page = Debater(row.try_get(0)?);
+            let profile = row.try_get(0)?;
+            let page = Debater(profile);
             let season = row.try_get::<Option<&str>, _>(3)?.and_then(|s| s.parse().ok());
             graph.add(page, row.try_get(1)?, season);
             if let Some(id) = row.try_get::<Option<i64>, _>(2)?
                 && let Some(school) = graph.pages.get(&School(id))
             {
-                let name = school.name.clone();
+                // This label is about the person. Keep the actual route to their recorded school.
+                let name = primary.get(&profile)
+                    .and_then(|s| graph.pages.get(&School(s.id)))
+                    .unwrap_or(school).name.clone();
                 if let Some(person) = graph.pages.get_mut(&page) {
                     person.school = Some(id);
                     person.detail = season.map_or_else(|| name.clone(), |year| format!("{name} · {}", season_display(year)));

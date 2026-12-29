@@ -334,7 +334,8 @@ async fn completed_grid_review_uses_published_clues_and_explains_dated_near_miss
     let player = support::create_staff(&pool).await;
     support::create_user(&pool, "grid-review-observer").await;
     let campus = school(&pool, "Near Miss Host").await;
-    let first = profile(&pool, "Avery Original", campus, Some("2024")).await;
+    let former_school = school(&pool, "Short Stay College").await;
+    let first = profile(&pool, "Avery Original", former_school, Some("2024")).await;
     let linked = profile(&pool, "Avery Linked", campus, Some("2025")).await;
     let other = profile(&pool, "Casey NoResults", campus, None).await;
     let group: i64 = sqlx::query_scalar(
@@ -450,6 +451,7 @@ async fn completed_grid_review_uses_published_clues_and_explains_dated_near_miss
         ])
     );
     assert_eq!(original["answers"].as_array().unwrap().len(), 1);
+    assert_eq!(original["answers"][0]["school"], "Near Miss Host");
     assert_eq!(original["answers"][0]["score"], 35);
     assert_eq!(original["answers"][0]["tier"]["key"], "rare");
     assert_eq!(

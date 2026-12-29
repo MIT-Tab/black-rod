@@ -172,6 +172,7 @@ struct Record {
     name: String,
     url: String,
     school: Option<School>,
+    recorded_school: Option<School>,
     recovered: bool,
     #[serde(skip)]
     terms: Vec<String>,
@@ -190,6 +191,7 @@ impl SearchIndex {
         let mut conn = pool.acquire().await?;
         let mut rows: Vec<RawDebater> =
             bulk::json_rows(&mut conn, SOURCE_SQLITE, SOURCE_POSTGRES).await?;
+        let mut primary = crate::affiliations::primary(&mut conn, None).await?;
         drop(conn);
         rows.sort_unstable_by_key(|row| row.0);
         let mut result = Self {
@@ -203,7 +205,7 @@ impl SearchIndex {
         let mut scratch = String::with_capacity(32);
         let mut total = 0_usize;
         for (id, name, school_id, school_name, recovered) in rows {
-            let school = match (school_id, school_name) {
+            let mut school = match (school_id, school_name) {
                 (Some(school_id), Some(school_name)) => {
                     let url = school_urls
                         .entry(school_id)
@@ -226,6 +228,17 @@ impl SearchIndex {
                 });
                 document.extend(cached.iter().cloned());
             }
+            // Keep former school terms searchable, including after a name change.
+            let recorded_school = primary
+                .remove(&id)
+                .filter(|s| Some(s.id) != school_id)
+                .and_then(|s| {
+                    push_terms_cached(&s.name, &mut document, &mut stems, &mut scratch);
+                    school.replace(School {
+                        name: s.name,
+                        url: s.url,
+                    })
+                });
             let position = result.records.len();
             for token in &document {
                 if let Some(list) = result.postings.get_mut(token.as_str()) {
@@ -241,6 +254,7 @@ impl SearchIndex {
                 id,
                 name,
                 school,
+                recorded_school,
                 recovered: recovered != 0,
                 terms: document,
                 url: format!("/core/debaters/{id}"),
@@ -401,6 +415,7 @@ async fn local_generation(state: &AppState) -> Option<uuid::Uuid> {
 
 pub(crate) async fn invalidate(state: &AppState) -> bool {
     state.search.invalidate_all();
+    state.stats.invalidate_all();
     state.invalidate_page_html();
     if let Some(cache) = &state.memcached {
         if !cache.advance_generation(GENERATION).await {
@@ -427,18 +442,23 @@ pub(crate) async fn reindex(state: &AppState) -> Result<usize, ApiError> {
     Ok(index.records.len())
 }
 
-async fn cached_index(state: &AppState) -> Result<Arc<SearchIndex>, Arc<ApiError>> {
-    let generation = match &state.memcached {
+// Profile links and school labels can change on a different worker. Search,
+// public profile HTML and the leaderboards must age out together.
+pub(crate) async fn generation(state: &AppState) -> SearchGeneration {
+    match &state.memcached {
         Some(cache) => cache
             .generation(GENERATION)
             .await
             .map(SearchGeneration::Shared),
         None => local_generation(state).await.map(SearchGeneration::Local),
     }
-    .unwrap_or_else(|| SearchGeneration::CacheUnavailable(chrono::Utc::now().timestamp() / 60));
+    .unwrap_or_else(|| SearchGeneration::CacheUnavailable(chrono::Utc::now().timestamp() / 60))
+}
+
+async fn cached_index(state: &AppState) -> Result<Arc<SearchIndex>, Arc<ApiError>> {
     state
         .search
-        .try_get_with(generation, async {
+        .try_get_with(generation(state).await, async {
             SearchIndex::load(&state.pool).await.map(Arc::new)
         })
         .await

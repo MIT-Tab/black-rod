@@ -50,6 +50,16 @@ async function initTagFilters(root = document) {
       },
     });
     labelAutocomplete(field);
+    const errorId = field.getAttribute("aria-errormessage");
+    if (errorId) {
+      $(field).on("change", () => {
+        if (!field.validity.valid) return;
+        document.getElementById(errorId)?.remove();
+        field.classList.remove("is-invalid");
+        field.removeAttribute("aria-invalid");
+        field.removeAttribute("aria-errormessage");
+      });
+    }
     if (field.hasAttribute("data-rust-tag-create")) {
       $(field).on("select2:selecting", (event) => {
         const item = event.params.args.data;

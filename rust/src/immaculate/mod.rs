@@ -934,12 +934,17 @@ async fn search_names(pool: &AnyPool, query: &str) -> Result<Vec<Value>, ApiErro
         .bind(format!("{}%", like(query)))
         .fetch(pool);
     let mut people = HashSet::new();
+    let mut linked = Vec::new();
     let mut results = Vec::new();
     while let Some(row) = rows.next().await {
         let row = row?;
         let id = row.try_get("id")?;
-        let person = person_key(id, row.try_get("alias_group")?);
+        let alias = row.try_get("alias_group")?;
+        let person = person_key(id, alias);
         if people.insert(person.clone()) {
+            if alias.is_some() {
+                linked.push((results.len(), id));
+            }
             results.push(
                 json!({"id":id, "person":person, "name":row.try_get::<&str,_>("name")?,
                 "school":row.try_get::<&str,_>("school")?}),
@@ -947,6 +952,16 @@ async fn search_names(pool: &AnyPool, query: &str) -> Result<Vec<Value>, ApiErro
         }
         if results.len() == 12 {
             break;
+        }
+    }
+    drop(rows);
+    if !linked.is_empty() {
+        let ids: Vec<_> = linked.iter().map(|&(_, id)| id).collect();
+        let schools = crate::affiliations::primary(&mut *pool.acquire().await?, Some(&ids)).await?;
+        for (index, id) in linked {
+            if let Some(school) = schools.get(&id) {
+                results[index]["school"] = json!(school.name);
+            }
         }
     }
     Ok(results)
@@ -1307,7 +1322,9 @@ async fn answer_profiles(
         for id in ids {
             query = query.bind(*id);
         }
-        for row in query.fetch_all(pool).await? {
+        let rows = query.fetch_all(pool).await?;
+        let schools = crate::affiliations::for_rows(pool, &rows).await?;
+        for row in rows {
             let id: i64 = row.try_get("id")?;
             let person = board.aliases[&id].clone();
             profiles.push(AnswerProfile {
@@ -1316,7 +1333,9 @@ async fn answer_profiles(
                 person,
                 current_identity: person_key(id, row.try_get("alias_group")?),
                 name: row.try_get("name")?,
-                school: row.try_get("school")?,
+                school: schools
+                    .get(&id)
+                    .map_or(row.try_get("school")?, |s| s.name.clone()),
             });
         }
     }
