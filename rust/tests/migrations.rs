@@ -161,7 +161,7 @@ async fn adopts_the_legacy_schema_only_after_the_cutover_migration() {
             .fetch_one(&pool)
             .await
             .unwrap(),
-        11
+        12
     );
     let qualification_totals = sqlx::query_as::<_, (String, i64, f64, f64)>(
         "SELECT q.season,CAST(q.qual_type AS BIGINT),CAST(p.points AS DOUBLE PRECISION),

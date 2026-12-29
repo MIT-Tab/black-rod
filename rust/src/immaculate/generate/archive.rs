@@ -67,9 +67,6 @@ fn layout_reason(items: &[ChooseItem<'_>]) -> Option<&'static str> {
             }
         }
     }
-    if items.iter().filter(|item| item.is_host).count() > MAX_HOSTS {
-        return Some("Too many host clues");
-    }
     if !items.iter().any(|item| item.key.starts_with("partner:")) {
         return Some("No named partner clue");
     }

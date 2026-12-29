@@ -389,7 +389,7 @@ pub(super) async fn exercise(pool: &AnyPool) {
             9
         );
     }
-    sqlx::query("UPDATE core_immaculategridduelgame SET archive_reason='Too many host clues'
+    sqlx::query("UPDATE core_immaculategridduelgame SET archive_reason='Multiple time clues'
         WHERE invite_code IN (SELECT invite_code FROM core_immaculategridduelseries WHERE host_id=$1)")
         .bind(host).execute(pool).await.unwrap();
     let leaders = "/immaculate-grid/leaderboard/";
@@ -408,7 +408,7 @@ pub(super) async fn exercise(pool: &AnyPool) {
         let (status, _, saved) = a.get(&app, link).await;
         assert_eq!(status, StatusCode::OK);
         assert!(saved.contains(&format!("?archived=1#duel-{mode}-personal")));
-        assert!(saved.contains("Archived · Too many host clues"));
+        assert!(saved.contains("Archived · Multiple time clues"));
         assert_eq!(observer.get(&app, link).await.0, StatusCode::NOT_FOUND);
     }
     let solo: i64 =

@@ -165,20 +165,24 @@ fn a_board_says_won_once() {
 }
 
 #[test]
-fn hosts_fill_at_most_half_a_board() {
+fn different_hosts_can_fill_every_slot_except_the_required_partner() {
     let keys = [
         "host:1:8",
         "host:2:4",
         "host:3:2",
         "speaker:4:10",
-        "SOTY:10",
+        "host:5:8",
         "partner:d1",
     ];
-    // A speaker award at a host's tournament counts as a host clue.
-    assert!(!fits(keys, |_| ()));
-    let mut three = keys;
-    three[3] = "speaker:Pro-Am:5";
-    assert!(fits(three, |_| ()));
+    let day = "2026-12-28".parse().unwrap();
+    for seed in [None, Some(1)] {
+        let make = || catalog(keys, 16, 16, [35., 30.]);
+        let board = build(day, make(), &[], seed).unwrap();
+        let entry = board.archive_entry().unwrap();
+        assert_eq!(entry.reason, None);
+        let layout = serde_json::from_str(&entry.clues.unwrap()).unwrap();
+        assert_eq!(current_reasons(&make(), &[layout]), [None]);
+    }
 }
 
 #[test]
@@ -676,10 +680,7 @@ fn archived_boards_share_topic_limits_and_use_available_evidence() {
     board.rows[2] = clue("host:2:1");
     board.columns[2] = clue("speaker:3:10");
     board.columns[0] = clue("host:4:8");
-    assert_eq!(
-        board.archive_entry().unwrap().reason,
-        Some("Too many host clues")
-    );
+    assert_eq!(board.archive_entry().unwrap().reason, None);
     board.columns[0] = clue("school:9");
     board.rows[2].label = "Won at School".into();
     board.columns[1] = clue(WON_LAST_PLACEMENT);
