@@ -417,7 +417,7 @@
                                     {% if type == 'speaker' %}
                                         <td></td>
                                         <td class="short-row">{{ award.get_type_of_place_display }} Speaker Award</td>
-                                        <td class="short-row">{{ award.place }}</td>
+                                        <td class="short-row">{{ award.display_place }}{% if award.tie_display %} (Tie){% endif %}</td>
                                         <td colspan="3" class="short-row"></td>
                                     {% endif %}
                                 </tr>

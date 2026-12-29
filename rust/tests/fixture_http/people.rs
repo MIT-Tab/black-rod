@@ -1979,3 +1979,59 @@ async fn team_directory_escapes_stored_names_and_keeps_single_and_two_person_ros
         assert_eq!(api["team"]["debaters"].as_array().unwrap().len(), count);
     }
 }
+
+#[tokio::test]
+async fn tied_speakers_keep_the_first_rank_on_both_pages_and_in_both_divisions() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    let campus = school(&pool, "Tie Fixture School").await;
+    let event = tournament(&pool, "Tie Fixture Open", campus).await;
+    let mut people = Vec::new();
+    for first in ["Alice", "Bob", "Caroline", "Devin", "Eva", "Frank", "Greta"] {
+        let name = format!("{first} Example");
+        people.push(profile(&pool, &name, campus, Some("2025")).await);
+    }
+    let places = [1, 7, 8, 9, 10, 11, 14];
+    let flags = [true, false, true, false, true, true, true];
+    for division in [0, 1] {
+        for (i, &person) in people.iter().enumerate() {
+            sqlx::query(
+                "INSERT INTO core_speakerresult (debater_id,tournament_id,type_of_place,place,tie,counts_for_points,hidden_from_profile)
+                 VALUES ($1,$2,$3,$4,$5,FALSE,FALSE)",
+            )
+            .bind(person)
+            .bind(event)
+            .bind(division)
+            .bind(places[i])
+            .bind(flags[i])
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+    }
+    let app = support::router(pool);
+    let data = directory_json(&app, &format!("/api/tournaments/{event}/detail/")).await;
+    let ranks = [1, 7, 7, 9, 9, 9, 14];
+    let tied = [false, true, true, true, true, true, false];
+    for division in ["novice", "varsity"] {
+        let results = &data["speaker_awards"][division];
+        for (i, &rank) in ranks.iter().enumerate() {
+            assert_eq!(results[i]["place"], places[i]);
+            assert_eq!(results[i]["tie"], flags[i]);
+            assert_eq!(results[i]["display_place"], rank);
+            assert_eq!(results[i]["tie_display"], tied[i]);
+        }
+    }
+    for (i, person) in people.iter().enumerate() {
+        let path = format!("/core/debaters/{person}?all=1");
+        let (status, _, body) = support::send(&app, "GET", &path, &[], "").await;
+        assert_eq!(status, StatusCode::OK);
+        let document = Html::parse_document(&body);
+        let award = Selector::parse(".recorded-rounds tbody tr td.short-row:nth-child(3)").unwrap();
+        let expected = format!("{}{}", ranks[i], if tied[i] { " (Tie)" } else { "" });
+        let labels: Vec<_> = document
+            .select(&award)
+            .map(|cell| cell.text().collect::<String>().trim().to_owned())
+            .collect();
+        assert_eq!(labels, [expected.clone(), expected]);
+    }
+}

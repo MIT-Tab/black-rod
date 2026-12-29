@@ -220,8 +220,7 @@ async fn a_partial_list_shows_the_places_on_record() {
     let campus = school(&pool, "Archive College").await;
     let event = tournament(&pool, "Archive Open", campus).await;
     mark(&pool, "core_tournament", event).await;
-    // Only some places survive. One novice team also placed in varsity, so it is
-    // listed there and the novice teams after it move up by one.
+    // Both divisions were published. There is no surviving second novice team.
     for (name, varsity, novice) in [
         ("Second", Some(2), None),
         ("Seventh", Some(7), Some(1)),
@@ -259,7 +258,13 @@ async fn a_partial_list_shows_the_places_on_record() {
         .collect();
     assert_eq!(
         labels,
-        ["2nd", "Quarter-Finalist", "2nd", "Quarter-Finalist"]
+        [
+            "2nd",
+            "Quarter-Finalist",
+            "1st",
+            "Semi-Finalist",
+            "Quarter-Finalist"
+        ]
     );
     assert!(body.contains("Recovered from old records."));
 
@@ -271,7 +276,99 @@ async fn a_partial_list_shows_the_places_on_record() {
             .collect::<Vec<_>>()
     };
     assert_eq!(places("varsity"), [2, 7]);
-    assert_eq!(places("novice"), [3, 6]);
+    assert_eq!(places("novice"), [1, 3, 6]);
+
+    // The same overlap in a standard scoring list keeps the normal convention.
+    sqlx::query("UPDATE core_tournament SET recovered=FALSE WHERE id=$1")
+        .bind(event)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let path = format!("/api/tournaments/{event}/detail/");
+    // Start with an empty response cache after each direct database edit.
+    let app = support::router(pool.clone());
+    let standard = api(&app, &path).await;
+    assert_eq!(
+        standard["team_awards"]["novice"].as_array().unwrap().len(),
+        2
+    );
+    assert_eq!(standard["team_awards"]["novice"][0]["place"], 3);
+    let ordinary = page(&app, &format!("/core/tournaments/{event}")).await;
+    assert!(!ordinary.contains(">1st</td>"));
+    assert_eq!(ordinary.matches(">2nd</td>").count(), 2);
+
+    // Adding a non-scoring varsity result to an existing tournament must
+    // never remove the novice winner, even when the same pair already exists.
+    sqlx::query(
+        "UPDATE core_teamresult SET counts_for_points=FALSE
+                 WHERE tournament_id=$1 AND type_of_place=1 AND place=7",
+    )
+    .bind(event)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = support::router(pool.clone());
+    let supplemented = api(&app, &path).await;
+    for division in ["varsity", "novice"] {
+        let ranks: Vec<_> = supplemented["team_awards"][division]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|award| award["place"].clone())
+            .collect();
+        assert_eq!(ranks, places(division));
+    }
+    let restored = page(&app, &format!("/core/tournaments/{event}")).await;
+    assert!(restored.contains(">1st</td>"));
+    assert_eq!(restored.matches(">2nd</td>").count(), 1);
+
+    // An unrelated varsity finisher does not change the novice list.
+    sqlx::query(
+        "UPDATE core_teamresult SET counts_for_points=(place<>2)
+         WHERE tournament_id=$1 AND type_of_place=1",
+    )
+    .bind(event)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = support::router(pool.clone());
+    let unrelated = api(&app, &path).await;
+    assert_eq!(
+        unrelated["team_awards"]["novice"],
+        standard["team_awards"]["novice"]
+    );
+
+    // Non-placing participation is not an award and cannot switch this behavior.
+    sqlx::query(
+        "UPDATE core_teamresult SET place=-1 WHERE tournament_id=$1 AND NOT counts_for_points",
+    )
+    .bind(event)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = support::router(pool.clone());
+    let participation = api(&app, &path).await;
+    assert_eq!(
+        participation["team_awards"]["novice"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+
+    // A lower non-scoring novice rank must stay in its original position.
+    sqlx::query(
+        "UPDATE core_teamresult SET counts_for_points=FALSE
+         WHERE tournament_id=$1 AND type_of_place=0 AND place=6",
+    )
+    .bind(event)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let app = support::router(pool);
+    let recorded = page(&app, &format!("/core/tournaments/{event}")).await;
+    assert!(recorded.contains(">1st</td>"));
+    assert!(!recorded.contains(">2nd</td>"));
 }
 
 #[tokio::test]
