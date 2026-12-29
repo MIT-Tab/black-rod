@@ -10,17 +10,29 @@
   font-weight: 700;
   font-display: swap;
 }
-/* Tab desk navigation shared by the league site, forum and standings. */
+
+@font-face {
+  font-family: "Roboto Slab";
+  src: url(roboto-slab.woff2) format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+
+/* Shared by the league site, Forum and Standings. */
+.apda-unified-nav *,
+#apda-mobile-drawer * {
+  -webkit-font-smoothing: auto;
+}
 .apda-unified-nav,
 #apda-mobile-drawer {
-  --apda-nav-font: "PT Sans", Arial, sans-serif;
-  --apda-nav-bg: #103466;
-  --apda-nav-link: #204282;
+  --apda-nav-font: "Roboto Slab", Georgia, serif;
+  --apda-nav-bg: #025fb0;
+  --apda-nav-link: #025fb0;
 }
 :is([data-darkmode="dark"], [data-theme="dark"])
   :is(.apda-unified-nav, #apda-mobile-drawer) {
-  --apda-nav-bg: #10315d;
-  --apda-nav-link: #b6d1fc;
+  --apda-nav-link: #96cbff;
   --apda-nav-surface: #151617;
   --apda-nav-surface-hover: #252629;
   --apda-nav-line: #48494c;
@@ -29,7 +41,7 @@
   height: 56px;
   box-shadow: none;
   gap: 2px;
-  padding-inline: max(calc(50% - 558px), 4%) !important;
+  padding-inline: max(calc(50% - 570px), 3%) !important;
 }
 /* White APDA wordmark from apdaweb.org/css/apda.png (July 2017). */
 .apda-unified-nav .apda-brand-home::before {
@@ -60,7 +72,7 @@
   background: none;
   text-decoration: underline !important;
   text-underline-offset: 5px;
-  text-decoration-thickness: 1px !important;
+  text-decoration-thickness: 2px !important;
 }
 .apda-unified-nav .apda-nav-item.is-current > .apda-nav-link,
 .apda-unified-nav .apda-nav-link:hover {
@@ -87,13 +99,18 @@
 }
 .apda-unified-nav .apda-desktop-search {
   flex-basis: 150px;
+  min-width: 135px;
   position: relative;
   gap: 0;
 }
 .apda-unified-nav .apda-desktop-search input {
   padding-right: 34px !important;
   border-radius: 1px !important;
-  font-size: 14px !important;
+  font-size: 13px !important;
+}
+.apda-unified-nav .apda-desktop-search input::placeholder {
+  color: white !important;
+  opacity: 1;
 }
 .apda-unified-nav .apda-desktop-search button {
   position: absolute;
@@ -127,11 +144,12 @@
 }
 
 .apda-unified-nav .apda-dropdown-menu {
-  border-radius: 4px;
+  border-radius: 0;
   padding: 5px;
 }
 .apda-unified-nav .apda-dropdown-menu a {
   font-size: 14px;
+  line-height: 1.38;
   border-radius: 2px;
 }
 .apda-unified-nav .apda-dropdown-menu a.is-nested {
@@ -166,8 +184,9 @@
   .apda-unified-nav .apda-nav-link,
   .apda-unified-nav .apda-hdr-btn {
     font-size: 14px;
-    padding-inline: 7px;
+    padding-inline: 6px;
   }
+  .apda-unified-nav .apda-desktop-search { flex-basis: 144px; }
 }
 @media (max-width: 1170px) {
   .apda-unified-nav .apda-brand-home::before {
@@ -185,22 +204,25 @@
   .apda-unified-nav .apda-brand-home {
     gap: 0;
   }
-  .apda-unified-nav .apda-nav-toggler {
-    min-width: 32px;
-    width: 32px;
+  .apda-unified-nav :is(.apda-nav-toggler, .apda-theme-btn, .apda-hdr-user) {
+    width: clamp(34px, 10vw, 42px);
+    min-width: clamp(34px, 10vw, 42px);
+    justify-content: center;
   }
+  .apda-unified-nav .apda-brand-home,
+  .apda-unified-nav .apda-hdr-user,
   .apda-unified-nav .apda-nav-toggler,
   .apda-unified-nav .apda-theme-btn,
   .apda-unified-nav .apda-hdr-btn,
   .apda-unified-nav .apda-pillar-link {
-    min-height: 42px;
+    min-height: 44px;
   }
 }
 @media (max-width: 560px) {
   .apda-unified-nav .apda-pillar-link,
   .apda-unified-nav .apda-hdr-btn {
-    padding-inline: 4px;
-    font-size: 13px;
+    padding-inline: clamp(3px, calc(4vw - 10px), 7px);
+    font-size: clamp(12.5px, 3.75vw, 14.5px);
   }
   .apda-unified-nav .apda-nav-left {
     gap: 1px;
@@ -236,6 +258,7 @@
     width: 9px;
     height: 9px;
   }
+  .apda-unified-nav .apda-desktop-search { flex-basis: 135px; }
   .apda-unified-nav .apda-desktop-search input {
     padding-left: 7px !important;
   }
@@ -243,7 +266,7 @@
 @media (min-width: 1200px) {
   .apda-unified-nav .apda-pillar-link,
   .apda-unified-nav .apda-nav-link {
-    font-size: 16px;
+    font-size: 15px;
     padding-inline: 8px;
   }
 }
@@ -263,21 +286,18 @@
     min-width: max-content;
   }
 }
-@media (max-width: 375px) {
-  .apda-unified-nav .apda-pillar-link,
-  .apda-unified-nav .apda-hdr-btn {
-    padding-inline: 3px;
-    font-size: 12.5px;
-  }
+@media (max-width: 390px) {
   .apda-unified-nav .apda-pillar-bar {
     gap: 1px;
     margin: 0;
   }
 }
 @media (max-width: 350px) {
-  .apda-unified-nav .apda-pillar-link,
-  .apda-unified-nav .apda-hdr-btn {
-    font-size: 12px;
+  .apda-unified-nav { padding-inline: 3px !important; }
+  .apda-unified-nav .apda-nav-crest {
+    width: 20px !important;
+    min-width: 20px !important;
+    height: 20px !important;
   }
 }
 
