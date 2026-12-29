@@ -604,7 +604,7 @@ async fn saved_daily_preview_defers_answer_maps_until_a_square_has_a_score() {
 
     let state = AppState::new(pool.clone(), 2026);
     for _ in 0..2 {
-        let (preview, guesses) = stored_daily_view(&pool, day, 1).await.unwrap().unwrap();
+        let (preview, guesses, _) = stored_daily_view(&pool, day, 1).await.unwrap().unwrap();
         assert_eq!(preview.id, id as u128);
         assert_eq!(preview.rows[0].label, "Row clue 0");
         assert!(preview.answers.iter().all(HashMap::is_empty));
@@ -622,7 +622,7 @@ async fn saved_daily_preview_defers_answer_maps_until_a_square_has_a_score() {
         .execute(&pool)
         .await
         .unwrap();
-    let (preview, guesses) = stored_daily_view(&pool, day, 1).await.unwrap().unwrap();
+    let (preview, guesses, _) = stored_daily_view(&pool, day, 1).await.unwrap().unwrap();
     assert!(preview.answers.iter().all(HashMap::is_empty));
     assert_eq!(guesses.len(), 1);
     let correct = json!([misses[0],{"cell":0,"person":"d1","name":"Correct answer","score":24}]);
@@ -754,7 +754,7 @@ async fn daily_preview_and_leaderboards_rank_only_the_eligible_games() {
         json!({"score":895,"day":"2026-11-04"})
     );
     assert!(daily["previous_best"].is_null());
-    let ranks = rankings(&pool, day, 1, true).await.unwrap();
+    let ranks = rankings(&pool, day, 1, RankingView::Current).await.unwrap();
     assert_eq!(ranks.days, ["2026-11-16", "2026-11-17", "2026-11-18"]);
     assert_eq!(scores(&ranks.today), [53, 52, 51, 50, -20]);
     let viewer = ranks.today.last().unwrap();
@@ -790,13 +790,51 @@ async fn daily_preview_and_leaderboards_rank_only_the_eligible_games() {
         outside["personal_best"],
         json!({"score":45,"day":"2026-10-14"})
     );
-    let full = rankings(&pool, day, 2, true).await.unwrap();
+    let full = rankings(&pool, day, 2, RankingView::Current).await.unwrap();
     assert_eq!(scores(&full.personal), [45, 45]);
     assert_eq!(full.personal[0]["day"], outside["personal_best"]["day"]);
     assert_eq!(full.personal[1]["day"], "2026-11-15");
     assert!(full.personal.iter().all(|row| row["rank"] == 1));
     assert!(full.all_time.iter().all(|row| row["is_viewer"] == false));
     assert!(daily_data(&state, day, 3).await.unwrap().unwrap()["personal_best"].is_null());
+
+    // Move the previous best, Monday’s points and Tuesday's miss. Include a
+    // future and a replaced board to verify neither scoreboard revives them.
+    sqlx::query(
+        "UPDATE core_immaculategridboard SET archive_reason='Multiple time clues'
+                 WHERE date='2026-11-04' OR id IN ($1,$2,$3,$4)",
+    )
+    .bind(monday)
+    .bind(tuesday)
+    .bind(archived_today)
+    .bind(tomorrow)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let main = rankings(&pool, day, 1, RankingView::Current).await.unwrap();
+    let old = rankings(&pool, day, 1, RankingView::Archived)
+        .await
+        .unwrap();
+    let remaining: Vec<_> = (1..=10).map(|i| 900 - 9 * i).collect();
+    assert_eq!(scores(&main.all_time), remaining);
+    assert_eq!(scores(&main.personal), remaining);
+    assert_eq!(scores(&old.personal), [895]);
+    assert_eq!(scores(&old.all_time), [895]);
+    assert_eq!(old.personal[0]["archive_reason"], "Multiple time clues");
+    assert!(old.today.is_empty());
+    assert_eq!(scores(&old.week), [70, -5]);
+    assert_eq!(scores(&main.week), [53, 52, 51, 50, -20]);
+    assert_eq!(old.career_total[0]["games"], 2);
+    assert_eq!(old.career_total[0]["score"], 965);
+    assert_eq!(old.career_average[0]["score"], 482.5);
+    assert_eq!(main.career_total[0]["games"], 12);
+    assert_eq!(
+        main.career_total[0]["score"],
+        remaining.iter().sum::<i64>() + 500 - 20
+    );
+    let preview = daily_data(&state, day, 1).await.unwrap().unwrap();
+    assert_eq!(preview["personal_best"]["score"], 891);
+    assert_eq!(preview["week_leaders"][0]["score"], 53);
 }
 
 #[tokio::test]
@@ -810,8 +848,8 @@ async fn career_scores_span_daily_history_and_exclude_incognito_and_replacements
     for sql in [
         "CREATE TABLE core_user (id BIGINT, username TEXT, first_name TEXT, last_name TEXT, grid_incognito_key TEXT)",
         "INSERT INTO core_user VALUES (1, 'One', '', '', NULL), (2, 'Two', '', '', NULL), (3, 'Hidden', '', '', 'secret')",
-        "CREATE TABLE core_immaculategridboard (id BIGINT, date TEXT, replaced_at TEXT)",
-        "INSERT INTO core_immaculategridboard VALUES (1, '2026-10-01', NULL), (2, '2026-11-18', NULL), (3, '2026-11-19', NULL), (4, '2026-11-17', 'replaced')",
+        "CREATE TABLE core_immaculategridboard (id BIGINT, date TEXT, replaced_at TEXT, archive_reason TEXT)",
+        "INSERT INTO core_immaculategridboard (id,date,replaced_at) VALUES (1, '2026-10-01', NULL), (2, '2026-11-18', NULL), (3, '2026-11-19', NULL), (4, '2026-11-17', 'replaced')",
         "CREATE TABLE core_immaculategridplay (board_id BIGINT, user_id BIGINT, guesses TEXT, score BIGINT, finished BOOLEAN)",
     ] {
         sqlx::query(sql).execute(&pool).await.unwrap();
@@ -834,9 +872,14 @@ async fn career_scores_span_daily_history_and_exclude_incognito_and_replacements
             .await
             .unwrap();
     }
-    let scores = rankings(&pool, "2026-11-18".parse().unwrap(), 1, true)
-        .await
-        .unwrap();
+    let scores = rankings(
+        &pool,
+        "2026-11-18".parse().unwrap(),
+        1,
+        RankingView::Current,
+    )
+    .await
+    .unwrap();
     assert_eq!(scores.career_total.len(), 2);
     assert_eq!(scores.career_total[0]["score"], 151);
     assert_eq!(scores.career_total[0]["games"], 2);
@@ -869,4 +912,110 @@ fn leaderboard_ties_follow_unicode_case_folding() {
     assert_eq!(rows[0]["id"], 1);
     assert_eq!(rows[1]["id"], 2);
     assert_eq!(rows[0]["rank"], rows[1]["rank"]);
+}
+
+#[tokio::test]
+async fn upgrading_saved_layouts_keeps_scores_and_rechecks_the_same_grid_as_results_change() {
+    let (_fixture, pool) = archived_grid_database().await;
+    let state = AppState::new(pool.clone(), 2026);
+    let day = "2026-04-25".parse().unwrap();
+    let mut daily = generate_daily(&state, day).await.unwrap().unwrap();
+    assert!(daily.archive_entry().unwrap().reason.is_none());
+    let keys = daily.archive_entry().unwrap().clues.unwrap();
+    let user: i64 = sqlx::query_scalar(
+        "INSERT INTO core_user (username,password,email,first_name,last_name,date_joined,
+          is_active,is_staff,is_superuser,can_view_private_videos)
+         VALUES ('archive-owner','','','','',CURRENT_TIMESTAMP,TRUE,FALSE,FALSE,FALSE)
+         RETURNING CAST(id AS BIGINT)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let guesses: Vec<_> = (0..9)
+        .map(|i| json!({"cell":i,"name":"Pick","person":format!("d{i}"),"score":33}))
+        .collect();
+    let guesses = json!(guesses).to_string();
+    let board = serde_json::to_string(&daily).unwrap();
+    sqlx::query("INSERT INTO core_immaculategridplay(board_id,user_id,guesses) VALUES($1,$2,$3)")
+        .bind(daily.id as i64)
+        .bind(user)
+        .bind(&guesses)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core_immaculategridinfiniteplay(share_key,user_id,board,guesses,completed_at) VALUES('saved',$1,$2,$3,CURRENT_TIMESTAMP)")
+        .bind(user).bind(&board).bind(&guesses).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_immaculategridduelseries(invite_code,host_id,mode,created_ms) VALUES('pair',$1,'race',0)")
+        .bind(user).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO core_immaculategridduelgame(invite_code,round_number,board,starts_ms) VALUES('pair',1,$1,0)")
+        .bind(&board).execute(&pool).await.unwrap();
+    daily.rows[0].key = "won_final".into();
+    sqlx::query("INSERT INTO core_immaculategridduelgame(invite_code,round_number,board,starts_ms) VALUES('pair',2,$1,0)")
+        .bind(serde_json::to_string(&daily).unwrap()).execute(&pool).await.unwrap();
+
+    // Simulate the upgrade from the previous release with games in all modes.
+    sqlx::raw_sql(
+        "DROP INDEX grid_archived_best;
+        DROP INDEX grid_archived_personal;
+        ALTER TABLE core_immaculategridinfiniteplay DROP COLUMN archive_reason;
+        ALTER TABLE core_immaculategridinfiniteplay DROP COLUMN archive_clues;
+        ALTER TABLE core_immaculategridboard DROP COLUMN archive_reason;
+        ALTER TABLE core_immaculategridboard DROP COLUMN archive_clues;
+        ALTER TABLE core_immaculategridduelgame DROP COLUMN archive_reason;
+        ALTER TABLE core_immaculategridduelgame DROP COLUMN archive_clues;
+        DELETE FROM black_rod_schema_migrations WHERE version=11;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    crate::migrations::migrate(&pool).await.unwrap();
+    let active = async || {
+        sqlx::query_scalar::<_, i64>(
+            "SELECT COUNT(*) FROM (
+         SELECT archive_clues,archive_reason FROM core_immaculategridboard UNION ALL
+         SELECT archive_clues,archive_reason FROM core_immaculategridinfiniteplay UNION ALL
+         SELECT archive_clues,archive_reason FROM core_immaculategridduelgame
+         ) b WHERE archive_clues=$1 AND archive_reason IS NULL",
+        )
+        .bind(&keys)
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    archive::refresh(&state, day).await.unwrap();
+    assert_eq!(active().await, 3);
+    // Without any more results, the original six clues age out. The published
+    // board, its owner and the original answer scores all remain unchanged.
+    archive::refresh(&state, "2032-09-01".parse().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(active().await, 0);
+    let old = rankings(&pool, day, user, RankingView::Archived)
+        .await
+        .unwrap();
+    assert_eq!(old.personal[0]["score"], 297);
+    assert_eq!(old.career_total[0]["score"], 297);
+    assert_eq!(
+        practice::rankings(&pool, user, true).await.unwrap().leaders[0]["score"],
+        297
+    );
+    archive::refresh(&state, day).await.unwrap();
+    assert_eq!(active().await, 3);
+    assert_eq!(
+        practice::rankings(&pool, user, false)
+            .await
+            .unwrap()
+            .personal[0]["score"],
+        297
+    );
+    let saved = sqlx::query_as::<_, (String, String)>(
+        "SELECT board,guesses FROM core_immaculategridinfiniteplay WHERE share_key='saved'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(saved, (board, guesses));
+    let retired = sqlx::query_scalar::<_, String>("SELECT archive_reason FROM core_immaculategridduelgame WHERE invite_code='pair' AND round_number=2")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(retired, "Retired final tournament clue");
 }

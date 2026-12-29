@@ -19,7 +19,9 @@
               {% endif %}
           {% endif %}>
         {% if personal %}
-            <a href="{% url 'core:immaculate_grid_leaderboard' %}#{% if section %}{{ section }}{% else %}leaders-personal{% endif %}">Back to your top 10</a>
+            <a href="{% url 'core:immaculate_grid_leaderboard' %}{% if archive_reason %}?archived=1{% endif %}#{% if section %}{{ section }}{% else %}leaders-personal{% endif %}">Back to your {% if archive_reason %}archived {% endif %}top 10</a>
+        {% elif archive_reason %}
+            <a href="{% url 'core:immaculate_grid_leaderboard' %}?archived=1#{% if infinite %}leaders-infinite{% elif request_day %}leaders-week{% else %}leaders-today{% endif %}">Back to archived scores</a>
         {% else %}
             <a href="{% url 'core:immaculate_grid_leaderboard' %}{% if infinite %}#leaders-infinite{% endif %}">Back to leaderboard</a>
         {% endif %}
@@ -32,6 +34,7 @@
         {% if unavailable %}
             <p>This completed grid isn’t available for your account.</p>
         {% else %}
+            {% if archive_reason %}<p class="mb-1">Archived · {{ archive_reason }}</p>{% endif %}
             {% if saved_round %}<p class="mb-1">{{ saved_round.label }} · {{ saved_round.elapsed }} elapsed</p>{% endif %}
             <p class="mb-1">{{ solved }}/9 solved {% if given_up %}· {{ given_up }} given up {% endif %}· {{ attempts }} guesses · {{ score }} total points</p>
             <p class="text-muted">

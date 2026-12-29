@@ -18,13 +18,14 @@
                         <a href="{% url 'core:immaculate_grid_infinite_result' entry.share_key %}">{{ entry.name }}</a>
                         {% if entry.is_viewer %}<span class="font-weight-normal">(you)</span>{% endif %}
                         <time class="d-sm-none" datetime="{{ entry.day|date:'Y-m-d' }}"><span class="sr-only">Completed </span>{{ entry.day|date:"M j, Y" }}</time>
+                        {% if entry.archive_reason %}<span class="archive-reason">{{ entry.archive_reason }}</span>{% endif %}
                     </th>
                     <td class="text-right font-weight-bold">{{ entry.score }}</td>
                     <td class="ranking-date"><time datetime="{{ entry.day|date:'Y-m-d' }}">{{ entry.day|date:"M j, Y" }}</time></td>
                     <td class="text-right">{{ entry.attempts }}</td>
                 </tr>
             {% empty %}
-                <tr><td colspan="5">No completed infinite grids yet.</td></tr>
+                <tr><td colspan="5">{% if archived %}No archived Infinite scores.{% else %}No completed infinite grids yet.{% endif %}</td></tr>
             {% endfor %}
         </tbody>
     </table>

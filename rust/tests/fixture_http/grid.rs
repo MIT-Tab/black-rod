@@ -857,6 +857,35 @@ async fn exercise_infinite_history(pool: &AnyPool) {
     assert_eq!(status, StatusCode::OK);
     assert!(!page.contains("Owner miss") && !page.contains("data-review-cell"));
     assert!(page.contains("#leaders-infinite"));
+
+    // An entire top ten can move to Archived. Both score cutoffs must be
+    // selected after filtering, even when all ten scores are tied.
+    sqlx::query("UPDATE core_immaculategridinfiniteplay SET archive_reason='Too many host clues' WHERE user_id=$1 OR id=$2")
+        .bind(other).bind(first).execute(pool).await.unwrap();
+    let archive = format!("{leaders}?archived=1");
+    let main = player.get(&app, leaders).await.2;
+    let (status, _, old) = player.get(&app, &archive).await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(main.contains("Archived scores") && old.contains("Current scores"));
+    assert!(!main.contains(&url(first)) && main.contains(&url(second)));
+    assert!(old.contains(&url(first)) && !old.contains(&url(second)));
+    assert!(!old.contains(&url(unfinished)));
+    assert!(old.contains("Too many host clues") && !main.contains("Too many host clues"));
+    let public = Selector::parse("#leaders-infinite ~ tbody th a").unwrap();
+    for (html, expected) in [(&main, 122), (&old, 100)] {
+        let document = Html::parse_document(html);
+        let mut links = document.select(&public);
+        let first_link = links.next().unwrap().attr("href").unwrap();
+        assert_eq!(first_link, format!("{infinite}results/{expected:032x}/"));
+        assert_eq!(links.count(), 9);
+    }
+    let (_, _, detail) = player.get(&app, &url(first)).await;
+    assert!(detail.contains("?archived=1#leaders-infinite-personal"));
+    assert!(detail.contains("Owner miss") && detail.contains("481 total points"));
+    assert_eq!(rival.get(&app, &url(first)).await.0, StatusCode::NOT_FOUND);
+    let (_, _, public_board) = support::send(&app, "GET", &shared, &[], "").await;
+    assert!(public_board.contains("?archived=1#leaders-infinite"));
+    assert!(!public_board.contains("Owner miss") && !public_board.contains("data-review-cell"));
 }
 
 pub(super) async fn finished_daily_board(pool: &AnyPool, owner: i64, day: NaiveDate) -> i64 {

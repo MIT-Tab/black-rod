@@ -33,13 +33,16 @@
                     {% for entry in table.entries %}
                         <tr {% if entry.is_viewer %}class="table-primary"{% endif %}>
                             <td>{{ entry.rank }}</td>
-                            <th scope="row" class="immaculate-ranking-player">{{ entry.name }}{% if entry.is_viewer %} (you){% endif %}</th>
+                            <th scope="row" class="immaculate-ranking-player">
+                                {{ entry.name }}{% if entry.is_viewer %} (you){% endif %}
+                                {% if entry.archive_reason %}<span class="archive-reason">{{ entry.archive_reason }}</span>{% endif %}
+                            </th>
                             {% if table.mode == "race" %}<td class="font-weight-bold">{{ entry.elapsed }}</td>{% endif %}
                             <td class="font-weight-bold">{{ entry.score }}</td>
                             {% if table.mode != "race" %}<td>{{ entry.solved }}/9</td><td>{{ entry.settings }}</td>{% endif %}
                         </tr>
                     {% empty %}
-                        <tr><td colspan="{% if table.mode == 'race' %}4{% else %}5{% endif %}">No qualifying rounds yet.</td></tr>
+                        <tr><td colspan="{% if table.mode == 'race' %}4{% else %}5{% endif %}">{% if archived %}No archived rounds.{% else %}No qualifying rounds yet.{% endif %}</td></tr>
                     {% endfor %}
                 </tbody>
             </table>

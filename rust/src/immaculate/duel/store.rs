@@ -125,6 +125,7 @@ pub(super) async fn start(
     board: &Board,
 ) -> Result<bool, ApiError> {
     let encoded = serde_json::to_string(board)?;
+    let archive = board.archive_entry()?;
     let mut tx = pool.begin().await?;
     // Conditional on both the round and the other player's outstanding consent.
     // A cancelled request or duplicate accept cannot launch another round.
@@ -155,13 +156,16 @@ pub(super) async fn start(
     };
     sqlx::query(AssertSqlSafe(format!(
         "INSERT INTO core_immaculategridduelgame
-        (invite_code,round_number,board,starts_ms,ends_ms) VALUES ($1,$2,{board_expr},$4,$5)"
+        (invite_code,round_number,board,starts_ms,ends_ms,archive_clues,archive_reason)
+        VALUES ($1,$2,{board_expr},$4,$5,$6,$7)"
     )))
     .bind(&room.code)
     .bind(round)
     .bind(encoded)
     .bind(start)
     .bind(end)
+    .bind(archive.clues)
+    .bind(archive.reason)
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -335,7 +339,7 @@ pub(super) async fn history(
     now: i64,
 ) -> Result<Value, ApiError> {
     let rows = sqlx::query(
-        "SELECT g.round_number, a.score, b.score, a.solved, b.solved
+        "SELECT g.round_number, a.score, b.score, a.solved, b.solved, g.archive_reason
         FROM core_immaculategridduelgame g
         JOIN core_immaculategridduelplay a USING(invite_code,round_number)
         JOIN core_immaculategridduelplay b USING(invite_code,round_number)
@@ -368,7 +372,8 @@ pub(super) async fn history(
             }
             std::cmp::Ordering::Equal => "Draw",
         };
-        results.push(json!({"round":round,"mine":mine,"theirs":theirs,"outcome":outcome}));
+        let reason: Option<&str> = row.try_get("archive_reason")?;
+        results.push(json!({"round":round,"mine":mine,"theirs":theirs,"outcome":outcome,"archive_reason":reason}));
     }
     Ok(json!({"wins":wins,"losses":losses,"draws":results.len()-wins-losses,"results":results}))
 }

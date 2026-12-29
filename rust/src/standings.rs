@@ -38,6 +38,7 @@ pub(crate) async fn invalidate_native(state: &AppState) {
     state.standings_json.invalidate_all();
     state.replay.invalidate_all();
     state.snapshots.invalidate_all();
+    state.grid_archive.invalidate().await;
     if let Some(cache) = &state.memcached {
         let _ = cache.advance_generation(GENERATION).await;
     }

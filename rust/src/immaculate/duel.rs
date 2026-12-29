@@ -297,6 +297,9 @@ async fn handle(
     }
 
     let (template, mut data) = if let Some(room) = current {
+        if room.phase(now_ms()) == "finished" {
+            super::archive::refresh(state, game_day()).await?;
+        }
         let mut data = room_data(&state.pool, &room, id).await?;
         data["invite_url"] = json!(format!("{origin}{LOBBY}{}/", room.code));
         ("immaculate_grid/duel_room.html", data)
@@ -452,6 +455,7 @@ async fn room_data(pool: &AnyPool, room: &Room, user: i64) -> Result<Value, ApiE
     data["opponent_squares"] = scoring::duel_squares(&other_guesses, reveal.then_some(&board));
     if finished {
         data["outcome"] = data["history"]["results"][0]["outcome"].clone();
+        data["archive_reason"] = data["history"]["results"][0]["archive_reason"].clone();
     }
     Ok(data)
 }
@@ -496,7 +500,7 @@ pub(super) async fn saved(
     round: i64,
 ) -> Result<Option<super::history::Saved>, ApiError> {
     let Some(row) = sqlx::query(
-        "SELECT p.score,g.ends_ms,COALESCE(p.locked_ms,g.ends_ms)-g.starts_ms AS elapsed,
+        "SELECT p.score,g.ends_ms,g.archive_reason,COALESCE(p.locked_ms,g.ends_ms)-g.starts_ms AS elapsed,
         s.mode,s.time_limit_seconds,s.penalty_points,s.penalty_interval_seconds,
         o.user_id AS opponent_id, CAST(o.guesses AS TEXT) AS opponent_guesses,
         u.username,u.first_name,u.last_name,u.grid_incognito_key
@@ -525,6 +529,7 @@ pub(super) async fn saved(
         finished_at: finish_time(&row)?,
         query: saved_query(code, round),
         section: format!("duel-{mode}-personal"),
+        archive_reason: row.try_get("archive_reason")?,
         duel: Some(
             json!({"label":rules.label(),"number":round,"score":row.try_get::<i64,_>("score")?,
             "elapsed":duration(elapsed),"time_penalty":rules.penalty(elapsed),
@@ -539,23 +544,25 @@ async fn top_rounds(
     mode: &str,
     now: i64,
     personal: bool,
+    archived: bool,
 ) -> Result<Vec<Value>, ApiError> {
     let rows = sqlx::query(
         "SELECT p.user_id,p.score,p.solved,COALESCE(p.locked_ms,g.ends_ms)-g.starts_ms AS elapsed,
-        s.mode,s.time_limit_seconds,s.penalty_points,s.penalty_interval_seconds,
+        s.mode,s.time_limit_seconds,s.penalty_points,s.penalty_interval_seconds,g.archive_reason,
         u.username,u.first_name,u.last_name,u.grid_incognito_key,g.ends_ms,g.round_number,g.invite_code,
         CASE WHEN p.user_id=$3 THEN CAST(p.guesses AS TEXT) END AS guesses
         FROM core_immaculategridduelplay p JOIN core_immaculategridduelgame g USING(invite_code,round_number)
         JOIN core_immaculategridduelseries s ON s.invite_code=g.invite_code
         JOIN core_user u ON u.id=p.user_id
         WHERE s.mode=$1 AND g.ends_ms<=$2 AND p.moves>0 AND (s.mode<>'race' OR p.solved=9)
-            AND (p.user_id=$3 OR $3 IS NULL)
+            AND (p.user_id=$3 OR $3 IS NULL) AND (g.archive_reason IS NOT NULL)=$4
         ORDER BY CASE WHEN s.mode='race' THEN COALESCE(p.locked_ms,g.ends_ms)-g.starts_ms ELSE -p.score END,
         g.ends_ms,p.user_id,g.invite_code,g.round_number LIMIT 10",
     )
     .bind(mode)
     .bind(now)
     .bind(personal.then_some(viewer))
+    .bind(archived)
     .fetch_all(pool)
     .await?;
     let mut entries = Vec::new();
@@ -573,6 +580,7 @@ async fn top_rounds(
         let rules = Rules::from_row(&row)?;
         let mut entry = json!({"rank":rank,"score":score,"elapsed":duration(elapsed),
             "solved":row.try_get::<i64,_>("solved")?, "settings":rules.settings()});
+        entry["archive_reason"] = json!(row.try_get::<Option<&str>, _>("archive_reason")?);
         if personal {
             let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
             super::history::completion(&mut entry, finish_time(&row)?);
@@ -591,7 +599,11 @@ async fn top_rounds(
     Ok(entries)
 }
 
-pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Vec<Value>, ApiError> {
+pub(super) async fn rankings(
+    pool: &AnyPool,
+    viewer: i64,
+    archived: bool,
+) -> Result<Vec<Value>, ApiError> {
     let mut tables = Vec::new();
     let now = now_ms();
     for (mode, label) in [
@@ -599,8 +611,8 @@ pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Vec<Value>, 
         ("points", "Most points"),
         ("penalty", "Time penalty"),
     ] {
-        let entries = top_rounds(pool, viewer, mode, now, false).await?;
-        let personal = top_rounds(pool, viewer, mode, now, true).await?;
+        let entries = top_rounds(pool, viewer, mode, now, false, archived).await?;
+        let personal = top_rounds(pool, viewer, mode, now, true, archived).await?;
         tables.push(json!({"label":label,"mode":mode,"entries":entries,
             "personal":personal, "section":format!("duel-{mode}-personal")}));
     }

@@ -220,6 +220,45 @@ pub(super) struct Category {
 }
 
 impl Category {
+    // The key is saved with the board. Keep the same topic for a new clue and
+    // for a saved one even after the people who match it have changed.
+    pub(super) fn new(display: Clue) -> Self {
+        let key = display.key.as_str();
+        let (kind, tail) = key.split_once(':').unwrap_or((key, ""));
+        let topic = match kind {
+            "host" | "event" => key
+                .rsplit_once(':')
+                .map_or(key, |(topic, _)| topic)
+                .to_owned(),
+            "speaker" => {
+                let host = tail.split(':').next().unwrap_or_default();
+                if host.parse::<i64>().is_ok() {
+                    format!("host:{host}")
+                } else {
+                    format!("event:{host}")
+                }
+            }
+            "affiliated" => format!("latest:{tail}"),
+            "partner_schools" => "partnered_schools".into(),
+            "qualified_consecutive" => "qualified".into(),
+            "soty_climb" => "SOTY".into(),
+            RECENT_TOP_SPEAKER => "top_speaker".into(),
+            "first" | "latest" | "school" | "partner" | "partner_school" | "qual_points" => {
+                key.into()
+            }
+            _ => kind.into(),
+        };
+        Self {
+            topic,
+            display,
+            people: HashSet::new(),
+            occurrences: HashMap::new(),
+            weighted_matches: HashMap::new(),
+            minimum_matches: 1,
+            latest_host_result: None,
+        }
+    }
+
     pub(super) fn kind(&self) -> (&str, &str) {
         let (category, variant) = self
             .display
@@ -242,26 +281,18 @@ impl Category {
 impl Catalog {
     fn add(
         &mut self,
-        clue: Clue,
-        topic: Option<&str>,
+        key: &str,
+        make_clue: impl FnOnce() -> Clue,
         person: &str,
         occurrences: impl IntoIterator<Item = i64>,
         date: Option<NaiveDate>,
     ) {
-        let category = if let Some(category) = self.clues.get_mut(&clue.key) {
+        let category = if let Some(category) = self.clues.get_mut(key) {
             category
         } else {
-            let key = clue.key.clone();
-            let topic = topic.map_or_else(|| key.clone(), str::to_owned);
-            self.clues.entry(key).or_insert_with(|| Category {
-                display: clue,
-                topic,
-                people: HashSet::new(),
-                occurrences: HashMap::new(),
-                weighted_matches: HashMap::new(),
-                minimum_matches: 1,
-                latest_host_result: None,
-            })
+            self.clues
+                .entry(key.to_owned())
+                .or_insert_with(|| Category::new(make_clue()))
         };
         if !category.people.contains(person) {
             category.people.insert(person.to_owned());
@@ -286,49 +317,21 @@ impl Catalog {
         &mut self,
         key: &str,
         make_label: impl FnOnce() -> String,
-        topic: Option<&str>,
         person: &str,
         occurrences: impl IntoIterator<Item = i64>,
         date: Option<NaiveDate>,
     ) {
-        let category = if let Some(category) = self.clues.get_mut(key) {
-            category
-        } else {
-            let owned_key = key.to_owned();
-            let owned_topic = topic.map_or_else(|| owned_key.clone(), str::to_owned);
-            self.clues
-                .entry(owned_key.clone())
-                .or_insert_with(|| Category {
-                    display: Clue {
-                        key: owned_key,
-                        label: make_label(),
-                        subject: None,
-                    },
-                    topic: owned_topic,
-                    people: HashSet::new(),
-                    occurrences: HashMap::new(),
-                    weighted_matches: HashMap::new(),
-                    minimum_matches: 1,
-                    latest_host_result: None,
-                })
-        };
-        if !category.people.contains(person) {
-            category.people.insert(person.to_owned());
-        }
-        let mut iter = occurrences.into_iter();
-        if let Some(first) = iter.next() {
-            if let Some(existing) = category.occurrences.get_mut(person) {
-                existing.insert(first);
-                for value in iter {
-                    existing.insert(value);
-                }
-            } else {
-                category
-                    .occurrences
-                    .insert(person.to_owned(), Occurrences::from_iter(first, iter));
-            }
-        }
-        category.latest_host_result = category.latest_host_result.max(date);
+        self.add(
+            key,
+            || Clue {
+                key: key.to_owned(),
+                label: make_label(),
+                subject: None,
+            },
+            person,
+            occurrences,
+            date,
+        );
     }
 
     fn set_minimum(&mut self, key: &str, minimum: usize) {
@@ -342,21 +345,10 @@ impl Catalog {
         &mut self,
         key: String,
         label: String,
-        topic: Option<&str>,
         person: &str,
         occurrences: impl IntoIterator<Item = i64>,
     ) {
-        self.add(
-            Clue {
-                key,
-                label,
-                subject: None,
-            },
-            topic,
-            person,
-            occurrences,
-            None,
-        );
+        self.add_lazy(&key, || label, person, occurrences, None);
     }
 
     fn measure(&mut self, topic: &str, person: &str, value: i64) {
@@ -714,7 +706,6 @@ fn placements(catalog: &mut Catalog, hosts: &[(i64, &str)], person: &str, event:
                         format!("{phrase} at a tournament hosted by {school}")
                     }
                 },
-                Some(topic),
                 person,
                 [event.id],
                 Some(event.day),
@@ -731,7 +722,6 @@ fn placements(catalog: &mut Catalog, hosts: &[(i64, &str)], person: &str, event:
                         format!("{phrase} at {tournament}")
                     }
                 },
-                Some(topic),
                 person,
                 [event.id],
                 None,
@@ -803,7 +793,6 @@ async fn team_results(
                         catalog.add_lazy(
                             &key,
                             || format!("Partnered with a debater from {school_name}"),
-                            None,
                             person,
                             [event.id],
                             None,
@@ -875,7 +864,6 @@ async fn team_results(
                     catalog.add_lazy(
                         TOURNAMENT_WIN,
                         || "Won a tournament in the last three years".to_owned(),
-                        None,
                         &person,
                         [event.id],
                         None,
@@ -887,7 +875,6 @@ async fn team_results(
                 catalog.add_lazy(
                     "hybrid",
                     || "Placed on a hybrid team".to_owned(),
-                    None,
                     &person,
                     [event.id],
                     None,
@@ -963,7 +950,6 @@ async fn speaker_results(
                 catalog.add_lazy(
                     RECENT_TOP_SPEAKER,
                     || "Won top speaker at a tournament in the last three years".to_owned(),
-                    Some("top_speaker"),
                     &person,
                     [event.id],
                     None,
@@ -980,7 +966,6 @@ async fn speaker_results(
                             "Earned a top-5 novice speaker award since the start of {cutoff_label}"
                         )
                     },
-                    Some(NOVICE_SPEAKER),
                     &person,
                     [event.id],
                     None,
@@ -995,7 +980,6 @@ async fn speaker_results(
                 catalog.add_lazy(
                     TOP_SPEAKER_TEAM_FINALS,
                     || "Reached finals at a tournament where they were a top-10 speaker".to_owned(),
-                    Some(TOP_SPEAKER_TEAM_ROUND),
                     &person,
                     [event.id],
                     None,
@@ -1010,7 +994,6 @@ async fn speaker_results(
                             || format!(
                                 "Reached the {round} at a tournament where they were a top-10 speaker since {cutoff_label}"
                             ),
-                            Some(TOP_SPEAKER_TEAM_ROUND),
                             &person,
                             [event.id],
                             None,
@@ -1042,7 +1025,6 @@ async fn speaker_results(
                 catalog.add_lazy(
                     &format!("speaker:{name}:{cutoff}"),
                     || format!("Top-{cutoff} speaker at {label}"),
-                    Some(&format!("event:{name}")),
                     &person,
                     [event.id],
                     None,
@@ -1063,7 +1045,6 @@ async fn speaker_results(
             catalog.add_lazy(
                 "top_speaker",
                 || "Won at least one varsity top speak".to_owned(),
-                None,
                 &person,
                 [event.id],
                 None,
@@ -1074,7 +1055,6 @@ async fn speaker_results(
                 catalog.measure(&format!("speaker:{host}"), &person, -rank);
             }
             if rank <= 10 {
-                let topic = format!("host:{host}");
                 for cutoff in [5, 10].into_iter().filter(|cutoff| rank <= *cutoff) {
                     let key = format!("speaker:{host}:{cutoff}");
                     catalog.add_lazy(
@@ -1084,7 +1064,6 @@ async fn speaker_results(
                                 "Top-{cutoff} varsity speaker at a tournament hosted by {school}"
                             )
                         },
-                        Some(&topic),
                         &person,
                         [event.id],
                         Some(event.day),
@@ -1122,7 +1101,6 @@ async fn nationals_qualifications(
             catalog.add_lazy(
                 "qualified:3",
                 || "Qualified for Nationals in 3+ seasons".into(),
-                Some("qualified"),
                 &person,
                 seasons.iter().copied().map(i64::from),
                 None,
@@ -1142,7 +1120,6 @@ async fn nationals_qualifications(
                 catalog.add_lazy(
                     "qualified_consecutive:3",
                     || "Qualified for Nationals in 3 consecutive seasons".into(),
-                    Some("qualified"),
                     &person,
                     [i64::from(season)],
                     None,
@@ -1232,7 +1209,6 @@ async fn standings(
                         catalog.add_lazy(
                             "qual_points:60",
                             || "Earned 60+ qual points in one season".into(),
-                            None,
                             &person,
                             [i64::from(season)],
                             None,
@@ -1268,7 +1244,6 @@ async fn standings(
                     catalog.add_lazy(
                         &key,
                         || format!("Top-{cutoff} {kind} in at least one season"),
-                        Some(kind),
                         &person,
                         [i64::from(year(&season).unwrap_or_default())],
                         None,
@@ -1282,7 +1257,6 @@ async fn standings(
             catalog.add_lazy(
                 "school_qual_leader",
                 || "Led their school outright in qual points at season’s end".into(),
-                None,
                 &person,
                 [i64::from(season)],
                 None,
@@ -1317,7 +1291,6 @@ async fn standings(
                 catalog.add_lazy(
                     &key,
                     || format!("Earned {minimum}+ top-{cutoff} {name} awards"),
-                    Some(OTY_AWARDS),
                     person,
                     0..count,
                     None,
@@ -1337,7 +1310,6 @@ async fn standings(
                 catalog.add_lazy(
                     "soty_climb:10",
                     || "Improved their final SOTY rank by 10+ places in one year".into(),
-                    Some("SOTY"),
                     &person,
                     [i64::from(season)],
                     None,
@@ -1367,7 +1339,6 @@ fn name_clues(catalog: &mut Catalog, person: &str, first: &str, last: &str) {
             catalog.add_lazy(
                 &full_key,
                 || format!("{label} starts with {letter}"),
-                Some(key),
                 person,
                 [],
                 None,
@@ -1378,7 +1349,6 @@ fn name_clues(catalog: &mut Catalog, person: &str, first: &str, last: &str) {
         catalog.add_lazy(
             "matching_initials",
             || "First and last name start with the same letter".into(),
-            None,
             person,
             [],
             None,
@@ -1427,7 +1397,6 @@ fn attendance_clues(catalog: &mut Catalog, person: &str, attended: &HashMap<i64,
                 catalog.add_lazy(
                     &full_key,
                     || format!("Attended more than {threshold} tournaments {period}"),
-                    Some(key),
                     person,
                     occurrences,
                     None,
@@ -1450,7 +1419,6 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
             catalog.add_lazy(
                 WON_LAST_PLACEMENT,
                 || "Won the last tournament where their team placed".to_owned(),
-                None,
                 person,
                 [id],
                 None,
@@ -1463,7 +1431,6 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
         catalog.add_lazy(
             &full_key,
             || format!("Debated for {school_name}"),
-            None,
             person,
             career
                 .school_tournaments
@@ -1485,12 +1452,9 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
     ] {
         if let Some(season) = season {
             let full_key = format!("{kind}:{season}");
-            // Group both "most recent" clues by season without merging their answer sets.
-            let topic = (kind == "affiliated").then(|| format!("latest:{season}"));
             catalog.add_lazy(
                 &full_key,
                 || format!("{label} {season}–{:02}", (season + 1) % 100),
-                topic.as_deref(),
                 person,
                 [],
                 None,
@@ -1504,7 +1468,6 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
         catalog.add_lazy(
             "both_divisions",
             || "At least one novice top speak and at least one varsity top speak".into(),
-            None,
             person,
             career.winning_speaker_tournaments.iter().copied(),
             None,
@@ -1528,7 +1491,6 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
         catalog.add_lazy(
             &full_key,
             || format!("Varsity semis or better at {cutoff}+ different hosts in one season"),
-            Some("placed_hosts"),
             person,
             years,
             None,
@@ -1543,7 +1505,6 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
         catalog.add_lazy(
             "multiple_finals",
             || "Varsity team finalist or better in at least 2 seasons".into(),
-            None,
             person,
             career.finalist_seasons.iter().copied(),
             None,
@@ -1563,7 +1524,6 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
             catalog.add_lazy(
                 PARTNERS_TOGETHER,
                 || "Two of their partners also partnered with each other".into(),
-                None,
                 person,
                 0..pairs as i64,
                 None,
@@ -1658,17 +1618,11 @@ fn career_clues(catalog: &mut Catalog, history: &History, person: &str, career: 
         ),
     ] {
         catalog.measure(kind, person, records.len() as i64);
-        // Track placements separately for near misses, but allow only one partner-school count.
-        let topic = match kind {
-            "partner_schools" => "partnered_schools",
-            _ => kind,
-        };
         for cutoff in cutoffs.iter().filter(|cutoff| **cutoff <= records.len()) {
             let key = format!("{kind}:{cutoff}");
             catalog.add_lazy(
                 &key,
                 || label.replace("{}", &cutoff.to_string()),
-                Some(topic),
                 person,
                 records.iter().copied(),
                 None,
@@ -1705,7 +1659,7 @@ fn absence_clues(catalog: &mut Catalog, history: &History, person: &str, career:
         ),
     ] {
         if !tournaments.is_empty() {
-            catalog.add_lazy(key, || label.to_owned(), None, person, tournaments, None);
+            catalog.add_lazy(key, || label.to_owned(), person, tournaments, None);
         }
     }
     let progress = |every| if every { EVERY_TIME } else { UNRECORDED };
@@ -1810,13 +1764,14 @@ pub(super) async fn load(
             catalog.recent.insert(person.clone());
             if career.top_ten && !hidden.contains(person) {
                 for (partner, tournaments) in history.partners.get(person).into_iter().flatten() {
+                    let key = format!("partner:{person}");
                     catalog.add(
-                        Clue {
-                            key: format!("partner:{person}"),
+                        &key,
+                        || Clue {
+                            key: key.clone(),
                             label: format!("Partnered with {}", career.name),
                             subject: Some(person.clone()),
                         },
-                        None,
                         partner,
                         tournaments.iter().copied(),
                         None,

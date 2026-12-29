@@ -22,6 +22,8 @@ const PAIR_COOLDOWN: i64 = 100;
 const MAX_HOSTS: usize = 3;
 // Two clues that nearly always go together make a square with one real clue.
 const MAX_SHARED_PERCENT: usize = 80;
+const MAX_ANSWERS: usize = 100;
+const MIN_KINDS: usize = 4;
 /// All-time clues worth asking although more than 500 people fit them.
 const BROAD: &[&str] = &[
     TOP_SPEAKER_TEAM_FINALS,
@@ -35,66 +37,84 @@ const BROAD: &[&str] = &[
 ];
 /// A board has room for one clue from each group. Entries are clue kinds, topics or keys, and a
 /// clue can be in several groups. Clues that say "Won" form one more group.
-const ONE_PER_BOARD: &[&[&str]] = &[
-    // Tied to particular years.
-    &[
-        "first",
-        "latest",
-        "affiliated",
-        TOURNAMENT_WIN,
-        RECENT_TOP_SPEAKER,
-        TOP_FIVE_NOVICE_SPEAKER,
-        "top_speaker_team_round:4",
-        "top_speaker_team_round:8",
-        "top_speaker_team_round:16",
-    ],
-    // Top speaker.
-    &[
-        "top_speaker",
-        RECENT_TOP_SPEAKER,
-        "both_divisions",
-        "top_speaks",
-    ],
-    // Novice results.
-    &[
-        TOP_FIVE_NOVICE_SPEAKER,
-        "novice_awards",
-        "novice_breaks",
-        "event:Novice",
-    ],
-    // SOTY and TOTY.
-    &["SOTY", "TOTY", "soty_climb", OTY_AWARDS],
-    // Partners in general, not one named partner or school.
-    &[
-        "placed_partners",
-        "partner_schools",
-        "partnered_schools",
-        "partner_count",
-        "winning_partners",
-        PARTNERS_TOGETHER,
-    ],
-    // Attendance.
-    &[
-        "attendance_semester",
-        "attendance_year",
-        "attendance_career",
-    ],
-    // Results in several seasons.
-    &[
-        "speaks_seasons",
-        "varsity_seasons",
-        "multiple_finals",
-        "winning_seasons",
-    ],
-    // Nationals qualification.
-    &[
-        "qualified",
-        "qualified_consecutive",
-        "qual_points",
-        "school_qual_leader",
-    ],
-    // Names.
-    &["first_initial", "last_initial", "matching_initials"],
+const ONE_PER_BOARD: &[(&str, &[&str])] = &[
+    (
+        "Multiple time clues",
+        &[
+            "first",
+            "latest",
+            "affiliated",
+            TOURNAMENT_WIN,
+            RECENT_TOP_SPEAKER,
+            TOP_FIVE_NOVICE_SPEAKER,
+            "top_speaker_team_round:4",
+            "top_speaker_team_round:8",
+            "top_speaker_team_round:16",
+        ],
+    ),
+    (
+        "Multiple top speaker clues",
+        &[
+            "top_speaker",
+            RECENT_TOP_SPEAKER,
+            "both_divisions",
+            "top_speaks",
+        ],
+    ),
+    (
+        "Multiple novice clues",
+        &[
+            TOP_FIVE_NOVICE_SPEAKER,
+            "novice_awards",
+            "novice_breaks",
+            "event:Novice",
+        ],
+    ),
+    (
+        "Multiple year-end award clues",
+        &["SOTY", "TOTY", "soty_climb", OTY_AWARDS],
+    ),
+    (
+        "Multiple partner counts",
+        &[
+            "placed_partners",
+            "partner_schools",
+            "partnered_schools",
+            "partner_count",
+            "winning_partners",
+            PARTNERS_TOGETHER,
+        ],
+    ),
+    (
+        "Multiple attendance clues",
+        &[
+            "attendance_semester",
+            "attendance_year",
+            "attendance_career",
+        ],
+    ),
+    (
+        "Multiple season counts",
+        &[
+            "speaks_seasons",
+            "varsity_seasons",
+            "multiple_finals",
+            "winning_seasons",
+        ],
+    ),
+    (
+        "Multiple qualification clues",
+        &[
+            "qualified",
+            "qualified_consecutive",
+            "qual_points",
+            "school_qual_leader",
+        ],
+    ),
+    (
+        "Multiple name clues",
+        &["first_initial", "last_initial", "matching_initials"],
+    ),
 ];
 const POINT_CURVE: &[(f64, f64)] = &[
     (0.0, 0.0),
@@ -274,10 +294,21 @@ fn named(clue: &Category, name: &str) -> bool {
 }
 
 fn groups(clue: &Category) -> u32 {
-    let won = u32::from(clue.display.label.starts_with("Won "));
-    ONE_PER_BOARD.iter().fold(won, |groups, members| {
-        groups << 1 | u32::from(members.iter().any(|name| named(clue, name)))
-    })
+    let mut mask = u32::from(clue.display.label.starts_with("Won "));
+    for (i, (_, members)) in ONE_PER_BOARD.iter().enumerate() {
+        if members.iter().any(|name| named(clue, name)) {
+            mask |= 1 << (i + 1);
+        }
+    }
+    mask
+}
+
+fn too_broad(key: &str, count: usize) -> bool {
+    count > 500 && !BROAD.contains(&key)
+}
+
+fn too_similar(partnered: bool, overlap: usize, smaller: usize) -> bool {
+    !partnered && overlap * 100 > MAX_SHARED_PERCENT * smaller
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -431,6 +462,27 @@ struct ChooseItem<'a> {
     is_host: bool,
 }
 
+fn choices<'a>(clues: impl Iterator<Item = &'a Category>) -> Vec<ChooseItem<'a>> {
+    let mut topics = HashMap::new();
+    let mut kind_ids: HashMap<(&str, &str), u32> = HashMap::new();
+    clues
+        .map(|clue| {
+            let key = clue.display.key.as_str();
+            let kind = clue.kind();
+            let next_kind = kind_ids.len() as u32;
+            let kind_id = *kind_ids.entry(kind).or_insert(next_kind);
+            ChooseItem {
+                key,
+                slot: Slot::new(clue, &mut topics),
+                kind_id,
+                is_partner: partner(clue),
+                is_placement: kind.0 == "placement",
+                is_host: clue.topic.starts_with("host:"),
+            }
+        })
+        .collect()
+}
+
 fn distinct_kinds(kinds: [u32; 6]) -> usize {
     let mut unique = [0_u32; 6];
     let mut count = 0;
@@ -504,7 +556,7 @@ fn columns_fast(
                 }
                 if (ab_non_placement || !c.is_placement)
                     && hosts(&[first, second, third]) <= host_room
-                    && distinct_kinds([rk0, rk1, rk2, a.kind_id, b.kind_id, c.kind_id]) >= 4
+                    && distinct_kinds([rk0, rk1, rk2, a.kind_id, b.kind_id, c.kind_id]) >= MIN_KINDS
                 {
                     return Some([first, second, third]);
                 }
@@ -532,25 +584,7 @@ fn choose<'a>(
         .enumerate()
         .map(|(index, &key)| (key, index))
         .collect();
-    let mut topics = HashMap::new();
-    let mut kind_ids: HashMap<(&str, &str), u32> = HashMap::new();
-    let items: Vec<ChooseItem<'a>> = keys
-        .iter()
-        .map(|&key| {
-            let clue = &catalog.clues[key];
-            let kind = clue.kind();
-            let next_kind = kind_ids.len() as u32;
-            let kind_id = *kind_ids.entry(kind).or_insert(next_kind);
-            ChooseItem {
-                key,
-                slot: Slot::new(clue, &mut topics),
-                kind_id,
-                is_partner: partner(clue),
-                is_placement: kind.0 == "placement",
-                is_host: clue.topic.starts_with("host:"),
-            }
-        })
-        .collect();
+    let items = choices(keys.iter().map(|key| &catalog.clues[*key]));
     let words = n.div_ceil(64);
     let mut adj_bits = vec![vec![0_u64; words]; n];
     for (idx, &key) in keys.iter().enumerate() {
@@ -641,24 +675,24 @@ struct FastCandidate<'a> {
     discounts: HashMap<usize, f64>,
 }
 
-fn fast_compatible(
+fn crossing_issue(
     first: &FastCandidate<'_>,
     second: &FastCandidate<'_>,
     recent_bits: &[u64],
     career_total: &[f64],
-) -> bool {
+) -> Option<&'static str> {
     if first.slot.clashes(second.slot) {
-        return false;
+        return Some("Repeated clue topic");
     }
     if let (Some(pid), Some(school_bits)) = (first.partner_subject_pid, &second.partner_school_bits)
         && ((school_bits[pid >> 6] >> (pid & 63)) & 1) != 0
     {
-        return false;
+        return Some("Named partner and their school");
     }
     if let (Some(pid), Some(school_bits)) = (second.partner_subject_pid, &first.partner_school_bits)
         && ((school_bits[pid >> 6] >> (pid & 63)) & 1) != 0
     {
-        return false;
+        return Some("Named partner and their school");
     }
     let partnered = first.is_partner || second.is_partner;
     let (minimum, recent) = minimums(partnered);
@@ -668,18 +702,24 @@ fn fast_compatible(
         let both = a & b;
         if both != 0 {
             overlap += both.count_ones() as usize;
-            if overlap > 100 {
-                return false;
+            if overlap > MAX_ANSWERS {
+                return Some("Too many answers in a square");
             }
             recent_count += (both & r).count_ones() as usize;
         }
     }
-    if overlap < minimum
-        || recent_count < recent
-        || (!partnered
-            && overlap * 100 > MAX_SHARED_PERCENT * first.people_count.min(second.people_count))
-    {
-        return false;
+    if overlap < minimum {
+        return Some("Too few answers in a square");
+    }
+    if recent_count < recent {
+        return Some("Too few recent answers in a square");
+    }
+    if too_similar(
+        partnered,
+        overlap,
+        first.people_count.min(second.people_count),
+    ) {
+        return Some("Overlapping clues");
     }
     let (mut best, mut second_best, mut min_score) =
         (f64::NEG_INFINITY, f64::NEG_INFINITY, f64::INFINITY);
@@ -711,36 +751,38 @@ fn fast_compatible(
             min_score = min_score.min(score);
         }
     }
-    best >= 20.0 && second_best >= 15.0 && min_score < best
+    (!(best >= 20.0 && second_best >= 15.0 && min_score < best))
+        .then_some("Too little variety in answer scores")
 }
 
-pub(super) fn build(
-    date: NaiveDate,
-    catalog: Catalog,
-    history: &[HistoryBoard],
-    practice: Option<u128>,
-) -> Option<Board> {
-    let (blocked_clues, blocked_pairs) = cooldowns(date, history);
-    let candidates: Vec<_> = catalog
-        .clues
-        .values()
-        .filter(|clue| {
-            let (minimum, recent) = minimums(partner(clue));
-            !blocked_clues.contains(clue.display.key.as_str())
-                && clue.people.len() >= minimum
-                // The 100-answer cap still applies per square.
-                && (clue.people.len() <= 500 || BROAD.contains(&clue.display.key.as_str()))
-                && clue
-                    .people
-                    .intersection(&catalog.recent)
-                    .take(recent)
-                    .count()
-                    >= recent
-        })
-        .collect();
+fn clue_issue(clue: &Category, catalog: &Catalog) -> Option<&'static str> {
+    let (minimum, recent) = minimums(partner(clue));
+    if too_broad(&clue.display.key, clue.people.len()) {
+        return Some("Too many matches for one clue");
+    }
+    if clue.people.len() < minimum {
+        return Some("Too few matches for one clue");
+    }
+    (clue
+        .people
+        .intersection(&catalog.recent)
+        .take(recent)
+        .count()
+        < recent)
+        .then_some("Too few recent matches for one clue")
+}
+
+struct Candidates<'a> {
+    fast: Vec<FastCandidate<'a>>,
+    recent_bits: Vec<u64>,
+    career_total: Vec<f64>,
+}
+
+// Build the same index for a fresh draw or just the clues needed by saved boards.
+fn candidates<'a>(catalog: &'a Catalog, candidates: &[&'a Category]) -> Candidates<'a> {
     let mut person_ids: HashMap<&str, usize> = HashMap::with_capacity(catalog.rarity.len());
     let mut career_total: Vec<f64> = Vec::with_capacity(catalog.rarity.len());
-    for clue in &candidates {
+    for clue in candidates {
         for person in &clue.people {
             if !person_ids.contains_key(person.as_str()) {
                 let id = career_total.len();
@@ -753,7 +795,14 @@ pub(super) fn build(
         {
             let id = career_total.len();
             person_ids.insert(subject, id);
-            career_total.push(0.0);
+            // A partner can also answer other clues. Use their actual rarity
+            // regardless of whether this subject or an answer was indexed first.
+            career_total.push(
+                catalog
+                    .rarity
+                    .get(subject)
+                    .map_or(0.0, |career| career.total()),
+            );
         }
     }
     let words = career_total.len().div_ceil(64);
@@ -811,6 +860,33 @@ pub(super) fn build(
             }
         })
         .collect();
+    Candidates {
+        fast,
+        recent_bits,
+        career_total,
+    }
+}
+
+pub(super) fn build(
+    date: NaiveDate,
+    catalog: Catalog,
+    history: &[HistoryBoard],
+    practice: Option<u128>,
+) -> Option<Board> {
+    let (blocked_clues, blocked_pairs) = cooldowns(date, history);
+    let selected: Vec<_> = catalog
+        .clues
+        .values()
+        .filter(|clue| {
+            !blocked_clues.contains(clue.display.key.as_str())
+                && clue_issue(clue, &catalog).is_none()
+        })
+        .collect();
+    let Candidates {
+        fast,
+        recent_bits,
+        career_total,
+    } = candidates(&catalog, &selected);
     let has_blocked = !blocked_pairs.is_empty();
     let mut blocked_indices: HashSet<(usize, usize)> = HashSet::new();
     if has_blocked {
@@ -840,7 +916,7 @@ pub(super) fn build(
             for (offset, second) in fast[index + 1..].iter().enumerate() {
                 let other = index + 1 + offset;
                 if (blocked_indices.is_empty() || !blocked_indices.contains(&(index, other)))
-                    && fast_compatible(first, second, &recent_bits, &career_total)
+                    && crossing_issue(first, second, &recent_bits, &career_total).is_none()
                 {
                     links.entry(first.key).or_default().insert(second.key);
                     links.entry(second.key).or_default().insert(first.key);
@@ -871,7 +947,8 @@ pub(super) fn build(
                                     let other = index + 1 + offset;
                                     if (blocked_indices.is_empty()
                                         || !blocked_indices.contains(&(index, other)))
-                                        && fast_compatible(first, second, recent_bits, career_total)
+                                        && crossing_issue(first, second, recent_bits, career_total)
+                                            .is_none()
                                     {
                                         local.push((first.key, second.key));
                                     }
@@ -945,6 +1022,9 @@ pub(super) fn build(
         clue_memberships,
     })
 }
+
+mod archive;
+pub(super) use archive::{archive_reason, current_reasons};
 
 #[cfg(test)]
 mod tests;

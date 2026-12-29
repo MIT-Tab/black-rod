@@ -305,9 +305,10 @@ async fn page_on(state: &AppState, request: Request, day: NaiveDate) -> Response
             ));
         }
     }
-    if personal_summary(&state.pool, user.id.unwrap(), &mut data)
-        .await
-        .is_err()
+    if super::archive::refresh(state, day).await.is_err()
+        || personal_summary(&state.pool, user.id.unwrap(), &mut data)
+            .await
+            .is_err()
     {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     }
@@ -443,18 +444,21 @@ async fn save(conn: &mut AnyConnection, play: &Play, user: i64) -> Result<(), cr
     if !scoring::breakdown(&play.guesses).finished {
         return Ok(());
     }
+    let archive = play.board.archive_entry()?;
     let sql = if conn.backend_name() == "SQLite" {
-        "INSERT INTO core_immaculategridinfiniteplay (share_key, user_id, board, guesses, completed_at)
-         VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP) ON CONFLICT (share_key) DO NOTHING"
+        "INSERT INTO core_immaculategridinfiniteplay (share_key, user_id, board, guesses, completed_at, archive_reason, archive_clues)
+         VALUES ($1, $2, $3, $4, CURRENT_TIMESTAMP, $5, $6) ON CONFLICT (share_key) DO NOTHING"
     } else {
-        "INSERT INTO core_immaculategridinfiniteplay (share_key, user_id, board, guesses, completed_at)
-         VALUES ($1, $2, CAST($3 AS JSONB), CAST($4 AS JSONB), CURRENT_TIMESTAMP) ON CONFLICT (share_key) DO NOTHING"
+        "INSERT INTO core_immaculategridinfiniteplay (share_key, user_id, board, guesses, completed_at, archive_reason, archive_clues)
+         VALUES ($1, $2, CAST($3 AS JSONB), CAST($4 AS JSONB), CURRENT_TIMESTAMP, $5, $6) ON CONFLICT (share_key) DO NOTHING"
     };
     sqlx::query(sql)
         .bind(format!("{:032x}", play.board.id))
         .bind(user)
         .bind(serde_json::to_string(&play.board)?)
         .bind(serde_json::to_string(&play.guesses)?)
+        .bind(archive.reason)
+        .bind(archive.clues)
         .execute(conn)
         .await?;
     Ok(())
@@ -468,6 +472,7 @@ fn consider_games(personal: &mut PersonalBests, rows: &[AnyRow]) -> Result<(), c
             Some(row.try_get("play_id")?),
             scoring::breakdown(&guesses),
             &guesses,
+            row.try_get("archive_reason")?,
         );
     }
     Ok(())
@@ -479,25 +484,32 @@ async fn personal_summary(
     data: &mut Value,
 ) -> Result<(), crate::ApiError> {
     let mut personal = PersonalBests::new(false);
-    consider_games(&mut personal, &best_games(pool, 2, Some(viewer)).await?)?;
+    consider_games(
+        &mut personal,
+        &best_games(pool, 2, Some(viewer), false).await?,
+    )?;
     let mut saved_id = None;
     if data["finished"] == true
         && let Some(board) = data["board_id"]
             .as_str()
             .and_then(|value| value.parse::<u128>().ok())
-    {
-        saved_id = sqlx::query_scalar::<_, i64>(
-            "SELECT CAST(id AS BIGINT) FROM core_immaculategridinfiniteplay WHERE share_key=$1 AND user_id=$2",
+        && let Some((id, reason)) = sqlx::query_as::<_, (i64, Option<String>)>(
+            "SELECT CAST(id AS BIGINT), archive_reason
+             FROM core_immaculategridinfiniteplay WHERE share_key=$1 AND user_id=$2",
         )
         .bind(format!("{board:032x}"))
         .bind(viewer)
         .fetch_optional(pool)
-        .await?;
+        .await?
+    {
+        data["archive_reason"] = json!(reason);
+        saved_id = Some(id);
     }
     let scores = personal.rows()?;
     if let Some(best) = scores.first() {
         data["personal_best"] = best.clone();
-        if data["finished"] == true && data["score"] == best["score"] && saved_id.is_some() {
+        if data["archive_reason"].is_null() && data["score"] == best["score"] && saved_id.is_some()
+        {
             // A second device might have tied this board since it was finished.
             if scores
                 .get(1)
@@ -522,15 +534,18 @@ async fn best_games(
     pool: &AnyPool,
     count: usize,
     player: Option<i64>,
+    archived: bool,
 ) -> Result<Vec<AnyRow>, sqlx::Error> {
     let games = if player.is_some() {
         "FROM core_immaculategridinfiniteplay p WHERE p.finished AND p.user_id = $1"
     } else {
         "FROM core_immaculategridinfiniteplay p WHERE p.finished"
     };
+    let scope = if archived { "IS NOT NULL" } else { "IS NULL" };
+    let games = format!("{games} AND p.archive_reason {scope}");
     let last = count - 1;
     let sql = format!(
-        "SELECT CAST(p.user_id AS BIGINT) AS id, p.share_key, CAST(p.id AS BIGINT) AS play_id,
+        "SELECT CAST(p.user_id AS BIGINT) AS id, p.share_key, CAST(p.id AS BIGINT) AS play_id, p.archive_reason,
         CAST(p.guesses AS TEXT) AS guesses, CAST(p.completed_at AS TEXT) AS completed_at,
         u.username, u.first_name, u.last_name, u.grid_incognito_key
         FROM (SELECT p.* {games} AND p.score >= COALESCE(
@@ -545,9 +560,13 @@ async fn best_games(
     query.fetch_all(pool).await
 }
 
-pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Rankings, crate::ApiError> {
+pub(super) async fn rankings(
+    pool: &AnyPool,
+    viewer: i64,
+    archived: bool,
+) -> Result<Rankings, crate::ApiError> {
     let mut leaders = Vec::new();
-    for row in best_games(pool, 10, None).await? {
+    for row in best_games(pool, 10, None, archived).await? {
         let guesses: Vec<Guess> = serde_json::from_str(row.try_get("guesses")?)?;
         let id = row.try_get("id")?;
         let completed: &str = row.try_get("completed_at")?;
@@ -557,12 +576,16 @@ pub(super) async fn rankings(pool: &AnyPool, viewer: i64) -> Result<Rankings, cr
         entry["name"] = json!(super::player_name(&row, id)?);
         entry["share_key"] = json!(row.try_get::<&str, _>("share_key")?);
         entry["day"] = json!(completed.get(..10));
+        entry["archive_reason"] = json!(row.try_get::<Option<&str>, _>("archive_reason")?);
         leaders.push(entry);
     }
     super::rank(&mut leaders, viewer);
     leaders.truncate(10);
     let mut personal = PersonalBests::new(true);
-    consider_games(&mut personal, &best_games(pool, 10, Some(viewer)).await?)?;
+    consider_games(
+        &mut personal,
+        &best_games(pool, 10, Some(viewer), archived).await?,
+    )?;
     Ok(Rankings {
         leaders,
         personal: personal.rows()?,
@@ -578,7 +601,10 @@ pub(crate) async fn result(
     let Ok(user) = session::user(&state.pool, &headers, state.secret.as_deref()).await else {
         return StatusCode::INTERNAL_SERVER_ERROR.into_response();
     };
-    let row = sqlx::query("SELECT CAST(p.user_id AS BIGINT) AS id, CAST(p.board AS TEXT) AS board,
+    if super::archive::refresh(&state, game_day()).await.is_err() {
+        return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+    }
+    let row = sqlx::query("SELECT CAST(p.user_id AS BIGINT) AS id, CAST(p.board AS TEXT) AS board, p.archive_reason,
         CAST(p.guesses AS TEXT) AS guesses, u.username, u.first_name, u.last_name, u.grid_incognito_key
         FROM core_immaculategridinfiniteplay p JOIN core_user u ON u.id = p.user_id WHERE p.share_key = $1")
         .bind(key).fetch_optional(&state.pool).await;
@@ -604,6 +630,7 @@ pub(crate) async fn result(
     };
     let mut data = scoring::grid(&board, &guesses, true);
     data["player_name"] = json!(name);
+    data["archive_reason"] = json!(row.get::<Option<&str>, _>("archive_reason"));
     data["read_only"] = json!(true);
     data["own_board"] = json!(false);
     data["miss_names"] = Value::Null;

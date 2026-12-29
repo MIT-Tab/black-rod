@@ -87,9 +87,11 @@ async fn seed_round(pool: &AnyPool, code: &str, board: &Value, seconds: i64, lim
     let mut tx = pool.begin().await.unwrap();
     let start = Utc::now().timestamp_millis() - seconds * 1000;
     let sql = if tx.backend_name() == "SQLite" {
-        "INSERT INTO core_immaculategridduelgame VALUES ($1,1,$2,$3,$4)"
+        "INSERT INTO core_immaculategridduelgame (invite_code,round_number,board,starts_ms,ends_ms)
+         VALUES ($1,1,$2,$3,$4)"
     } else {
-        "INSERT INTO core_immaculategridduelgame VALUES ($1,1,CAST($2 AS JSONB),$3,$4)"
+        "INSERT INTO core_immaculategridduelgame (invite_code,round_number,board,starts_ms,ends_ms)
+         VALUES ($1,1,CAST($2 AS JSONB),$3,$4)"
     };
     sqlx::query(sql)
         .bind(code)
@@ -386,6 +388,28 @@ pub(super) async fn exercise(pool: &AnyPool) {
                 .count(),
             9
         );
+    }
+    sqlx::query("UPDATE core_immaculategridduelgame SET archive_reason='Too many host clues'
+        WHERE invite_code IN (SELECT invite_code FROM core_immaculategridduelseries WHERE host_id=$1)")
+        .bind(host).execute(pool).await.unwrap();
+    let leaders = "/immaculate-grid/leaderboard/";
+    let current = a.get(&app, leaders).await.2;
+    let archived = a.get(&app, &format!("{leaders}?archived=1")).await.2;
+    let old = Html::parse_document(&archived);
+    for mode in ["race", "points", "penalty"] {
+        let selector = Selector::parse(&format!("#duel-{mode}-personal ~ tbody th a")).unwrap();
+        assert!(
+            Html::parse_document(&current)
+                .select(&selector)
+                .next()
+                .is_none()
+        );
+        let link = old.select(&selector).next().unwrap().attr("href").unwrap();
+        let (status, _, saved) = a.get(&app, link).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(saved.contains(&format!("?archived=1#duel-{mode}-personal")));
+        assert!(saved.contains("Archived · Too many host clues"));
+        assert_eq!(observer.get(&app, link).await.0, StatusCode::NOT_FOUND);
     }
     let solo: i64 =
         sqlx::query_scalar("SELECT COUNT(*) FROM core_immaculategridinfiniteplay WHERE user_id=$1")
