@@ -519,7 +519,10 @@ async fn chrome_results_preserve_page_layout_filters_and_independent_tabs() {
         .evaluate(
             r#"
         const first = document.querySelector('.directory-results tbody tr a');
-        return first.getBoundingClientRect().bottom < innerHeight &&
+        const page = getComputedStyle(document.querySelector('.page-link[aria-current="page"]'));
+        return page.color === 'rgb(255, 255, 255)' &&
+            page.backgroundColor === 'rgb(2, 95, 176)' &&
+            first.getBoundingClientRect().bottom < innerHeight &&
             !document.querySelector('.more-fields').open &&
             document.querySelector('.result-count').textContent.includes(' of ');
     "#,

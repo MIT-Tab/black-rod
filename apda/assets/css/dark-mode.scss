@@ -150,7 +150,8 @@
     background-color: var(--surface-alt);
   }
 
-  .select2-container.select2-container--default .select2-selection__rendered {
+  .select2-container.select2-container--default .select2-selection__rendered,
+  .select2-container--default .select2-search--inline .select2-search__field {
     color: var(--ink);
   }
 
