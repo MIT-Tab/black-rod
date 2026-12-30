@@ -186,6 +186,41 @@ function teamHistory(main) {
   show();
 }
 
+// Reuse only the actions the server supplied for this account. Keep the
+// original controls in place on desktop and restore them after rotation.
+function phoneActions(heading) {
+  const links = Array.from(heading.querySelectorAll(":scope > a.btn-sm"));
+  const dropdown = heading.querySelector(".dropdown");
+  if (!links.length && !dropdown) return null;
+  const group = dropdown || element("div", "dropdown");
+  group.classList.add("record-actions");
+  if (!dropdown) {
+    const button = element("button", "dropdown-toggle", "Actions");
+    button.type = "button";
+    button.setAttribute("data-ui-dropdown", "");
+    button.setAttribute("aria-controls", "record-actions");
+    button.setAttribute("aria-expanded", "false");
+    const menu = element("div", "dropdown-menu dropdown-menu-right");
+    menu.id = "record-actions";
+    group.append(button, menu);
+    heading.append(group);
+  }
+  const menu = group.querySelector(".dropdown-menu");
+  const originals = links.map((link) => {
+    const slot = document.createComment("record action");
+    link.before(slot);
+    return { link, slot, classes: link.className };
+  });
+  return (mobile) => {
+    if (!dropdown) group.hidden = !mobile;
+    originals.forEach(({ link, slot, classes }) => {
+      link.setAttribute("class", mobile ? "dropdown-item" : classes);
+      if (!mobile) slot.after(link);
+    });
+    if (mobile) menu.prepend(...links);
+  };
+}
+
 function identity(main) {
   const summary = main.querySelector(".record-summary");
   const heading = summary.querySelector(".results-heading");
@@ -252,7 +287,11 @@ function identity(main) {
   );
   summary.append(compact, panel);
   panel.append(...contents);
+  const actions = phoneActions(heading);
   const sync = () => {
+    actions?.(narrow.matches);
+    if (narrow.matches && !actions && !speakerJump) heading.append(toggle);
+    else if (toggle.parentNode !== compact) compact.append(toggle);
     if (narrow.matches) {
       if (speakerJump) {
         speakerJump.textContent = "Speakers ↓";

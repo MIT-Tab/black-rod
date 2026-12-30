@@ -1,3 +1,5 @@
+@use "directory_lookup";
+
 // Public results share the familiar APDAWeb table grid. The separate link
 // and control tokens also cover the pages with server-rendered filters.
 :root {
@@ -48,6 +50,11 @@ body .dropdown-menu a.dropdown-item:not(.active) {
 body .dropdown-menu {
   max-height: min(60vh, 25rem);
   overflow-y: auto;
+}
+// Use the bundled face for tables, controls and headings alike. Substituting
+// the local OS font changes the space left for names on Android.
+body :is(.standings-page, .ready-record, .directory, .browse-list, #schedule) {
+  --site-font: "PT Sans", Arial, sans-serif;
 }
 body
   .container-fluid:has(> .standings-page, > .record.ready-record, > #schedule) {
@@ -438,7 +445,7 @@ body #schedule .season-title :is(h1, summary) {
   body .record.ready-record {
     display: block;
     width: min(96%, 740px);
-    margin: 15px auto 36px;
+    margin: 10px auto 36px;
     font-size: 15px;
   }
   body .record.ready-record .record-summary {
@@ -447,20 +454,45 @@ body #schedule .season-title :is(h1, summary) {
     margin: 0 0 10px;
   }
   body .ready-record .record-summary .results-heading {
-    min-height: 28px;
+    min-height: 38px;
     margin-bottom: 0;
   }
   body .ready-record .results-heading h1 {
     font-size: 20px;
     font-weight: 600;
   }
+  body .ready-record .record-summary .results-heading h1 {
+    flex: 1 1 120px;
+    min-width: 0;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+  }
+  body .ready-record .record-actions .dropdown-toggle,
+  body .ready-record .record-summary .record-toggle {
+    color: var(--link);
+    background: transparent;
+    font: 400 15px/1.35 var(--site-font);
+    min-height: 38px;
+    padding: 4px 0 4px 8px;
+    border: 0;
+  }
+  body .ready-record .record-actions .dropdown-menu {
+    max-width: calc(100vw - 16px);
+  }
+  body .ready-record .record-actions .dropdown-item {
+    padding: 10px 16px;
+    font-size: 16px;
+    white-space: normal;
+  }
   body .ready-record .record-brief {
     display: flex;
+    font-size: 15px;
     align-items: center;
     gap: 16px;
     flex-wrap: wrap;
   }
   body .ready-record .record-brief .brief-text {
+    flex: 1 1 130px;
     margin-right: auto;
   }
   body .ready-record .record-brief .speaker-jump {
@@ -572,8 +604,8 @@ body #schedule .season-title :is(h1, summary) {
     font-size: clamp(12px, 3.5vw, 17px);
   }
   body .standings-page .standings-scroll .table {
-    font-family: "Source Sans 3 Variable", var(--site-font);
-    font-size: clamp(11px, 3.12vw, 15px);
+    font-family: var(--site-font);
+    font-size: clamp(12px, 2.67vw, 15px);
   }
   body
     .standings-page
@@ -582,8 +614,8 @@ body #schedule .season-title :is(h1, summary) {
     > :is(thead, tbody)
     > tr
     > :is(th, td) {
-    padding: 8px 3px;
-    line-height: 1.32;
+    padding: 7px 3px;
+    line-height: 1.37;
   }
   body .standings-page .standings-controls .dropdown-toggle {
     font-size: 15px;
@@ -763,12 +795,39 @@ body
     .standings-page
     .standings-scroll:has(th:nth-child(7))
     .table:not(.stacked-table) {
+    // One column for the team and both names. The five results divide
+    // the remaining width equally, independent of the longest host.
+    width: 100%;
+    table-layout: fixed;
+    > thead > tr > th:nth-child(1) {
+      width: 7.5%;
+    }
     > thead > tr > th:nth-child(3) {
+      height: 0;
       padding: 0;
       border: 0;
+      overflow: hidden;
     }
-    > tbody > tr > td {
+    > thead > tr > th:nth-child(n + 5) {
+      width: 10.5%;
+    }
+    > thead > tr > th:nth-child(4) {
+      width: 10.5%;
+    }
+    > :is(thead, tbody) > tr > :is(th, td) {
       vertical-align: top;
+      padding: 7px 1px;
+      text-align: center;
+      overflow-wrap: anywhere;
+    }
+    > thead > tr > th:nth-child(2),
+    > tbody > tr > :is(td:nth-child(2), td:nth-child(3)) {
+      padding-inline: 3px;
+      text-align: left;
+      font: 400 clamp(12px, 2.67vw, 15px)/1.37 var(--site-font);
+    }
+    > thead > tr > th:nth-child(2) {
+      font-weight: 700;
     }
     > tbody > tr > td:nth-child(2) {
       border-bottom: 0;
@@ -776,44 +835,57 @@ body
     }
     > tbody > tr > td:nth-child(3) {
       border-top: 0;
-      padding-top: 1px;
+      padding-top: 0;
     }
-    tr > :nth-child(n + 5) {
-      padding-inline: 2px;
+    > tbody > tr > td:nth-child(3) a ~ a {
+      margin-top: 0;
     }
-    td:nth-child(n + 5) a,
-    td:nth-child(n + 5) .marker-name {
-      overflow-wrap: normal;
+    > tbody > tr > td:nth-child(2) a {
+      color: var(--link);
+      font-weight: 700;
     }
     > tbody > tr > td:nth-child(4) {
-      font-weight: 600;
+      font-weight: 700;
+    }
+    > tbody > tr > td:nth-child(n + 5) :is(a, .marker-name) {
+      font: 400 clamp(10px, 2.65vw, 12px)/1.37 var(--site-font);
+      margin-top: 1px;
+      letter-spacing: -0.2px;
+      overflow-wrap: anywhere;
     }
   }
-}
-@media (max-width: 435px) {
+  body .standings-page .standings-scroll:has(th:nth-child(7)) {
+    margin-inline: -6px;
+  }
   body
     .standings-page
     .standings-scroll:has(th:nth-child(10))
-    .table:not(.stacked-table) {
-    tr > :nth-child(n + 5) {
-      padding-inline: 1px;
+    > .table:not(.stacked-table) {
+    > thead > tr > th:nth-child(n + 5) {
+      width: 9.25%;
+      @media (max-width: 349.98px) {
+        width: 8.95%;
+      }
     }
-    tr > :nth-child(n + 4) {
-      font-family: "PT Sans Narrow", var(--site-font);
-    }
+  }
+  body .standings-page .standings-controls .watch-replay-btn {
+    font-family: var(--site-font);
   }
 }
 @media (max-width: 365px) {
+  // Keep long surnames whole even beside five or six scoring events.
+  .standings-page :is(#toty, #replay-toty) .standings-scroll tbody td:nth-child(3),
+  .standings-page :is(#soty, #noty, #replay-soty) .standings-scroll tbody td:nth-child(2) {
+    font-family: "PT Sans Narrow", var(--site-font);
+    font-size: clamp(12px, 3.6vw, 13px);
+  }
   body
     .standings-page
     .standings-scroll:has(th:nth-child(7))
-    .table:not(.stacked-table) {
-    tr > :nth-child(n + 5) {
-      padding-inline: 1px;
-    }
-    td:nth-child(2),
-    td:nth-child(3) {
+    > .table:not(.stacked-table) {
+    > tbody > tr > td:nth-child(n + 5) :is(a, .marker-name) {
       font-family: "PT Sans Narrow", var(--site-font);
+      font-size: 11px;
     }
   }
 }

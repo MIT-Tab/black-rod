@@ -204,7 +204,7 @@
 
   :is(#toty, #replay-toty) .standings-scroll tbody td:nth-child(2) a {
     font-weight: 600;
-    color: var(--heading);
+    color: var(--link);
   }
   :is(#soty, #replay-soty, #noty, #online_quals) .standings-scroll tbody td:nth-child(3) {
     &, a { color: var(--muted-ink); }

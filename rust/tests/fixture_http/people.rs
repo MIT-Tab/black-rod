@@ -170,7 +170,7 @@ async fn public_debater_profile_displays_each_speaker_award_at_the_same_tourname
             .iter()
             .map(|place| place.trim())
             .collect::<BTreeSet<_>>(),
-        BTreeSet::from(["1", "2", "3"])
+        BTreeSet::from(["1st", "2nd", "3rd"])
     );
 }
 
@@ -1334,6 +1334,19 @@ async fn public_debater_directory_filters_by_school_and_name() {
 
     assert_eq!(results("").await, BTreeSet::from([alex, sam, other]));
     assert!(results("?search=Alex").await.contains(&alex));
+    assert_eq!(results("?q=alex").await, BTreeSet::from([alex, other]));
+    assert_eq!(results("?q=Alex++Rivera").await, BTreeSet::from([alex]));
+    assert_eq!(
+        results("?q=northern+academy").await,
+        BTreeSet::from([alex, sam])
+    );
+    assert_eq!(results(&format!("?q={sam}")).await, BTreeSet::from([sam]));
+    assert_eq!(
+        results(&format!("?q=Alex&school={college}")).await,
+        BTreeSet::from([other])
+    );
+    assert!(results("?q=%25").await.is_empty());
+    assert!(results("?q=_").await.is_empty());
     assert_eq!(
         results(&format!("?school={academy}")).await,
         BTreeSet::from([alex, sam])
@@ -2064,12 +2077,20 @@ async fn tied_speakers_keep_the_first_rank_on_both_pages_and_in_both_divisions()
         assert_eq!(status, StatusCode::OK);
         let document = Html::parse_document(&body);
         let award = Selector::parse(".recorded-rounds tbody tr td.short-row:nth-child(3)").unwrap();
-        let expected = format!("{}{}", ranks[i], if tied[i] { " (Tie)" } else { "" });
+        let expected = [
+            "1st",
+            "7th (Tie)",
+            "7th (Tie)",
+            "9th (Tie)",
+            "9th (Tie)",
+            "9th (Tie)",
+            "14th",
+        ][i];
         let labels: Vec<_> = document
             .select(&award)
             .map(|cell| cell.text().collect::<String>().trim().to_owned())
             .collect();
-        assert_eq!(labels, [expected.clone(), expected]);
+        assert_eq!(labels, [expected, expected]);
     }
 }
 

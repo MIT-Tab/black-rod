@@ -1,0 +1,288 @@
+// The server-side directories keep their native GET forms and pagination.
+// Use the same spacing and control sizes as the video and resource lists.
+body .lookup-directory {
+  color: var(--ink);
+  font: 400 15px/1.4 var(--site-font);
+  .results-heading {
+    align-items: center;
+    gap: 10px;
+    h1 {
+      color: var(--heading);
+      font: 700 22px/1.2 var(--site-font);
+      letter-spacing: normal;
+      margin: 0;
+    }
+    .result-count {
+      color: var(--muted-ink);
+      font-size: 14px;
+    }
+    .btn {
+      order: 1;
+      background: transparent;
+      color: var(--link);
+      font: 400 15px/1.4 var(--site-font);
+      padding: 8px 0;
+      border: 0;
+      &:hover {
+        text-decoration: underline;
+      }
+    }
+  }
+  .lookup-trigger {
+    display: inline-flex;
+    order: 2;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    min-height: 42px;
+    padding: 6px 12px;
+    font: 700 15px/1.3 var(--site-font);
+    border: 0;
+    border-radius: 3px;
+    background: var(--nav-background);
+    color: white;
+  }
+  [hidden] {
+    display: none !important;
+  }
+  .quick-fields {
+    display: block;
+    position: relative;
+    padding: 0;
+    border: 0;
+  }
+  .quick-fields input {
+    width: 100%;
+    min-height: 43px;
+    font: 400 16px/1.3 var(--site-font);
+    padding-inline: 40px 8px;
+    border-radius: 3px;
+  }
+  .lookup-submit {
+    width: 40px;
+    height: 100%;
+    display: grid;
+    place-items: center;
+    position: absolute;
+    inset: 0 auto 0 0;
+    background: transparent;
+    border: 0;
+    color: var(--muted-ink);
+  }
+  .extra-fields {
+    margin-top: 14px;
+  }
+  .lookup-exact {
+    margin-bottom: 12px;
+  }
+  .lookup-exact[open] summary {
+    margin-bottom: 6px;
+  }
+  .lookup-exact a {
+    display: inline-block;
+    padding-block: 6px;
+  }
+  .lookup-tags {
+    display: none;
+  }
+  .directory-results .table:not(.stacked-table) {
+    font: inherit;
+    color: inherit;
+    border-collapse: collapse;
+    margin: 0;
+    :is(td, th) {
+      background: transparent;
+      border: 1px solid var(--result-border);
+      padding: 10px 9px;
+      text-align: left;
+      vertical-align: top;
+    }
+    > thead {
+      border: 0;
+      background: var(--surface);
+      th a {
+        color: var(--link);
+        font-weight: 400;
+        padding: 0;
+      }
+    }
+  }
+}
+html.filters-open {
+  overflow: hidden;
+}
+#lookup-filters {
+  width: min(100%, 31rem);
+  max-width: none;
+  max-height: 90vh;
+  max-height: 90dvh;
+  margin: auto auto 0;
+  padding: 0;
+  color: var(--ink);
+  background: var(--surface);
+  border: 0;
+  font: 400 16px/1.35 var(--site-font);
+  &::backdrop {
+    background: rgb(0 0 0 / 42%);
+  }
+  &[open] {
+    display: grid;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+  }
+  header {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    padding: 8px 12px 8px 18px;
+    border-bottom: 1px solid var(--line);
+  }
+  header button {
+    min-width: 42px;
+    min-height: 42px;
+    color: var(--link);
+    border: 0;
+    background: none;
+  }
+  .lookup-close {
+    font-size: 26px;
+    color: var(--ink);
+  }
+  h2 {
+    display: block;
+    font: 700 19px/1.3 var(--site-font);
+    margin: 0 auto 0 0;
+    min-height: 0;
+  }
+  .lookup-body {
+    overflow-y: auto;
+    padding: 0 18px;
+    overscroll-behavior: contain;
+  }
+  .extra-fields {
+    display: block;
+  }
+  .form-group {
+    margin-bottom: 14px;
+  }
+  .form-control {
+    width: 100%;
+    font-size: 16px;
+    min-height: 42px;
+  }
+  label {
+    margin-bottom: 5px;
+  }
+  footer {
+    border-top: 1px solid var(--line);
+    padding: 12px 18px max(14px, env(safe-area-inset-bottom));
+  }
+  footer button {
+    width: 100%;
+    min-height: 44px;
+  }
+}
+@media (max-width: 991.98px) {
+  body .lookup-directory {
+    margin-block: 12px 36px;
+    .results-heading {
+      margin-bottom: 10px;
+      gap: 5px 10px;
+    }
+    .results-heading .result-count {
+      margin-right: auto;
+      font-size: 13px;
+    }
+    .results-heading h1 {
+      font-size: 21px;
+    }
+    .directory-search {
+      margin-bottom: 12px;
+    }
+    &.lookup-ready .filter-actions {
+      display: none;
+    }
+    .lookup-tags {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+      margin: 0 0 12px;
+      a {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        padding: 5px 9px;
+        min-height: 36px;
+        font-size: 14px;
+        border: 1px solid var(--line);
+        border-radius: 3px;
+      }
+      a::after {
+        content: "×";
+        font-size: 18px;
+      }
+    }
+    .directory-results .table:not(.stacked-table) {
+      :is(td, th) {
+        padding: 9px 7px;
+        overflow-wrap: anywhere;
+      }
+    }
+    &[data-directory="/core/debaters/"].lookup-ready .directory-results table {
+      width: 100%;
+      table-layout: fixed;
+      th {
+        white-space: normal;
+      }
+      :is(th, td):first-child {
+        width: 3.2rem;
+        font-variant-numeric: tabular-nums;
+      }
+      :is(th, td):last-child {
+        width: 4.25rem;
+      }
+      :is(th, td):nth-child(2) {
+        width: 37%;
+      }
+      td:first-child a {
+        color: var(--muted-ink);
+      }
+    }
+  }
+}
+@media (max-width: 380px) {
+  body .lookup-directory {
+    .results-heading {
+      gap: 4px 7px;
+    }
+    .results-heading h1 {
+      font-size: 19px;
+    }
+    .results-heading .result-count {
+      font-size: 12px;
+    }
+    .lookup-trigger {
+      padding: 6px 9px;
+      gap: 4px;
+    }
+    .lookup-trigger svg {
+      display: none;
+    }
+    .directory-results .table:not(.stacked-table) {
+      font-size: 14px;
+      :is(th, td) {
+        padding: 9px 4px;
+      }
+    }
+    &[data-directory="/core/debaters/"].lookup-ready .directory-results table {
+      :is(th, td):first-child {
+        width: 2.8rem;
+      }
+      :is(th, td):last-child {
+        width: 3.4rem;
+      }
+      :is(th, td):nth-child(2) {
+        width: 36%;
+      }
+    }
+  }
+}

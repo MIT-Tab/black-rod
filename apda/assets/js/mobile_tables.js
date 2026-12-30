@@ -22,7 +22,8 @@
           !table.closest(
             `.standings-scroll, .marker-standings, .team-places, .speaker-places,
              .formset-table, .speaks-statistics-table, .infinite-rankings,
-             .team-history, .school-seasons, .paired-results`,
+             .team-history, .school-seasons, .paired-results,
+             .lookup-directory[data-directory="/core/debaters/"]`,
           ),
       );
     const schedule = document.getElementById("scheduling-latest-schedule-body");

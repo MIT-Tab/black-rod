@@ -26,7 +26,7 @@
     </div>
 {% endmacro %}
 {% block content %}
-<main class="directory" data-directory="{{ request.path }}"{% if request.path == "/core/videos/" %} data-random="{{ random_videos }}"{% endif %}>
+<main class="directory{% if directory_lookup %} lookup-directory{% endif %}" data-directory="{{ request.path }}"{% if request.path == "/core/videos/" %} data-random="{{ random_videos }}"{% endif %}>
     <header class="results-heading">
         <h1>{{ title }}</h1>
         {% include "base/_buttons.html" %}
@@ -36,18 +36,43 @@
                 {% if not pagination %}result{% if count != 1 %}s{% endif %}{% endif %}
             </span>
         {% endif %}
+        {% if directory_lookup and more_fields %}
+            <button type="button" class="lookup-trigger" aria-haspopup="dialog" aria-controls="lookup-filters" hidden>
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                    <path d="M2 7h4m4 0h12M2 17h12m4 0h4"/><circle cx="8" cy="7" r="2"/><circle cx="16" cy="17" r="2"/>
+                </svg>
+                <span>Filters</span>
+            </button>
+        {% endif %}
     </header>
     <form method="get" class="directory-search" role="search" aria-label="{{ title }}">
         <h2>Search</h2>
         {% if tag_filters %}{% include "autocomplete_media.html" %}{% endif %}
         <div class="quick-fields">
-            {% for field in quick_fields %}{{ search_field(field) }}{% endfor %}
+            {% if directory_lookup %}
+                {% for field in quick_fields %}
+                    <label class="sr-only" for="id_{{ field.name }}">{{ field.label }}</label>
+                    <input class="form-control" type="search" id="id_{{ field.name }}" name="{{ field.name }}" value="{{ field.value }}"
+                           placeholder="{% if field.name == 'q' %}Debater or school{% else %}Search {{ title|lower }}{% endif %}" enterkeyhint="search">
+                    <button type="submit" class="lookup-submit" aria-label="Search {{ title|lower }}">
+                        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                            <circle cx="10" cy="10" r="7"/><path d="m15 15 6 6"/>
+                        </svg>
+                    </button>
+                {% endfor %}
+            {% else %}
+                {% for field in quick_fields %}{{ search_field(field) }}{% endfor %}
+            {% endif %}
         </div>
         {% if more_fields or season_filters %}
             <details class="more-fields"{% if show_more %} open{% endif %}>
                 <summary>More filters</summary>
                 <div class="extra-fields">
-                    {% for field in more_fields %}{{ search_field(field) }}{% endfor %}
+                    {% if directory_lookup and season_filters %}
+                        {% for field in more_fields if field.name in ['school', 'status', 'region'] %}{{ search_field(field) }}{% endfor %}
+                    {% else %}
+                        {% for field in more_fields %}{{ search_field(field) }}{% endfor %}
+                    {% endif %}
                     {% if season_filters %}
                         <div id="div_id_season_filter" class="form-group">
                             <label for="id_{{ season_filters[0].name }}">Season activity</label>
@@ -59,9 +84,26 @@
                                 {% endfor %}
                             </div>
                         </div>
+                        {% if directory_lookup %}
+                            <details class="lookup-exact"{% for field in more_fields if field.name not in ['school','status','region'] and field.value %}{% if loop.first %} open{% endif %}{% endfor %}>
+                                <summary>Search by individual fields</summary>
+                                {% for field in more_fields if field.name not in ['school', 'status', 'region'] %}{{ search_field(field) }}{% endfor %}
+                            </details>
+                        {% endif %}
                     {% endif %}
                 </div>
             </details>
+        {% endif %}
+        {% if directory_lookup and more_fields %}
+            <dialog id="lookup-filters" aria-labelledby="lookup-title">
+                <header>
+                    <h2 id="lookup-title">Filters</h2>
+                    <button type="button" class="lookup-clear">Clear all</button>
+                    <button type="button" class="lookup-close" aria-label="Cancel filters">&times;</button>
+                </header>
+                <div class="lookup-body"></div>
+                <footer><button class="btn btn-primary" type="submit">Show results</button></footer>
+            </dialog>
         {% endif %}
         <div class="filter-actions">
             <input type="submit" class="btn btn-primary" value="Search">
