@@ -135,8 +135,8 @@ impl Driver {
         .await;
     }
 
-    async fn visit_standings_and_check_ties(&self, base: &str) {
-        self.visit(&format!("{base}/?season=2025")).await;
+    async fn visit_standings_and_check_ties(&self, base: &str, season: u16) {
+        self.visit(&format!("{base}/?season={season}")).await;
         let failures = self
             .evaluate(
                 r#"return (async () => {
@@ -166,7 +166,7 @@ impl Driver {
                 json!([]),
             )
             .await;
-        assert_eq!(failures, json!([]), "Tied ranks must fit on one line");
+        assert_eq!(failures, json!([]), "{season} ties must fit on one line");
     }
 
     async fn audit(&self, base: &str, axe: &str, pages: &[(&str, &str)]) {
@@ -235,7 +235,7 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     let axe = std::fs::read_to_string(root.join("node_modules/axe-core/axe.min.js")).unwrap();
 
     let desktop = Driver::start(false).await;
-    desktop.visit_standings_and_check_ties(&base).await;
+    desktop.visit_standings_and_check_ties(&base, 2025).await;
     desktop
         .evaluate("localStorage.setItem('theme', 'dark');", json!([]))
         .await;
@@ -245,7 +245,9 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     drop(desktop);
 
     let mobile = Driver::start(true).await;
-    mobile.visit_standings_and_check_ties(&base).await;
+    // The 2018 board includes three-digit ties, including T-127.
+    mobile.visit_standings_and_check_ties(&base, 2018).await;
+    mobile.visit_standings_and_check_ties(&base, 2025).await;
     let standings = mobile
         .evaluate(
             r#"return (async () => {
@@ -258,6 +260,7 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                     tab => tab.getBoundingClientRect().top
                 ));
                 const seasonControls = [];
+                const gridErrors = [];
                 const misfitWords = [];
                 const distortedNames = [];
                 const hosts = new Map();
@@ -273,6 +276,24 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                     const board = scroll.querySelector('table');
                     const headers = [...board.tHead.rows[0].cells];
                     const first = board.tBodies[0].rows[0];
+                    if (tab !== 'coty') {
+                        for (const line of [board.tHead.rows[0], first]) {
+                            // The stacked labels must not paint extra edges over the shared rule.
+                            const cells = [...line.cells];
+                            if (!parseFloat(getComputedStyle(line).borderBottomWidth) ||
+                                cells.slice(1, 3).some(c => getComputedStyle(c).borderWidth !== '0px')) {
+                                gridErrors.push(`${tab} row ${line.rowIndex}: split borders`);
+                            }
+                            const labels = [0, 1, 3].map(i => {
+                                const range = document.createRange();
+                                range.selectNodeContents(cells[i]);
+                                return range.getClientRects()[0];
+                            });
+                            if (!labels.every(r => r.top === labels[0].top && r.bottom === labels[0].bottom)) {
+                                gridErrors.push(`${tab} row ${line.rowIndex}: uneven rank, name and points`);
+                            }
+                        }
+                    }
                     const columns = headers.every((header, i) => {
                         const cell = first.cells[i];
                         return header.offsetWidth && cell && cell.offsetWidth &&
@@ -345,6 +366,7 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                 }
                 document.querySelector('#toty_button').click();
                 return {
+                    gridErrors,
                     columnsAligned: seasonControls.every(control => control.columns),
                     tabRows: tabTops.size,
                     tablesFit: seasonControls.every(control => control.fits),
@@ -368,6 +390,7 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
             json!([]),
         )
         .await;
+    assert_eq!(standings["gridErrors"], json!([]), "{standings}");
     assert_eq!(standings["columnsAligned"], true, "{standings}");
     assert_eq!(standings["tablesFit"], true, "{standings}");
     assert_eq!(standings["tabRows"], 1, "{standings}");

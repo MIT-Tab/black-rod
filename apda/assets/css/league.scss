@@ -780,7 +780,7 @@ body
   > :is(:nth-child(4), :nth-child(n + 5)) {
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 767.98px) {
+@media screen and (max-width: 767.98px) {
   body .standings-page .standings-tabs {
     flex-wrap: nowrap;
   }
@@ -795,12 +795,21 @@ body
     .standings-page
     .standings-scroll:has(th:nth-child(7))
     .table:not(.stacked-table) {
-    // One column for the team and both names. The five results divide
-    // the remaining width equally, independent of the longest host.
+    // Stacked names share a column. Keep the numbered results equally wide.
     width: 100%;
     table-layout: fixed;
+    // Block cells paint their own borders outside the collapsed table grid.
+    // Draw each horizontal rule across the row and let the adjacent native
+    // cells draw the vertical lines on either side of the names.
+    > :is(thead, tbody) > tr {
+      border-block: 1px solid var(--result-border);
+    }
+    > thead > tr {
+      border-bottom-width: 2px;
+    }
     > thead > tr > th:nth-child(1) {
-      width: 7.5%;
+      // Allow three-digit ties (T-127) at the same size as the points.
+      width: 2.8em;
     }
     > thead > tr > th:nth-child(3) {
       height: 0;
@@ -808,13 +817,21 @@ body
       border: 0;
       overflow: hidden;
     }
+    // A loading or empty row still spans the original desktop column count.
+    // Keep its extra header slot at zero width so the last score reaches the edge.
+    &:has(> tbody > tr > td:only-child[colspan]) > thead > tr > th:nth-child(3) {
+      display: table-cell;
+      width: 0;
+      white-space: nowrap;
+    }
     > thead > tr > th:nth-child(n + 5) {
       width: 10.5%;
     }
     > thead > tr > th:nth-child(4) {
-      width: 10.5%;
+      width: 3em;
     }
     > :is(thead, tbody) > tr > :is(th, td) {
+      border-block: 0;
       vertical-align: top;
       padding: 7px 1px;
       text-align: center;
@@ -822,6 +839,7 @@ body
     }
     > thead > tr > th:nth-child(2),
     > tbody > tr > :is(td:nth-child(2), td:nth-child(3)) {
+      border-inline: 0;
       padding-inline: 3px;
       text-align: left;
       font: 400 clamp(12px, 2.67vw, 15px)/1.37 var(--site-font);
@@ -830,11 +848,9 @@ body
       font-weight: 700;
     }
     > tbody > tr > td:nth-child(2) {
-      border-bottom: 0;
       padding-bottom: 1px;
     }
     > tbody > tr > td:nth-child(3) {
-      border-top: 0;
       padding-top: 0;
     }
     > tbody > tr > td:nth-child(3) a ~ a {
@@ -864,21 +880,25 @@ body
     > thead > tr > th:nth-child(n + 5) {
       width: 9.25%;
       @media (max-width: 349.98px) {
-        width: 8.95%;
+        width: 8.5%;
       }
+    }
+    > thead > tr > th[abbr="Q"] {
+      width: 1.5em;
     }
   }
   body .standings-page .standings-controls .watch-replay-btn {
     font-family: var(--site-font);
   }
 }
-@media (max-width: 365px) {
+@media screen and (max-width: 389.98px) {
   // Keep long surnames whole even beside five or six scoring events.
   .standings-page :is(#toty, #replay-toty) .standings-scroll tbody td:nth-child(3),
-  .standings-page :is(#soty, #noty, #replay-soty) .standings-scroll tbody td:nth-child(2) {
+  .standings-page :is(#soty, #noty, #online_quals, #replay-soty) .standings-scroll tbody td:nth-child(2) {
     font-family: "PT Sans Narrow", var(--site-font);
-    font-size: clamp(12px, 3.6vw, 13px);
   }
+}
+@media (max-width: 365px) {
   body
     .standings-page
     .standings-scroll:has(th:nth-child(7))
