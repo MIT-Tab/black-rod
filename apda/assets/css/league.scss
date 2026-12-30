@@ -872,6 +872,9 @@ body
     > thead > tr > th:nth-child(2) {
       font-weight: 700;
     }
+    > tbody > tr > :is(td:nth-child(2), td:nth-child(3)) {
+      container-type: inline-size;
+    }
     > tbody > tr > td:nth-child(2) {
       padding-bottom: 1px;
     }
