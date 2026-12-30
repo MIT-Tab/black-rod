@@ -429,7 +429,9 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
         )
         .await;
     assert_eq!(qualification, true);
-    mobile.visit(&format!("{base}/core/videos/")).await;
+    mobile
+        .visit(&format!("{base}/core/videos/?classic=1"))
+        .await;
     let directory = mobile
         .session_call(
             "/execute/async",
@@ -580,8 +582,10 @@ async fn chrome_results_preserve_page_layout_filters_and_independent_tabs() {
             r#"
         const events = document.querySelectorAll('#schedule [data-end]:not([hidden])');
         const months = document.querySelectorAll('#schedule tbody:not([hidden])');
-        const headings = document.querySelectorAll('#schedule thead th');
-        return headings.length === 3 && [...headings].every(th => th.offsetWidth && th.offsetHeight) &&
+        const headings = document.querySelectorAll('#schedule table caption');
+        return headings.length === months.length && [...headings].every(th => th.offsetWidth && th.offsetHeight) &&
+            document.getElementById('period').value === 'all' &&
+            [...months].every(body => body.querySelector('th[scope="row"] time')) &&
             events.length > 0 && [...events].every(row => row.dataset.tags.includes('novice')) &&
             months.length > 0 && [...months].every(month => month.querySelector('[data-end]:not([hidden])'));
     "#,
@@ -911,10 +915,10 @@ const PUBLIC: &[(&str, &str)] = &[
     ("/core/schools/", ".table"),
     ("/core/debaters/", ".table"),
     ("/core/teams/", ".table"),
-    ("/core/tournaments/", ".table"),
+    ("/core/tournaments/", ".table, .directory-grid"),
     ("/core/motions/", "form"),
-    ("/core/resources/", ".directory-search"),
-    ("/core/videos/", "form"),
+    ("/core/resources/", ".directory-search, .db-directory"),
+    ("/core/videos/", ".directory-search, .db-directory"),
     ("/auth/login/", "input[name='username']"),
     ("/accounts/login/", "input[name='login']"),
     ("/search/?q=smith", ".search-results tbody a"),

@@ -1,0 +1,1081 @@
+.container-fluid:has(> .browse-list) {
+  padding-inline: 0;
+}
+html.filters-open {
+  overflow: hidden;
+}
+.browse-list {
+  --text-blue: var(--link);
+  --fill: var(--nav-background);
+  --paper: var(--surface);
+  --row-grey: var(--surface-alt);
+  --rule: var(--line);
+  --outline: var(--line);
+  --quiet: var(--muted-ink);
+  --field: var(--ui-control-border, #909ca9);
+  --brick: #b12c17;
+  --system: var(--site-font);
+  --table-face: var(--site-font);
+  --previous: 46px;
+  --data-size: 14.4px;
+  --cell-y: 12px;
+  --cell-x: 12px;
+  --f-size: 18px;
+  --d-frame: 20px;
+  color: var(--ink);
+  font: 400 var(--data-size)/1.5 var(--site-font);
+  padding: 0;
+  margin: 0 auto 48px;
+  [hidden] {
+    display: none !important;
+  }
+  :is(h1, h2, h3, p, label, dl, dt, dd) {
+    margin: 0;
+  }
+  :is(h1, h2, .frame h3) {
+    font: 500 var(--f-size)/1.2 var(--site-font);
+    color: var(--ink);
+    letter-spacing: normal;
+  }
+  button:not(.btn) {
+    background: none;
+    padding: 0;
+    border: 0;
+    font: inherit;
+    color: var(--link);
+  }
+  :is(summary, button, input[type="radio"], input[type="checkbox"]) {
+    cursor: pointer;
+  }
+  input,
+  select {
+    accent-color: var(--fill);
+  }
+  :is(input[type="search"], input[type="number"], select) {
+    font: inherit;
+    color: var(--ink);
+    min-width: 0;
+    max-width: 100%;
+    min-height: 38px;
+    border: 1px solid var(--field);
+    border-radius: 4px;
+    padding: 6px 10px;
+    background: var(--paper);
+  }
+  select {
+    color: white;
+    background: var(--fill);
+    border-color: var(--fill);
+  }
+  option {
+    color: var(--ink);
+    background: var(--paper);
+  }
+  input::placeholder {
+    color: var(--quiet);
+    opacity: 1;
+  }
+  .btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 7px 12px;
+    background: var(--fill);
+    color: white;
+    font: inherit;
+    border: 1px solid var(--fill);
+    border-radius: 4px;
+  }
+  .btn:hover,
+  :is(a, button):hover {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .field-icon {
+    position: relative;
+    display: flex;
+    align-items: center;
+  }
+  .field-icon .glass {
+    position: absolute;
+    top: 50%;
+    left: 12px;
+    margin-top: -9px;
+    color: var(--quiet);
+    pointer-events: none;
+  }
+  .field-icon input[type="search"] {
+    padding-left: 38px;
+    width: 100%;
+  }
+  .frame {
+    padding: var(--d-frame);
+    border: 1px solid var(--outline);
+    border-radius: 4px;
+    background: var(--paper);
+    min-width: 0;
+  }
+  .lines {
+    font: inherit;
+    line-height: 1.5;
+    text-align: left;
+    color: inherit;
+    font-variant-numeric: tabular-nums;
+    border-collapse: collapse;
+    width: 100%;
+    margin: 0 auto 16px;
+  }
+  .lines :is(th, td) {
+    border: 1px solid var(--rule);
+    padding: var(--cell-y) var(--cell-x);
+    background: transparent;
+    vertical-align: middle;
+    color: inherit;
+    text-align: left;
+  }
+  .lines thead th {
+    font-weight: 700;
+    border-bottom-width: 2px;
+    vertical-align: bottom;
+  }
+  .browse-actions {
+    display: flex;
+    gap: 16px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: 0 0 10px;
+  }
+  .empty {
+    padding: 1rem 0;
+  }
+  :focus-visible {
+    outline: 2px solid var(--link);
+    outline-offset: 2px;
+  }
+  @media (max-width: 760px) {
+    --f-size: 17px;
+    --cell-y: 7px;
+    --cell-x: 7px;
+    --data-size: 14.5px;
+    --d-frame: 11px;
+    .lines {
+      line-height: 1.36;
+      margin-bottom: 7px;
+    }
+  }
+  @media (max-width: 380px) {
+    --f-size: 16px;
+    --d-frame: 8px;
+    --cell-x: 5px;
+    --data-size: 14px;
+  }
+  /* The same set of controls moves into a native modal on smaller screens. */
+  & {
+    width: calc(100% - clamp(32px, 7.2vw, 100px));
+    max-width: 1510px;
+    margin-top: calc(var(--previous) + 8px);
+    --facets-width: clamp(224px, 21vw, 300px);
+  }
+  .list-shell {
+    display: grid;
+    grid-template-columns: var(--facets-width) minmax(0, 1fr);
+    gap: clamp(18px, 2.5vw, 46px);
+    align-items: start;
+  }
+  & .frame.facets {
+    padding: 0;
+    overflow: visible;
+    margin: 0;
+  }
+  & .filter-actions,
+  .directory-head {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  & .filter-actions {
+    padding: 15px 18px;
+  }
+  & .filter-actions h2 {
+    font-weight: 600;
+  }
+  & .filter-actions .like-link {
+    margin-left: auto;
+    font: inherit;
+    min-height: 30px;
+  }
+  & .filter-actions .like-link:disabled {
+    visibility: hidden;
+  }
+  & .filter-actions .close-panel,
+  & .submit-row,
+  & .toggle-options {
+    display: none;
+  }
+  .facet-groups {
+    padding: 0 18px;
+  }
+  .facets :is(input, select, .like-link) {
+    font: inherit;
+  }
+  .facets button:not(.btn),
+  .db-directory button:not(.btn) {
+    color: var(--text-blue);
+  }
+  .facets button:not(.btn):is(:hover, :focus-visible),
+  .db-directory button:not(.btn):is(:hover, :focus-visible) {
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+  .facets .season-field {
+    margin: 0;
+    padding: 1px 0 17px;
+  }
+  .season-field label {
+    display: block;
+    font-weight: 600;
+    margin-bottom: 7px;
+  }
+  & .season-field select,
+  & #order-by {
+    max-width: 100%;
+    color: #fff;
+    border-color: var(--fill);
+    background-color: var(--fill);
+    height: 37px;
+    padding: 5px 10px;
+  }
+  & .season-field select {
+    width: 100%;
+  }
+  & option {
+    background: var(--paper);
+    color: var(--ink);
+  }
+  .facets .facet {
+    border-top: 1px solid var(--rule);
+    margin: 0;
+  }
+  .facets .facet > summary {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    list-style: none;
+    font-weight: 600;
+    font-size: 1.04em;
+    padding: 12px 0;
+    min-height: 47px;
+  }
+  .facets summary::-webkit-details-marker {
+    display: none;
+  }
+  .facets summary .chosen-count {
+    font-weight: 400;
+    color: var(--text-blue);
+  }
+  .facets summary .i {
+    margin-left: auto;
+    color: var(--text-blue);
+  }
+  .facets details[open] > summary .i,
+  .db-directory [aria-expanded="true"] .i {
+    transform: rotate(180deg);
+  }
+  .facet-body {
+    padding-bottom: 13px;
+  }
+  .facets .check-row,
+  .facets .match-mode,
+  .facets .match-mode label {
+    display: flex;
+    gap: 10px;
+    align-items: center;
+    cursor: pointer;
+    line-height: 1.3;
+  }
+  .facets .check-row {
+    min-height: 33px;
+    padding: 4px 0;
+  }
+  .facets .check-row:hover,
+  .facets .match-mode label:hover {
+    color: var(--text-blue);
+  }
+  .facets .check-row:has(input:checked) > span:first-of-type {
+    font-weight: 600;
+  }
+  .facets .check-row input,
+  .facets .match-mode input {
+    flex: 0 0 auto;
+    width: 16px;
+    height: 16px;
+  }
+  .facets .option-count {
+    margin-left: auto;
+    color: var(--quiet);
+    font-size: 0.93em;
+    font-variant-numeric: tabular-nums;
+  }
+  .facets .single {
+    padding: 8px 0 12px;
+  }
+  .facets .more-options,
+  .facets .within summary {
+    min-height: 34px;
+    display: flex;
+    align-items: center;
+    margin-top: 4px;
+    font: 500 0.98em var(--table-face);
+    color: var(--text-blue);
+  }
+  .facets .within summary::after {
+    content: "+";
+    font-weight: 600;
+    margin-left: 6px;
+  }
+  .facets .within[open] summary::after {
+    content: "−";
+  }
+  .facets .range-fields {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    margin: 4px 0;
+  }
+  .facets .range-fields input {
+    display: block;
+    margin-top: 4px;
+    height: 38px;
+    padding: 5px 8px;
+  }
+  .facets .range-error {
+    color: var(--brick);
+  }
+  .facets .match-mode {
+    gap: 15px;
+    margin: 0 0 12px;
+    cursor: default;
+  }
+  .facets .match-mode span {
+    color: var(--quiet);
+  }
+  .facets .match-mode label {
+    gap: 5px;
+    min-height: 26px;
+    text-transform: capitalize;
+  }
+  .facets .searchbox {
+    margin-bottom: 7px;
+  }
+  & .field-icon input {
+    font: inherit;
+    height: 38px;
+    padding: 6px 8px 6px 34px;
+  }
+  & .glass {
+    width: 16px;
+    left: 10px;
+  }
+  .facets .missing-choice {
+    margin: 8px 0;
+    color: var(--quiet);
+  }
+  .facets .facet-items:has(> .check-row:nth-child(10):not([hidden])) {
+    max-height: 298px;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 3px 6px 3px 4px;
+    margin-left: -4px;
+  }
+  .directory-head {
+    margin-bottom: 16px;
+    min-height: 36px;
+  }
+  & .directory-head h1 {
+    font-size: 1.4em;
+  }
+  .directory-head .searchbox {
+    margin-left: auto;
+    width: min(317px, 50%);
+  }
+  .directory-head #list-count {
+    color: var(--quiet);
+    white-space: nowrap;
+    font-size: 0.96em;
+    font-variant-numeric: tabular-nums;
+  }
+  .db-directory {
+    scroll-margin-top: 12px;
+  }
+  .db-directory .applied {
+    display: flex;
+    gap: 6px 9px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: -2px 0 14px;
+  }
+  .db-directory .applied button[data-remove] {
+    display: inline-flex;
+    gap: 7px;
+    align-items: center;
+    padding: 4px 9px;
+    border-radius: 4px;
+    min-height: 33px;
+    border: 1px solid var(--rule);
+    background: var(--paper);
+  }
+  .db-directory .applied span {
+    color: var(--quiet);
+  }
+  .db-directory .order-by {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 7px;
+    margin-bottom: 12px;
+    color: var(--quiet);
+  }
+  & #order-by {
+    height: 34px;
+    min-height: 34px;
+    padding: 4px 7px;
+    font: inherit;
+    width: auto;
+  }
+  & #reverse {
+    width: 34px;
+    height: 34px;
+    border: 1px solid var(--field);
+    font-size: 1.3em;
+  }
+  .db-directory .directory-grid {
+    font-variant-numeric: tabular-nums;
+    line-height: 1.4;
+  }
+  .db-directory .directory-grid :is(td, th) {
+    padding-inline: clamp(6px, 0.64vw, 12px);
+    width: auto;
+    overflow-wrap: normal;
+    word-break: normal;
+    hyphens: manual;
+  }
+  .db-directory .directory-grid thead th {
+    vertical-align: middle;
+  }
+  .db-directory .directory-grid [data-sort] {
+    font-weight: 600;
+    text-align: inherit;
+  }
+  .db-directory .directory-grid [aria-sort="ascending"] button:after {
+    content: " ↑";
+    font-weight: 400;
+  }
+  .db-directory .directory-grid [aria-sort="descending"] button:after {
+    content: " ↓";
+    font-weight: 400;
+  }
+  .db-directory .directory-grid .entry-pair:nth-of-type(odd) tr {
+    background: var(--row-grey);
+  }
+  .db-directory .directory-grid .entry-pair:nth-of-type(even) tr {
+    background: var(--paper);
+  }
+  .db-directory .directory-grid :is(td, th).extra-col {
+    width: 36px;
+    padding: 0;
+    text-align: center;
+  }
+  .directory-grid td.extra-col .row-info {
+    min-height: 43px;
+    width: 100%;
+    display: grid;
+    place-items: center;
+  }
+  &.tournaments
+    .db-directory
+    .directory-grid
+    :is(.field-4, .field-5, .field-6) {
+    text-align: right;
+  }
+  &.tournaments .db-directory .directory-grid :is(.field-0, .field-2, .field-3),
+  &.videos .db-directory .directory-grid :is(.field-0, .field-2) {
+    white-space: nowrap;
+  }
+  &.tournaments .db-directory .directory-grid .field-7 {
+    width: 21%;
+  }
+  &.tournaments .db-directory .directory-grid .field-8 {
+    width: 17%;
+  }
+  &.media .db-directory .directory-grid .field-0 {
+    width: 34%;
+  }
+  &.media .db-directory .directory-grid .field-1 {
+    width: 22%;
+  }
+  &.media .db-directory .directory-grid .field-2 {
+    min-width: 83px;
+  }
+  &.media .db-directory [data-quick],
+  .db-directory .round-tags [data-quick],
+  .more-facts button {
+    display: inline;
+    text-align: left;
+  }
+  &.videos .db-directory .directory-grid {
+    font-size: clamp(13.5px, 1.09vw, 15px);
+  }
+  &.videos .db-directory .directory-grid :is(td, th) {
+    padding-inline: clamp(5px, 0.48vw, 10px);
+  }
+  &.videos .db-directory .directory-grid .field-1 {
+    width: 15%;
+  }
+  &.videos .db-directory .directory-grid .field-3 {
+    width: 11%;
+  }
+  .db-directory .more-record td {
+    padding: 14px 18px;
+    background: var(--paper);
+  }
+  .db-directory .more-facts {
+    display: grid;
+    gap: 6px;
+    line-height: 1.5;
+  }
+  .db-directory .more-facts > div {
+    display: grid;
+    grid-template-columns: 110px 1fr;
+    gap: 12px;
+  }
+  .more-facts dt {
+    color: var(--quiet);
+  }
+  & .pager {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 5px;
+  }
+  & .pager button {
+    min-width: 39px;
+    min-height: 39px;
+    padding: 4px 8px;
+    border: 1px solid var(--rule);
+    border-radius: 2px;
+  }
+  & .pager button:hover {
+    background: var(--row-grey);
+  }
+  & .pager button[aria-current="page"] {
+    background: var(--fill);
+    color: #fff;
+    border-color: var(--fill);
+  }
+
+  .filters-modal {
+    padding: 0;
+    border: 0;
+    margin: auto auto 0;
+    color: inherit;
+    background: var(--paper);
+    width: min(100%, 510px);
+    max-width: 100%;
+    border-radius: 13px 13px 0 0;
+    max-height: 95dvh;
+    overflow: visible;
+  }
+  .filters-modal::backdrop {
+    background: rgb(10 20 30/0.4);
+  }
+  @media (max-width: 1219px) {
+    & {
+      width: calc(100% - 50px);
+      --d-frame: 14px;
+    }
+    .list-shell {
+      gap: 22px;
+    }
+    &.videos .db-directory .directory-grid :is(td, th) {
+      overflow-wrap: anywhere;
+    }
+    .db-directory .directory-grid td a {
+      overflow-wrap: break-word;
+    }
+  }
+  @media (max-width: 999px) {
+    & {
+      width: 94%;
+      margin-top: 28px;
+      --d-frame: 15px;
+    }
+    .list-shell {
+      display: block;
+    }
+    .filter-rail {
+      display: none;
+    }
+    & .frame.facets {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: min(87dvh, 790px);
+      border: 0;
+      border-radius: 12px 12px 0 0;
+      font: 400 16px/1.35 var(--system);
+    }
+    .filters-modal .filter-actions {
+      border-bottom: 1px solid var(--line);
+      padding: 10px 18px;
+      gap: 18px;
+    }
+    .filters-modal .filter-actions h2 {
+      font-size: 19px;
+    }
+    .filters-modal .filter-actions .close-panel {
+      display: grid;
+      place-items: center;
+      min-width: 42px;
+      min-height: 42px;
+      margin-right: -10px;
+      color: var(--ink);
+    }
+    .filters-modal .facet-groups {
+      flex: 1;
+      overflow-y: auto;
+      min-height: 0;
+      padding: 0 20px;
+      overscroll-behavior: contain;
+    }
+    .facets .season-field {
+      padding: 15px 0;
+    }
+    .facets .season-field select,
+    .facets .field-icon input {
+      height: 43px;
+      min-height: 43px;
+    }
+    .facets .check-row,
+    .facets .more-options {
+      min-height: 43px;
+    }
+    .facets .match-mode label {
+      min-height: 34px;
+    }
+    .facets .check-row input,
+    .facets .match-mode input {
+      width: 19px;
+      height: 19px;
+    }
+    .facets .facet-items:has(> .check-row:nth-child(10):not([hidden])) {
+      max-height: none;
+      overflow: visible;
+    }
+    .filters-modal .submit-row {
+      display: block;
+      flex: none;
+      border-top: 1px solid var(--line);
+      padding: 12px 18px calc(12px + env(safe-area-inset-bottom));
+    }
+    .submit-row .btn {
+      width: 100%;
+      font: 500 16px/1.3 var(--system);
+      min-height: 45px;
+    }
+    & .toggle-options {
+      display: inline-flex;
+      min-height: 42px;
+      gap: 6px;
+      padding: 7px 12px;
+      font: 500 15px/1.2 var(--system);
+    }
+    .directory-head .searchbox {
+      order: 0;
+      margin-left: auto;
+      width: min(40%, 285px);
+    }
+    .directory-head .toggle-options {
+      order: 1;
+    }
+    .db-directory .directory-grid td {
+      overflow-wrap: anywhere;
+    }
+  }
+  @media (max-width: 760px) {
+    & {
+      --data-size: 15px;
+      --cell-y: 11px;
+      margin-top: 19px;
+    }
+    .directory-head {
+      gap: 10px 9px;
+    }
+    .directory-head .searchbox {
+      order: 2;
+      width: 100%;
+    }
+    .directory-head .toggle-options {
+      margin-left: auto;
+    }
+    .directory-head .searchbox input {
+      height: 42px;
+      font-size: 16px;
+    }
+    .db-directory .directory-grid :is(td, th) {
+      padding-inline: 7px;
+    }
+    .db-directory .directory-grid td {
+      overflow-wrap: anywhere;
+    }
+  }
+
+  .matchup {
+    margin-inline: -13px;
+    padding: 14px 13px;
+    border-top: 1px solid var(--rule);
+  }
+  .matchup:nth-of-type(odd) {
+    background: var(--row-grey);
+  }
+  .matchup header,
+  .matchup footer,
+  .matchup .round-line {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 8px;
+  }
+  .matchup header span {
+    white-space: nowrap;
+    font-size: 14px;
+    font-variant-numeric: tabular-nums;
+  }
+  .matchup .round-line {
+    font-size: 14px;
+    color: var(--quiet);
+    margin-top: 3px;
+  }
+  .matchup .round-line span + span {
+    flex: none;
+  }
+  .db-directory .matchup h2 {
+    font: 600 17px/1.3 var(--system);
+  }
+  .db-directory .matchup h2 a {
+    color: var(--text-blue);
+  }
+  .database .matchup .sides {
+    font-size: 15px;
+    line-height: 1.35;
+    margin: 11px 0 1px;
+    table-layout: fixed;
+  }
+  & .matchup .sides :is(th, td, tr) {
+    background: transparent;
+    border: 0;
+    text-align: left;
+    vertical-align: top;
+    padding: 4px 0;
+  }
+  & .matchup .sides :is(td, th):first-child {
+    border-right: 1px solid var(--outline);
+    padding-right: 10px;
+  }
+  & .matchup .sides :is(td, th) + :is(td, th) {
+    padding-left: 12px;
+  }
+  & .matchup .sides th {
+    font-size: 14px;
+    border-bottom: 1px solid var(--outline);
+    padding-block: 2px 5px;
+  }
+  .db-directory .matchup .sides td > div {
+    display: grid;
+    grid-template-columns: 27px minmax(0, 1fr);
+    align-items: baseline;
+    gap: 4px;
+  }
+  .sides abbr {
+    font-size: 12px;
+    color: var(--quiet);
+  }
+  .db-directory .matchup .sides tbody tr:first-child td {
+    padding-top: 8px;
+  }
+  .sides td span {
+    overflow-wrap: break-word;
+  }
+  .matchup footer {
+    font-size: 14px;
+    min-height: 38px;
+    align-items: center;
+    margin-bottom: -7px;
+  }
+  .matchup footer button,
+  .matchup footer a {
+    min-height: 38px;
+    display: inline-flex;
+    gap: 5px;
+    align-items: center;
+  }
+  .round-tags {
+    margin: 8px 0 0;
+    line-height: 1.75;
+  }
+
+  @media (max-width: 660px) {
+    & {
+      width: 100%;
+      margin-top: 14px;
+    }
+    & .frame.db-directory {
+      border: none;
+      padding: 0 13px;
+    }
+    & .directory-head h1 {
+      font-size: 21px;
+    }
+    .directory-head #list-count {
+      font-size: 14px;
+    }
+    .directory-head {
+      margin: 0 0 11px;
+    }
+    .db-directory .order-by {
+      font-size: 14px;
+      gap: 5px;
+      margin-bottom: 10px;
+    }
+    .db-directory .applied {
+      margin: 0 0 11px;
+      gap: 6px;
+    }
+    .db-directory .applied button[data-remove] {
+      min-height: 36px;
+    }
+    .db-directory .directory-grid.phone {
+      table-layout: fixed;
+      width: 100%;
+      font-size: 15px;
+    }
+    .db-directory .directory-grid.phone :is(th, td) {
+      padding: 12px 7px;
+      vertical-align: middle;
+    }
+    .db-directory .directory-grid.phone th {
+      font-size: 14px;
+      vertical-align: bottom;
+      padding-block: 0;
+    }
+    .db-directory .directory-grid.phone th button {
+      min-height: 40px;
+    }
+    .db-directory .directory-grid.phone :is(td, th).extra-col {
+      width: 36px;
+      padding: 0;
+    }
+    &.tournaments .db-directory .directory-grid.phone .field-2 {
+      width: 70px;
+    }
+    &.tournaments .db-directory .directory-grid.phone .field-4 {
+      width: 58px;
+    }
+    &.tournaments .db-directory .directory-grid.phone .field-6 {
+      width: 39px;
+    }
+    &.tournaments .db-directory .directory-grid.phone .field-1 {
+      width: auto;
+      overflow-wrap: normal;
+    }
+    &.media .db-directory .directory-grid.phone .field-1 {
+      width: 32%;
+    }
+    &.media .db-directory .directory-grid.phone .field-0 {
+      width: auto;
+    }
+    .db-directory .more-facts > div {
+      grid-template-columns: 90px 1fr;
+      gap: 8px;
+    }
+    .db-directory .directory-grid.phone .more-record td {
+      padding: 12px 10px;
+    }
+    & .pager {
+      justify-content: center;
+    }
+    & .pager:not(:empty) {
+      margin: 12px 0;
+    }
+    & .pager button {
+      min-height: 43px;
+      min-width: 42px;
+    }
+  }
+  @media (max-width: 385px) {
+    & .frame.db-directory {
+      padding: 0 9px;
+    }
+    .directory-head {
+      gap: 8px;
+    }
+    & .directory-head h1 {
+      font-size: 19px;
+    }
+    .directory-head .toggle-options {
+      padding: 6px 8px;
+      font-size: 14px;
+    }
+    .directory-head #list-count {
+      font-size: 13px;
+    }
+    .db-directory .directory-grid.phone :is(th, td) {
+      padding-inline: 4px;
+      font-size: 14px;
+    }
+    &.tournaments .db-directory .directory-grid.phone .field-2 {
+      width: 61px;
+    }
+    &.tournaments .db-directory .directory-grid.phone .field-4 {
+      width: 52px;
+    }
+    &.tournaments .db-directory .directory-grid.phone .field-6 {
+      width: 31px;
+    }
+    .db-directory .directory-grid.phone :is(td, th).extra-col {
+      width: 32px;
+    }
+    .matchup {
+      margin-inline: -9px;
+      padding-inline: 9px;
+    }
+    .database .matchup .sides {
+      font-size: 14px;
+    }
+    .db-directory .matchup .sides td > div {
+      grid-template-columns: 23px minmax(0, 1fr);
+    }
+    & .pager button {
+      min-width: 36px;
+    }
+  }
+
+  & .lines.directory-grid.unstriped .entry-pair:nth-of-type(odd) > tr {
+    background: var(--row-grey);
+  }
+  & .lines.directory-grid.unstriped .entry-pair:nth-of-type(even) > tr {
+    background: var(--paper);
+  }
+  & .lines.sides.unstriped tbody tr:nth-child(n) {
+    background: transparent;
+  }
+  .facets .ordering {
+    border-top: 0;
+    border-bottom: 1px solid var(--rule);
+    margin-bottom: 6px;
+  }
+  .facets .ordering + .facet {
+    border-top: 0;
+  }
+  .facets .ordering #order-label {
+    margin-left: 6px;
+    color: var(--quiet);
+    font-weight: 400;
+    font-size: 0.9em;
+  }
+  .facets .order-controls {
+    display: flex;
+    gap: 7px;
+    align-items: center;
+    margin-bottom: 12px;
+  }
+  & .facets .order-controls #order-by {
+    height: 42px;
+    flex: 1;
+  }
+
+  /* The available width can shrink when the filter rail becomes visible. */
+  .directory-grid .cell-year {
+    display: block;
+    color: var(--quiet);
+    font-size: 0.92em;
+  }
+  .db-directory .directory-grid.phone .field-2 {
+    font-variant-numeric: tabular-nums;
+  }
+  @media (min-width: 661px) {
+    .db-directory .directory-grid.phone td,
+    .db-directory .directory-grid.mid td,
+    .db-directory .directory-grid.wide td,
+    &.videos .db-directory .directory-grid.wide :is(td, th) {
+      overflow-wrap: normal;
+    }
+    &.tournaments .db-directory .directory-grid.phone .field-2 {
+      width: 94px;
+    }
+    &.tournaments .db-directory .directory-grid.phone .field-4 {
+      width: 78px;
+    }
+    &.tournaments .db-directory .directory-grid.phone .field-6 {
+      width: 64px;
+    }
+    &.tournaments .db-directory .directory-grid.phone .field-1 {
+      width: auto;
+    }
+  }
+  @media (max-width: 360px) {
+    .db-directory .matchup .sides td > div {
+      display: block;
+    }
+    .sides td abbr {
+      display: block;
+      line-height: 1.4;
+    }
+  }
+
+  .db-directory .across .matchup {
+    display: grid;
+    align-items: start;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 2.15fr);
+    grid-template-rows: auto auto 1fr;
+    gap: 0 17px;
+    margin-inline: 0;
+    padding: 15px;
+  }
+  .db-directory .across .matchup header {
+    display: block;
+  }
+  .db-directory .across .matchup .round-line {
+    display: block;
+    margin-top: 0;
+  }
+  .db-directory .across .matchup .round-line span {
+    display: block;
+  }
+  .db-directory .across .matchup .sides {
+    grid-column: 2;
+    grid-row: 1/4;
+    margin: 0;
+    font-size: 14px;
+  }
+  .db-directory .across .matchup footer {
+    display: flex;
+    align-items: center;
+    align-self: end;
+    justify-content: flex-start;
+    flex-wrap: wrap;
+    gap: 0 14px;
+  }
+  .db-directory .across .matchup footer span:empty {
+    display: none;
+  }
+  .db-directory .across .matchup .round-tags {
+    grid-column: 1/-1;
+  }
+  @media (min-width: 661px) {
+    .db-directory .matchup:not(.across *) {
+      margin: 0;
+    }
+  }
+}

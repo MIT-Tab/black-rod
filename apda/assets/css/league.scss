@@ -1,0 +1,839 @@
+// Public results share the familiar APDAWeb table grid. The separate link
+// and control tokens also cover the pages with server-rendered filters.
+:root {
+  --result-border: var(--line);
+  --result-row: var(--surface-alt);
+}
+:root[data-theme="dark"] {
+  --result-border: #494949;
+}
+body
+  :is(
+    .btn-primary,
+    .dropdown-item.active,
+    .page-item.active .page-link,
+    .nav-pills .nav-link.active
+  ) {
+  background-color: var(--nav-background);
+  border-color: var(--nav-background);
+  color: #fff;
+}
+body
+  :is(.btn-outline-primary, .btn-link, .nav-link, .page-link):not(.dropdown-toggle):not(.active):not(
+    :hover
+  ) {
+  color: var(--link);
+}
+body .btn-outline-primary {
+  border-color: var(--link);
+}
+body
+  :is(
+    .btn-primary,
+    .btn-outline-primary,
+    .dropdown-item.active,
+    .nav-pills .nav-link.active
+  ):hover {
+  background-color: var(--nav-background);
+  color: white;
+  text-decoration: underline;
+}
+body .dropdown-menu a.dropdown-item:not(.active) {
+  color: var(--link);
+}
+body .dropdown-menu {
+  max-height: min(60vh, 25rem);
+  overflow-y: auto;
+}
+body
+  .container-fluid:has(> .standings-page, > .record.ready-record, > #schedule) {
+  padding: 0;
+}
+body .standings-page,
+body .record.ready-record {
+  color: var(--ink);
+  font: 400 14.4px/1.5 var(--site-font);
+  font-variant-numeric: tabular-nums;
+  width: calc(100% - 76px);
+  margin: 46px auto 48px;
+}
+body .standings-page {
+  width: min(calc(100% - 76px), 1152px);
+}
+body .record.ready-record {
+  max-width: 1510px;
+  grid-template-columns: minmax(0, 31.5%) minmax(0, 1fr);
+  gap: 16px 30px;
+}
+body .standings-page,
+body
+  .ready-record
+  :is(
+    .record-summary,
+    .record-history > .card,
+    .record-results > .card,
+    .school-seasons,
+    .record-videos
+  ) {
+  border: 1px solid var(--result-border);
+  border-radius: 4px;
+  padding: 20px;
+  background: var(--surface);
+  min-width: 0;
+}
+body
+  :is(.standings-page, .ready-record)
+  :is(.nav-link, .dropdown-toggle, .team-season) {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font: 500 18px/1.2 var(--site-font);
+  letter-spacing: 0;
+  padding: 8px 16px;
+  border: 0;
+  border-radius: 4px;
+  min-height: 38px;
+  text-decoration: none;
+  white-space: normal;
+}
+body .standings-page .standings-tabs .nav-link {
+  display: flex;
+}
+body .standings-page .standings-tabs .nav-link.active,
+body
+  :is(.standings-page, .ready-record)
+  :is(.nav .nav-link.active, .dropdown-toggle.active, .team-season) {
+  color: #fff;
+  background: var(--nav-background);
+  text-decoration: none;
+}
+body .standings-page .standings-tabs .nav-link:not(.active):hover,
+body .ready-record .nav-link:not(.active):hover {
+  color: var(--link);
+  background: var(--surface-hover);
+}
+body .ready-record .team-season {
+  margin-left: auto;
+  padding-inline: 10px;
+}
+body .ready-record .team-season option {
+  background: var(--surface);
+  color: var(--ink);
+}
+body .standings-page .standings-tabs {
+  margin-bottom: 10px;
+}
+body .standings-page .standings-controls {
+  margin-bottom: 12px;
+}
+body :is(.standings-page, .ready-record) .table:not(.stacked-table) {
+  border-collapse: collapse;
+  font-size: inherit;
+  font-weight: 400;
+  line-height: 1.5;
+  color: inherit;
+  margin: 0;
+}
+body :is(.standings-page, .ready-record) .table:not(.stacked-table) > thead {
+  border-top: 0;
+}
+body
+  :is(.standings-page, .ready-record)
+  .table:not(.stacked-table)
+  > :is(thead, tbody, tfoot)
+  > tr
+  > :is(th, td) {
+  border: 1px solid var(--result-border);
+  padding: 12px;
+  text-align: left;
+  background: transparent;
+  vertical-align: middle;
+  color: inherit;
+}
+body
+  :is(.standings-page, .ready-record)
+  .table:not(.stacked-table)
+  > thead
+  > tr
+  > th {
+  font-weight: 700;
+  border-bottom-width: 2px;
+  vertical-align: bottom;
+}
+body
+  :is(.standings-page, .ready-record, .directory, .search-results)
+  .table:not(.stacked-table)
+  > tbody
+  > tr:nth-child(odd):not(.shaded, :has(.short-row)) {
+  background: var(--result-row);
+}
+body
+  :is(.standings-page, .ready-record, .directory, .search-results)
+  .table:not(.stacked-table)
+  > tbody
+  > tr:nth-child(even):not(.shaded, :has(.short-row)) {
+  background: var(--surface);
+}
+body
+  .standings-page
+  #coty
+  .table
+  > tbody:nth-of-type(4n + 1)
+  > tr:not(:has(.short-row)) {
+  background: var(--result-row);
+}
+body
+  .standings-page
+  #coty
+  .table
+  > tbody:nth-of-type(4n + 3)
+  > tr:not(:has(.short-row)) {
+  background: var(--surface);
+}
+body
+  .ready-record
+  .table.paired-results
+  > tbody:nth-of-type(even)
+  > tr:first-child {
+  background: var(--surface);
+}
+body
+  :is(.standings-page, .ready-record)
+  .table:not(.stacked-table)
+  > tbody
+  > tr:is(:hover, :focus-within)
+  > td {
+  background: var(--surface-hover);
+}
+body .ready-record {
+  .record-summary .results-heading,
+  .record-results .section-heading,
+  .record-results h2.card-title,
+  .record-history h2.card-title,
+  .school-seasons > .nav {
+    display: flex;
+    min-height: 38px;
+    justify-content: space-between;
+    align-items: center;
+    margin: 0 0 14px;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+  .school-seasons > .nav {
+    justify-content: flex-start;
+    margin-right: 120px;
+    gap: 0;
+  }
+  .school-seasons .dropdown-toggle {
+    min-width: 105px;
+  }
+  .record-summary .results-heading {
+    margin-bottom: 12px;
+  }
+  .record-summary .results-heading h1 {
+    flex: 1 1 auto;
+  }
+  .results-heading h1,
+  .record-results h2,
+  .record-history :is(.card-title, h2),
+  .record-results .card-title {
+    font: 500 18px/1.2 var(--site-font);
+    color: var(--heading);
+    letter-spacing: 0;
+    word-break: normal;
+    margin-top: 0;
+  }
+  .results-heading h1,
+  .section-heading h2 {
+    margin: 0;
+  }
+  .results-heading > .btn-outline-primary {
+    padding: 6px 0;
+    border: 0;
+    font-size: 14.4px;
+  }
+  .results-heading > .btn-outline-primary:hover {
+    color: var(--link);
+    background: none;
+  }
+  .record-history > .card {
+    margin: 0 0 16px !important;
+  }
+  .record-history > .card:last-child {
+    margin-bottom: 0 !important;
+  }
+  .record-results > * + * {
+    margin-top: 16px;
+  }
+  .record-results > .card {
+    margin-bottom: 0 !important;
+  }
+  .record-results :is(.card-body, .tab-pane) {
+    min-width: 0;
+  }
+  .record-results .nav {
+    margin-block: 0;
+    gap: 0;
+  }
+  .record-details .table > tbody th {
+    font-weight: 400;
+  }
+  .record-details .table > tbody td {
+    overflow-wrap: anywhere;
+  }
+  .record-details .table ul {
+    margin: 0;
+    padding-left: 15px;
+  }
+  .record-details .table {
+    width: 100%;
+    font-size: inherit;
+  }
+  .record-details .event-facts {
+    border-top: 0;
+  }
+  .record-details .facts-labels,
+  .record-details .event-facts > div {
+    display: grid;
+    grid-template-columns: minmax(0, 42%) minmax(0, 1fr);
+    padding: 0;
+    gap: 0;
+    border: 1px solid var(--result-border);
+  }
+  .record-details .facts-labels {
+    font-weight: 700;
+    border-bottom-width: 2px;
+  }
+  .record-details .event-facts > div {
+    border-top: 0;
+  }
+  .record-details .event-facts > div:nth-child(odd) {
+    background: var(--result-row);
+  }
+  .record-details .event-facts > div:nth-child(even) {
+    background: var(--surface);
+  }
+  :is(.event-facts dt, .event-facts dd, .facts-labels span) {
+    margin: 0;
+    padding: 10px 12px;
+    overflow-wrap: anywhere;
+  }
+  .event-facts dt {
+    font-weight: 400;
+  }
+  :is(.event-facts dt, .facts-labels span:first-child) {
+    border-right: 1px solid var(--result-border);
+  }
+  .speaker-jump {
+    margin-top: 9px;
+    font-size: 14.4px;
+  }
+  .record-jump,
+  .record-brief,
+  .team-event-info {
+    display: none;
+  }
+  .record-toggle {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 7px;
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--link);
+    min-height: 40px;
+    min-width: 32px;
+  }
+  .record-toggle::after {
+    content: "";
+    border: 1.5px solid currentColor;
+    border-width: 0 1.5px 1.5px 0;
+    width: 7px;
+    height: 7px;
+    transform: translateY(-2px) rotate(45deg);
+  }
+  .record-toggle[aria-expanded="true"]::after {
+    transform: translateY(2px) rotate(225deg);
+  }
+  .table.paired-results :is(th, td):last-child:not([colspan]) {
+    padding: 0;
+    text-align: center;
+    width: 34px;
+  }
+  .table.paired-results tr > :nth-child(5) {
+    text-align: right;
+    white-space: nowrap;
+  }
+  .award-date,
+  .award-partner {
+    display: none;
+  }
+  .division,
+  .qual-note,
+  .team-event-info {
+    font-size: 0.9375em;
+    color: var(--muted-ink);
+  }
+  .division {
+    display: block;
+  }
+  .qual-note {
+    margin: 6px 0 0;
+  }
+  .award-list {
+    overflow: visible;
+  }
+  .team-history tr > :nth-child(6) {
+    text-align: right;
+  }
+  .table .btn-link {
+    padding: 0;
+    font: inherit;
+  }
+  .record-results .table:not(.stacked-table) > tbody > tr > td:first-child {
+    font-weight: 400;
+  }
+  [hidden] {
+    display: none !important;
+  }
+}
+body #schedule {
+  width: min(843px, 92%);
+  margin: 40px auto 48px;
+}
+body #schedule .season-title :is(h1, summary) {
+  font-family: "Roboto Slab", Georgia, serif;
+}
+@media (min-width: 992px) and (max-width: 1199px) {
+  body .ready-record.record {
+    width: calc(100% - 36px);
+    gap: 14px;
+  }
+  body
+    .record.ready-record
+    :is(
+      .record-summary,
+      .record-history > .card,
+      .record-results > .card,
+      .school-seasons,
+      .record-videos
+    ) {
+    padding: 12px;
+  }
+  body
+    .record.ready-record
+    .table:not(.stacked-table)
+    > :is(thead, tbody)
+    > tr
+    > :is(th, td) {
+    padding: 10px 6px;
+  }
+}
+@media (max-width: 991.98px) {
+  body .record.ready-record {
+    display: block;
+    width: min(96%, 740px);
+    margin: 15px auto 36px;
+    font-size: 15px;
+  }
+  body .record.ready-record .record-summary {
+    padding: 0 7px;
+    border: 0;
+    margin: 0 0 10px;
+  }
+  body .ready-record .record-summary .results-heading {
+    min-height: 28px;
+    margin-bottom: 0;
+  }
+  body .ready-record .results-heading h1 {
+    font-size: 20px;
+    font-weight: 600;
+  }
+  body .ready-record .record-brief {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  body .ready-record .record-brief .brief-text {
+    margin-right: auto;
+  }
+  body .ready-record .record-brief .speaker-jump {
+    margin: 0;
+    padding: 7px 0;
+    min-height: 38px;
+  }
+  body .ready-record .record-details {
+    margin: 6px 0 15px;
+  }
+  body .ready-record .record-details .record-history {
+    margin-top: 12px;
+  }
+  body .ready-record .record-results .section-heading,
+  body .ready-record .record-results h2.card-title,
+  body .ready-record .school-seasons > .nav {
+    margin-bottom: 11px;
+    min-height: 42px;
+  }
+  body
+    .ready-record
+    :is(
+      .record-history > .card,
+      .record-results > .card,
+      .school-seasons,
+      .record-videos
+    ) {
+    padding: 10px 8px;
+  }
+  body .ready-record :is(.nav-link, .dropdown-toggle, .team-season) {
+    font-size: 16px;
+    min-height: 39px;
+    padding: 8px 12px;
+  }
+  body
+    .ready-record
+    .table:not(.stacked-table)
+    > :is(thead, tbody)
+    > tr
+    > :is(th, td) {
+    padding: 10px 7px;
+    line-height: 1.4;
+    overflow-wrap: anywhere;
+  }
+  body
+    .ready-record
+    .table.paired-results
+    tr:not(.award-details)
+    > :is(:first-child, :nth-child(3)),
+  body
+    .ready-record
+    .table.team-history
+    tr
+    > :is(:nth-child(3), :nth-child(4), :nth-child(5), :nth-child(7)),
+  body .ready-record .school-seasons .table tr > :first-child:not([colspan]) {
+    display: none;
+  }
+  body .ready-record .table.paired-results tr > :nth-child(5) {
+    white-space: normal;
+  }
+  body .ready-record .table.paired-results tr > :last-child:not([colspan]) {
+    padding: 0;
+  }
+  body .ready-record :is(.award-date, .award-partner, .team-event-info) {
+    display: block;
+  }
+  body .ready-record .team-event-info {
+    margin-top: 2px;
+  }
+  body .ready-record .table.paired-results .award-details td {
+    padding: 10px;
+    line-height: 1.7;
+  }
+  body .ready-record .team-history th:nth-child(6) {
+    width: 64px;
+  }
+  body .ready-record .team-history td:first-child {
+    width: 27%;
+  }
+  body .ready-record .school-seasons .nav {
+    margin-right: 104px;
+  }
+  body .ready-record .school-seasons .dropdown-toggle {
+    min-width: 97px;
+  }
+  body .ready-record .school-seasons .school-tab-label {
+    display: inline;
+  }
+  body .ready-record .speaker-places .table tr > :first-child,
+  body .ready-record .team-places .table tr > :first-child {
+    width: 19%;
+    white-space: normal;
+  }
+  body .ready-record .team-places .table tr > :nth-child(2) {
+    width: 31%;
+  }
+  body .ready-record .team-places .table tr > :nth-child(3) {
+    width: 50%;
+  }
+  body .standings-page {
+    width: 100%;
+    margin-top: 10px;
+    border: 0;
+    padding: 0 6px;
+  }
+  body .standings-page .standings-tabs .nav-link {
+    min-height: 42px;
+    padding: 7px 3px;
+    font-size: clamp(12px, 3.5vw, 17px);
+  }
+  body .standings-page .standings-scroll .table {
+    font-family: "Source Sans 3 Variable", var(--site-font);
+    font-size: clamp(11px, 3.12vw, 15px);
+  }
+  body
+    .standings-page
+    .standings-scroll
+    .table:not(.stacked-table)
+    > :is(thead, tbody)
+    > tr
+    > :is(th, td) {
+    padding: 8px 3px;
+    line-height: 1.32;
+  }
+  body .standings-page .standings-controls .dropdown-toggle {
+    font-size: 15px;
+  }
+}
+@media (max-width: 700px) {
+  body #schedule {
+    width: calc(100% - 28px);
+    margin-top: 14px;
+  }
+}
+@media (max-width: 550px) {
+  body .ready-record .team-places .table tr > :first-child {
+    width: 22%;
+  }
+  body .ready-record .team-places .table tr > :nth-child(2) {
+    width: 29%;
+  }
+  body .ready-record .team-places .table tr > :nth-child(3) {
+    width: 49%;
+  }
+  body
+    .record.ready-record
+    .table:not(.stacked-table)
+    > :is(thead, tbody)
+    > tr
+    > :is(th, td) {
+    padding: 9px 6px;
+  }
+  body
+    .record.ready-record
+    .table.paired-results
+    tr
+    > :last-child:not([colspan]) {
+    padding: 0;
+  }
+  body .ready-record .table.team-history th:last-of-type {
+    width: 65px;
+  }
+  body .ready-record .record-results .section-heading h2,
+  body .ready-record .record-results .card-title {
+    font-size: 16px;
+  }
+}
+@media (max-width: 413px) {
+  body .ready-record .school-seasons .school-tab-label {
+    display: none;
+  }
+  body .ready-record :is(.nav-link, .dropdown-toggle, .team-season) {
+    font-size: 15px;
+    padding: 7px 10px;
+  }
+  body .ready-record .record-brief {
+    gap: 8px;
+    font-size: 14px;
+  }
+  body .ready-record .record-brief .brief-text {
+    flex: 1 1 120px;
+  }
+  body .ready-record .record-results .team-places .table {
+    font-size: 14px;
+  }
+}
+@media (max-width: 355px) {
+  body .ready-record .record-brief {
+    gap: 7px;
+    font-size: 13.5px;
+  }
+  body .ready-record .team-places .section-heading .nav-link,
+  body .ready-record .speaker-places .section-heading .nav-link {
+    padding-inline: 6px;
+  }
+  body .ready-record .school-seasons .nav-link {
+    padding-inline: 7px;
+  }
+  body
+    .standings-page
+    .standings-scroll
+    .table:not(.stacked-table)
+    > :is(thead, tbody)
+    > tr
+    > :is(th, td) {
+    padding-inline: 2px;
+  }
+}
+
+body .standings-page .standings-controls .dropdown-toggle.nav-link,
+body
+  .standings-page
+  .standings-controls
+  .dropdown-toggle.nav-link:is(:hover, :focus-visible) {
+  color: white;
+  background: var(--nav-background);
+}
+body .ready-record .school-seasons .school-tab-label::before {
+  content: " ";
+  white-space: pre;
+}
+body .ready-record .record-results .table.paired-results thead th {
+  overflow-wrap: normal;
+  white-space: nowrap;
+}
+body .ready-record .table.paired-results tr > :nth-child(5) {
+  width: 76px;
+}
+body .ready-record .table.paired-results .award-details td {
+  text-align: left;
+}
+@media (max-width: 576px) {
+  body .ready-record .record-results .table.paired-results thead th {
+    font-size: 14px;
+  }
+  body .ready-record .record-results .table.paired-results tr > :nth-child(5) {
+    width: 66px;
+  }
+  body .ready-record .record-results .table.paired-results tr > :nth-child(4) {
+    width: 32%;
+    overflow-wrap: normal;
+  }
+  body
+    .ready-record
+    .record-results
+    .table.paired-results
+    tr
+    > :last-child:not([colspan]) {
+    width: 29px;
+  }
+  body .ready-record .record-results .table.paired-results .record-toggle {
+    min-width: 27px;
+  }
+  body
+    .ready-record
+    :is(.team-places, .speaker-places)
+    .table:not(.stacked-table)
+    > tbody
+    > tr
+    > td:first-child {
+    overflow-wrap: normal;
+  }
+}
+
+body .ready-record .team-history.table tr > :nth-child(6) {
+  text-align: right;
+}
+body .ready-record .table:not(.stacked-table) tr > .division {
+  color: var(--muted-ink);
+}
+body
+  .standings-page
+  .standings-scroll
+  .table:not(.stacked-table)
+  tr
+  > :nth-child(n + 4):not([colspan], .short-row) {
+  text-align: center;
+}
+body
+  .standings-page
+  .standings-scroll
+  .table:not(.stacked-table)
+  > tbody
+  > tr
+  > :is(:nth-child(4), :nth-child(n + 5)) {
+  font-variant-numeric: tabular-nums;
+}
+@media (max-width: 767.98px) {
+  body .standings-page .standings-tabs {
+    flex-wrap: nowrap;
+  }
+  body .standings-page .standings-tabs .nav-item {
+    min-width: 0;
+  }
+  body .standings-page .standings-tabs .nav-link {
+    padding-inline: 3px;
+    font-size: clamp(12px, 3.3vw, 16px);
+  }
+  body
+    .standings-page
+    .standings-scroll:has(th:nth-child(7))
+    .table:not(.stacked-table) {
+    > thead > tr > th:nth-child(3) {
+      padding: 0;
+      border: 0;
+    }
+    > tbody > tr > td {
+      vertical-align: top;
+    }
+    > tbody > tr > td:nth-child(2) {
+      border-bottom: 0;
+      padding-bottom: 1px;
+    }
+    > tbody > tr > td:nth-child(3) {
+      border-top: 0;
+      padding-top: 1px;
+    }
+    tr > :nth-child(n + 5) {
+      padding-inline: 2px;
+    }
+    td:nth-child(n + 5) a,
+    td:nth-child(n + 5) .marker-name {
+      overflow-wrap: normal;
+    }
+    > tbody > tr > td:nth-child(4) {
+      font-weight: 600;
+    }
+  }
+}
+@media (max-width: 435px) {
+  body
+    .standings-page
+    .standings-scroll:has(th:nth-child(10))
+    .table:not(.stacked-table) {
+    tr > :nth-child(n + 5) {
+      padding-inline: 1px;
+    }
+    tr > :nth-child(n + 4) {
+      font-family: "PT Sans Narrow", var(--site-font);
+    }
+  }
+}
+@media (max-width: 365px) {
+  body
+    .standings-page
+    .standings-scroll:has(th:nth-child(7))
+    .table:not(.stacked-table) {
+    tr > :nth-child(n + 5) {
+      padding-inline: 1px;
+    }
+    td:nth-child(2),
+    td:nth-child(3) {
+      font-family: "PT Sans Narrow", var(--site-font);
+    }
+  }
+}
+@media (max-width: 991px) {
+  body .directory:has(.standings-scroll) .table-container {
+    width: 100%;
+    min-width: 0;
+  }
+  body .directory:has(.standings-scroll) .standings-scroll {
+    max-width: 100%;
+    margin-inline: 0;
+  }
+}
+
+body .standings-controls .nav .nav-link.dropdown-toggle {
+  background: var(--nav-background);
+  color: white;
+}
+body .ready-record .record-results .nav-link.dropdown-toggle {
+  color: white;
+}
+body .standings-controls .nav .nav-link.dropdown-toggle:is(:hover,:focus-visible),
+body .standings-page .standings-controls .nav-link.dropdown-toggle[aria-expanded="true"] {
+  background: var(--nav-background);
+  color: white;
+  text-decoration: underline;
+}

@@ -285,7 +285,8 @@ pub(crate) async fn render_page(
     let default = query
         .get("default")
         .map(|value| value.as_ref())
-        .unwrap_or("members");
+        .filter(|tab| matches!(*tab, "members" | "coty"))
+        .unwrap_or(if quals.is_empty() { "members" } else { "coty" });
     let common = crate::web::base_context(state, &user, uri);
     let quals_val: Vec<_> = quals.into_iter().map(crate::web::from_json).collect();
     let props = context! {

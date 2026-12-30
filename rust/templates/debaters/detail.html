@@ -1,6 +1,7 @@
 {% extends "base/detail.html" %}
 {% load tags %}
 {% set display_school = primary_school or object.school %}
+{% block record_class %}debater-record{% endblock %}
 {% block extra_head %}
     {{ block.super }}
     <meta name="llm:api:debater" content="{% url 'api:debater_detail' object.id %}">
@@ -385,7 +386,7 @@
                     <tbody>
                         {% for tournament in results %}
                             {% set has_card = tournament.tab_card and user.is_authenticated %}
-                            <tr class="shaded">
+                            <tr class="shaded" data-appearance>
                                 <td colspan="2">
                                     <a href="{{ tournament.tournament.get_absolute_url }}">{{ tournament.tournament.name }}</a>
                                 </td>
@@ -414,7 +415,7 @@
                             </tr>
                             {% for type, award in tournament.data %}
                                 {% if award.place > 0 %}
-                                <tr>
+                                <tr data-award="{{ type }}">
                                     {% if type == 'team' %}
                                         <td></td>
                                         <td class="short-row">{{ award.get_type_of_place_display }} Team Award</td>

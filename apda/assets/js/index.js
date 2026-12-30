@@ -6,6 +6,8 @@ import "@fontsource/pt-sans-narrow/latin-400.css";
 import "@fontsource/pt-sans-narrow/latin-700.css";
 import "../css/app.scss";
 import "../css/dark-mode.scss";
+import "../css/league.scss";
+import initPublicRecord from "./public_record";
 
 import initHoverPrefetch from "./prefetch";
 import initLeaderboard from "./grid_leaderboard";
@@ -35,6 +37,21 @@ document.addEventListener("dal-element-initialized", ({ detail }) => {
 
 function initPageModules() {
   initHoverPrefetch();
+  initPublicRecord();
+  const directory = document.querySelector("main[data-directory]");
+  if (
+    directory &&
+    ["/core/tournaments/", "/core/videos/", "/core/resources/"].includes(
+      directory.dataset.directory,
+    ) &&
+    !new URLSearchParams(window.location.search).has("classic")
+  ) {
+    import(/* webpackChunkName: "browse" */ "./browse")
+      .then(({ default: browse }) => browse(directory))
+      .catch(() => {
+        // The server listing remains usable if its enhancement cannot load.
+      });
+  }
   document
     .querySelectorAll("select.select2-hidden-accessible")
     .forEach(labelAutocomplete);

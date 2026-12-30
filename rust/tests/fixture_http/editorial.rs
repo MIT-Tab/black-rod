@@ -612,6 +612,24 @@ async fn resources_require_a_claimed_author_and_enforce_edit_and_view_permission
     assert_eq!(material.1[header::VARY], "Cookie");
     assert!(material.2.contains("Private workshop material"));
     assert!(material.2.contains("Resource Coauthor"));
+    let browse = "/core/resources/?browse=1";
+    let guest_index = support::send(&app, "GET", browse, &[], "").await;
+    assert_eq!(guest_index.0, StatusCode::OK);
+    assert_eq!(guest_index.1[header::CACHE_CONTROL], "private, no-store");
+    assert_eq!(guest_index.1[header::VARY], "Cookie");
+    assert!(!guest_index.2.contains("Resource Coauthor"));
+    assert!(
+        !viewer
+            .get(&app, browse)
+            .await
+            .2
+            .contains("Resource Coauthor")
+    );
+    let writer_index = writer.get(&app, browse).await;
+    assert!(writer_index.2.contains("Resource Coauthor"));
+    assert!(writer_index.2.contains("cross examination"));
+    assert!(!writer_index.2.contains("example.invalid/handbook"));
+    assert!(!writer_index.2.contains("Private workshop material"));
     let page = Html::parse_document(&material.2);
     assert!(
         page.select(&Selector::parse("a[href='http://example.invalid/handbook']").unwrap())
@@ -660,6 +678,9 @@ async fn resources_require_a_claimed_author_and_enforce_edit_and_view_permission
     let public = support::send(&app, "GET", detail, &[], "").await;
     assert_eq!(public.0, StatusCode::OK);
     assert!(public.2.contains("Revised Debate Workshop"));
+    let updated_index = support::send(&app, "GET", browse, &[], "").await;
+    assert!(updated_index.2.contains("Revised Debate Workshop"));
+    assert!(!updated_index.2.contains("Resource Coauthor"));
     assert!(!public.2.contains("Resource Coauthor"));
     let tags = sqlx::query_scalar::<_, String>(
         "SELECT t.name FROM core_resourcetag t JOIN core_taggedresource r ON r.tag_id=t.id",

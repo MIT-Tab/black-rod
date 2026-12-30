@@ -28,7 +28,7 @@
 #apda-mobile-drawer {
   --apda-nav-font: "Roboto Slab", Georgia, serif;
   --apda-nav-bg: #025fb0;
-  --apda-nav-link: #025fb0;
+  --apda-nav-link: #396b94;
 }
 :is([data-darkmode="dark"], [data-theme="dark"])
   :is(.apda-unified-nav, #apda-mobile-drawer) {

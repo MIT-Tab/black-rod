@@ -1,5 +1,6 @@
 {% extends "base/detail.html" %}
 {% load tags %}
+{% block record_class %}school-record{% endblock %}
 {% block extra_head %}
     {{ block.super }}
     <meta name="llm:api:school" content="{% url 'api:school_detail' object.id %}?season={{ current_season }}">
@@ -93,10 +94,10 @@
     <section class="school-seasons">
         <ul class="nav nav-pills" id="school_info_pills" role="tablist" aria-label="School results">
             <li class="nav-item">
-                <a class="nav-link {% if default == 'members' %}active{% endif %}" id="_members" data-ui-tab href="#members">Members</a>
+                <a class="nav-link {% if default == 'coty' %}active{% endif %}" id="_COTY" data-ui-tab href="#coty">COTY<span class="school-tab-label"> breakdown</span></a>
             </li>
             <li class="nav-item">
-                <a class="nav-link {% if default == 'coty' %}active{% endif %}" id="_COTY" data-ui-tab href="#coty">COTY<span class="school-tab-label"> breakdown</span></a>
+                <a class="nav-link {% if default == 'members' %}active{% endif %}" id="_members" data-ui-tab href="#members">Members</a>
             </li>
         </ul>
         <div class="tab-content" id="school_info">
@@ -149,6 +150,7 @@
                         {% endfor %}
                     </tbody>
                 </table>
+                {% if quals %}<p class="qual-note">* Qualified for the National Championship</p>{% endif %}
             </div>
         </div>
     </section>

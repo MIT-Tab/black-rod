@@ -1,6 +1,6 @@
 {% extends "base/base.html" %}
 {% block content %}
-<main class="record {% block record_class %}{% endblock %}">
+<main class="record {% block record_class %}{% endblock %}" data-record-id="{{ object.id }}">
     <header class="record-summary">
         <div class="results-heading">
             <h1>{% block record_heading %}{{ object }}{% endblock %}</h1>

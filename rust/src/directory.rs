@@ -1,3 +1,4 @@
+mod browse;
 mod legacy;
 
 use std::collections::HashMap;
@@ -1246,6 +1247,16 @@ pub(crate) async fn page(
         Kind::Resources { owned } => resource_filters(&mut filters, &raw, &user, owned),
         _ => (),
     }
+    // This is an alternative representation of the same listings. In particular,
+    // apply the session's resource visibility rules before reading any rows.
+    if uri.query() == Some("browse=1")
+        && matches!(
+            uri.path(),
+            "/core/tournaments/" | "/core/videos/" | "/core/resources/"
+        )
+    {
+        return browse::response(&state, kind, &filters).await;
+    }
     if uri.path().ends_with("/random") {
         return random_media(&state, &user, &uri, kind, filters).await;
     }
@@ -1674,6 +1685,7 @@ pub(crate) async fn page(
         school_abbreviations,
         messages, quick_fields, more_fields, show_more, season_filters,
         title => kind.title(), buttons, rows, columns, pagination,
+        random_videos => if user.can_view_video { "all" } else if user.can_view_private_videos { "accounts" } else { "public" },
         count, first => offset + 1, last => offset + rows.len() as i64,
         random_url => is_media.then(|| format!("{}random", uri.path())),
         clear_url => (is_motion || !query.is_empty()).then_some(uri.path()),

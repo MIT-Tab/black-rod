@@ -42,13 +42,15 @@
         </dialog>
     {% endif %}
 {% endfor %}
-<table class="table table-hover ">
+<table class="table table-hover team-history">
     <thead>
         <th>Place</th>
         <th>Tournament</th>
         <th>Date</th>
         <th>Season</th>
         <th>Type / Record</th>
+        <th title="Team of the Year points counted in the standings">TOTY pts</th>
+        {% if user.is_authenticated %}<th>Tab card</th>{% endif %}
     </thead>
     <tbody>
         {% for result in results %}
@@ -74,10 +76,14 @@
                     <td>{{ result.tournament.get_season_display }}</td>
                     <td>{{ result.record }}</td>
                 {% endif %}
+                <td>{% if result.counted_points %}{{ result.counted_points|number }}{% else %}—{% endif %}</td>
+                {% if user.is_authenticated %}
+                    <td>{% if result.tab_card %}<button type="button" class="btn btn-link" data-ui-dialog="tournament_{{ result.tournament.id }}">Tab card</button>{% else %}—{% endif %}</td>
+                {% endif %}
             </tr>
         {% empty %}
             <tr>
-                <td colspan="5">
+                <td colspan="{% if user.is_authenticated %}7{% else %}6{% endif %}">
                     <center>There are no results of this type.</center>
                 </td>
             </tr>
