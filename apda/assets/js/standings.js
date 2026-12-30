@@ -7,10 +7,12 @@ const eventHosts = new Map([
   ["Bentley University", "Bentley"],
   ["Binghamton University", "Binghamton"],
   ["Bowdoin College", "Bowdoin"],
+  ["Catholic University", "Catholic"],
+  ["Moody Bible Institute", "Moody Bible"],
+  ["Providence College", "Providence"],
   ["University of Albany", "Albany"],
   ["University of Delaware", "Delaware"],
   ["University of Massachusetts Amherst", "UMass"],
-  ["Providence College", "Providence"],
 ]);
 
 const shortHosts = new Map([
@@ -20,6 +22,8 @@ const shortHosts = new Map([
   ["Berkeley", "Berk."],
   ["Binghamton", "Bing"],
   ["Bowdoin", "Bowd."],
+  ["Bucknell", "Buck."],
+  ["Catholic", "CUA"],
   ["Chicago", "UChi"],
   ["Columbia", "Col."],
   ["Cornell", "Corn."],
@@ -28,11 +32,15 @@ const shortHosts = new Map([
   ["Fordham", "Ford."],
   ["Harvard", "Harv."],
   ["Haverford", "Haver."],
+  ["Hopkins", "JHU"],
   ["Middlebury", "Midd."],
+  ["Moody Bible", "Moody"],
   ["Mount Holyoke", "MHC"],
   ["Northwestern", "NW"],
   ["Providence", "Prov."],
+  ["Skidmore", "Skid."],
   ["Stanford", "Stan."],
+  ["Syracuse", "Syr."],
   ["Temple", "Tem."],
   ["Villanova", "Nova"],
   ["Wellesley", "Well."],
@@ -64,7 +72,7 @@ function setLabel(label, text, fontSize) {
     content.title = original;
     content.setAttribute("aria-label", original);
   }
-  if (fontSize) content.style.fontSize = `${fontSize}px`;
+  if (fontSize) content.style.fontSize = fontSize;
   label.replaceChildren(content);
 }
 
@@ -72,6 +80,13 @@ function restore(table) {
   table
     .querySelectorAll(".standings-abbr")
     .forEach((label) => label.replaceWith(label.title || label.textContent));
+}
+
+// Measure in em so the same text can be sized for different columns.
+function measureInEms(style) {
+  const ctx = document.createElement("canvas").getContext("2d");
+  ctx.font = `${style.fontWeight} 100px ${style.fontFamily}`;
+  return (text) => ctx.measureText(text).width / 100;
 }
 
 // Check a host once per layout, in the same regular face used for the score
@@ -92,9 +107,7 @@ function tournamentLabels(schools, table) {
   const room = column ? (width * column) / 100 - 3 : available;
   const size = parseFloat(style.fontSize);
   const minSize = Math.max(9, Math.min(width * 0.0225, 10.5));
-  const ctx = document.createElement("canvas").getContext("2d");
-  ctx.font = `100px ${style.fontFamily}`;
-  const measure = (text) => ctx.measureText(text).width / 100;
+  const measure = measureInEms(style);
   const known = new Map();
 
   function hostLabel(part) {
@@ -117,7 +130,28 @@ function tournamentLabels(schools, table) {
       known.set(name, { text: hosts.join(" / "), fitted });
     }
     const { text, fitted } = known.get(name);
-    setLabel(link, text, fitted < size ? fitted : null);
+    setLabel(link, text, fitted < size ? `${fitted}px` : null);
+  });
+}
+
+// A long surname can exceed the stacked column by just a few pixels. Let the
+// actual cell width set its maximum type size, even on a currently hidden tab.
+function fitDebaterNames(table) {
+  if (!table.matches(".standings-page table:has(th:nth-child(7))")) return;
+  const links = table.querySelectorAll(
+    'tbody td:is(:nth-child(2), :nth-child(3)) a[href*="/core/debaters/"]',
+  );
+  if (!links.length) return;
+  const measure = measureInEms(getComputedStyle(links[0]));
+  links.forEach((link) => {
+    if (link.childElementCount) return;
+    const name = link.textContent.trim();
+    const longest = Math.max(...name.split(/[\s-]+/).map(measure));
+    // Shorter words fit even in the smallest column. Reserve half a percent
+    // for rounding and never enlarge or abbreviate a person's name.
+    if (longest > 7) {
+      setLabel(link, name, `clamp(9.5px, ${99.5 / longest}cqi, 1em)`);
+    }
   });
 }
 
@@ -140,7 +174,10 @@ function compactLabels(table, schools) {
         setLabel(label, shortName(label.textContent.trim(), schools));
       }
     });
-  if (!club) tournamentLabels(schools, table);
+  if (!club) {
+    tournamentLabels(schools, table);
+    if (window.innerWidth < 768) fitDebaterNames(table);
+  }
 }
 
 export default function initStandings() {

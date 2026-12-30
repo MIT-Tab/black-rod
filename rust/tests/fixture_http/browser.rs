@@ -245,6 +245,40 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     drop(desktop);
 
     let mobile = Driver::start(true).await;
+    // These archived Speaker boards include a long host and an 18-letter surname.
+    for (year, selector, word) in [
+        (2011, "abbr[title='Catholic University']", "Catholic"),
+        (2015, "a[href='/core/debaters/2588']", "Venkatasubramanian"),
+    ] {
+        mobile
+            .visit(&format!("{base}/?season={year}&default=soty"))
+            .await;
+        let intact = mobile
+            .evaluate(
+                r#"return (async () => {
+                    await document.fonts.ready;
+                    const [selector, word] = arguments;
+                    const link = document.querySelector('#soty tbody ' + selector);
+                    if (!link) return false;
+                    const nodes = document.createTreeWalker(link, NodeFilter.SHOW_TEXT);
+                    for (let text = nodes.nextNode(); text; text = nodes.nextNode()) {
+                        const start = text.data.indexOf(word);
+                        if (start < 0) continue;
+                        const range = document.createRange();
+                        range.setStart(text, start);
+                        range.setEnd(text, start + word.length);
+                        const rect = range.getBoundingClientRect();
+                        const cell = link.closest('td').getBoundingClientRect();
+                        return range.getClientRects().length === 1 && rect.width > 0 &&
+                            rect.left >= cell.left - 1 && rect.right <= cell.right + 1;
+                    }
+                    return false;
+                })();"#,
+                json!([selector, word]),
+            )
+            .await;
+        assert_eq!(intact, true, "{year} should show {word} on one line");
+    }
     // The 2018 board includes three-digit ties, including T-127.
     mobile.visit_standings_and_check_ties(&base, 2018).await;
     mobile.visit_standings_and_check_ties(&base, 2025).await;
