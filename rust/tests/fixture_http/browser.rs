@@ -264,6 +264,7 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                 const misfitWords = [];
                 const distortedNames = [];
                 const hosts = new Map();
+                const compressedHosts = [];
                 let sharedHosts = 0;
                 let consistentHosts = true;
                 let breakdown;
@@ -321,6 +322,10 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                     if (tab !== 'coty') {
                         for (const link of board.querySelectorAll('tbody td:nth-child(n+5) a')) {
                             const label = link.textContent.trim();
+                            const style = getComputedStyle(link.firstElementChild || link);
+                            if (style.fontFamily.includes('Narrow') || parseFloat(style.letterSpacing) < 0) {
+                                compressedHosts.push(label);
+                            }
                             if (tab === 'soty' && hosts.has(link.href)) {
                                 sharedHosts++;
                                 consistentHosts &&= hosts.get(link.href) === label;
@@ -377,6 +382,9 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                     misfitWords,
                     distortedNames,
                     hostLabels: consistentHosts && sharedHosts > 0,
+                    missingHosts: ['Brown', 'Brown II', 'Fordham', 'Harvard', 'Drexel', 'Rutgers']
+                        .filter(name => ![...hosts.values()].includes(name)),
+                    compressedHosts,
                     breakdown,
                     equalScores: Math.max(...[...row.cells].slice(4).map(c => c.offsetWidth)) -
                         Math.min(...[...row.cells].slice(4).map(c => c.offsetWidth)) <= 1,
@@ -399,6 +407,8 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     assert_eq!(standings["misfitWords"], json!([]), "{standings}");
     assert_eq!(standings["distortedNames"], json!([]), "{standings}");
     assert_eq!(standings["hostLabels"], true, "{standings}");
+    assert_eq!(standings["missingHosts"], json!([]), "{standings}");
+    assert_eq!(standings["compressedHosts"], json!([]), "{standings}");
     assert_eq!(standings["phoneFont"], true, "{standings}");
     assert_eq!(standings["equalScores"], true, "{standings}");
     assert_eq!(

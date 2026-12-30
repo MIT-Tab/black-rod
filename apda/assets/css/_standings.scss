@@ -145,8 +145,8 @@
     // from the actual names, with a local scrollbar for exceptionally wide rows.
     tbody td:nth-child(n+5) :is(a, .marker-name) {
       display: block;
-      font-family: "PT Sans Narrow", "Source Sans 3 Variable", sans-serif;
-      font-size: clamp(0.625rem, 2.7vw, 0.9375rem);
+      font-family: var(--site-font);
+      font-size: clamp(0.625rem, 2.5vw, 0.8125rem);
       line-height: 1.4;
       margin-top: 0.15em;
     }
@@ -207,16 +207,6 @@
   }
   :is(#soty, #replay-soty, #noty, #online_quals) .standings-scroll tbody td:nth-child(3) {
     &, a { color: var(--muted-ink); }
-  }
-}
-
-@media screen and (max-width: 349.98px) {
-  // On a six-score board, use the same narrow face as the event names.
-  .standings-page .standings-scroll:has(th:nth-child(10)) .table {
-    tbody td:is(:nth-child(2), :nth-child(3)) {
-      font-family: "PT Sans Narrow", "Source Sans 3 Variable", sans-serif;
-    }
-    tbody td:nth-child(n+5) a { font-size: 0.59375rem; }
   }
 }
 

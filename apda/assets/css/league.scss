@@ -780,6 +780,19 @@ body
   > :is(:nth-child(4), :nth-child(n + 5)) {
   font-variant-numeric: tabular-nums;
 }
+// Use the same host label in five- and six-score tables, including replay
+// and the sortable directories. The latter have automatic column widths.
+@media screen and (max-width: 991.98px) {
+  .standings-scroll {
+    --six-score-width: 9.45%;
+    @media (max-width: 374.98px) {
+      --six-score-width: 9.25%;
+    }
+    @media (max-width: 349.98px) {
+      --six-score-width: 8.6%;
+    }
+  }
+}
 @media screen and (max-width: 767.98px) {
   body .standings-page .standings-tabs {
     flex-wrap: nowrap;
@@ -796,8 +809,20 @@ body
     .standings-scroll:has(th:nth-child(7))
     .table:not(.stacked-table) {
     // Stacked names share a column. Keep the numbered results equally wide.
+    --score-width: 10.5%;
+    @media (max-width: 349.98px) {
+      --score-width: 10.2%;
+    }
     width: 100%;
     table-layout: fixed;
+    // Keep names, ranks and totals on the same baseline, in regular PT Sans.
+    @media (max-width: 389.98px) {
+      font-size: clamp(11px, 3.08vw, 12px);
+    }
+    // The online qualifiers board also has a qualification column.
+    &:has(th[abbr="Q"]) {
+      font-size: clamp(10px, 2.8vw, 15px);
+    }
     // Block cells paint their own borders outside the collapsed table grid.
     // Draw each horizontal rule across the row and let the adjacent native
     // cells draw the vertical lines on either side of the names.
@@ -825,7 +850,7 @@ body
       white-space: nowrap;
     }
     > thead > tr > th:nth-child(n + 5) {
-      width: 10.5%;
+      width: var(--score-width);
     }
     > thead > tr > th:nth-child(4) {
       width: 3em;
@@ -842,7 +867,7 @@ body
       border-inline: 0;
       padding-inline: 3px;
       text-align: left;
-      font: 400 clamp(12px, 2.67vw, 15px)/1.37 var(--site-font);
+      font: 400 1em/1.37 var(--site-font);
     }
     > thead > tr > th:nth-child(2) {
       font-weight: 700;
@@ -863,11 +888,14 @@ body
     > tbody > tr > td:nth-child(4) {
       font-weight: 700;
     }
-    > tbody > tr > td:nth-child(n + 5) :is(a, .marker-name) {
-      font: 400 clamp(10px, 2.65vw, 12px)/1.37 var(--site-font);
-      margin-top: 1px;
-      letter-spacing: -0.2px;
-      overflow-wrap: anywhere;
+    > tbody > tr > td:nth-child(n + 5) {
+      padding-inline: 0;
+
+      :is(a, .marker-name) {
+        font: 400 clamp(10px, 2.55vw, 12px)/1.37 var(--site-font);
+        margin-top: 1px;
+        overflow-wrap: anywhere;
+      }
     }
   }
   body .standings-page .standings-scroll:has(th:nth-child(7)) {
@@ -877,11 +905,12 @@ body
     .standings-page
     .standings-scroll:has(th:nth-child(10))
     > .table:not(.stacked-table) {
-    > thead > tr > th:nth-child(n + 5) {
-      width: 9.25%;
-      @media (max-width: 349.98px) {
-        width: 8.5%;
-      }
+    --score-width: var(--six-score-width);
+    > tbody > tr > :is(td:nth-child(2), td:nth-child(3)) {
+      padding-inline: 2px;
+    }
+    > tbody > tr > td:nth-child(n + 5) :is(a, .marker-name) {
+      font-size: clamp(10px, 2.4vw, 12px);
     }
     > thead > tr > th[abbr="Q"] {
       width: 1.5em;
@@ -889,24 +918,6 @@ body
   }
   body .standings-page .standings-controls .watch-replay-btn {
     font-family: var(--site-font);
-  }
-}
-@media screen and (max-width: 389.98px) {
-  // Keep long surnames whole even beside five or six scoring events.
-  .standings-page :is(#toty, #replay-toty) .standings-scroll tbody td:nth-child(3),
-  .standings-page :is(#soty, #noty, #online_quals, #replay-soty) .standings-scroll tbody td:nth-child(2) {
-    font-family: "PT Sans Narrow", var(--site-font);
-  }
-}
-@media (max-width: 365px) {
-  body
-    .standings-page
-    .standings-scroll:has(th:nth-child(7))
-    > .table:not(.stacked-table) {
-    > tbody > tr > td:nth-child(n + 5) :is(a, .marker-name) {
-      font-family: "PT Sans Narrow", var(--site-font);
-      font-size: 11px;
-    }
   }
 }
 @media (max-width: 991px) {
