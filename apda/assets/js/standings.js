@@ -1,5 +1,29 @@
 import { initCoty } from "./coty";
 
+// Use the short host labels from the phone board. Preserve suffixes that
+// distinguish multiple tournaments and the original name on the abbreviation.
+const eventLabels = new Map([
+  ["Amherst", "Amh."],
+  ["Bentley University", "Bent."],
+  ["Bentley", "Bent."],
+  ["Binghamton University", "Bing"],
+  ["Brandeis II", "Brd II"],
+  ["Brown II", "Br II"],
+  ["Drexel II", "Dr II"],
+  ["Fordham", "Ford."],
+  ["Harvard", "Harv."],
+  ["Drexel", "Drex."],
+  ["Brown", "Brn."],
+  ["Maryland II", "MD II"],
+  ["Princeton", "Prin."],
+  ["Temple", "Tem."],
+  ["University of Delaware", "UD"],
+  ["University of Massachusetts Amherst", "UMa."],
+  ["University of Virginia II", "Va II"],
+  ["Williams", "Will."],
+  ["Wesleyan", "Wes."],
+]);
+
 // Resolve a host the same way on every board, regardless of its column width.
 // Keep distinguishing suffixes such as "II" and the initials in team names.
 function shortName(name, schools) {
@@ -57,7 +81,7 @@ function compactLabels(table, schools) {
         .trim()
         .replace(/^\((.+)\)$/, "$1")
         .replace(/\s+pro[- ]?ams?$/i, "");
-      abbreviate(label, shortName(name, schools));
+      abbreviate(label, eventLabels.get(name) || shortName(name, schools));
     });
 }
 

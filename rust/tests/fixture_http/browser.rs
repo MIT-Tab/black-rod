@@ -356,8 +356,10 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
                     distortedNames,
                     hostLabels: consistentHosts && sharedHosts > 0,
                     breakdown,
-                    sourceSans: getComputedStyle(row.cells[2]).fontFamily.includes("Source Sans 3") &&
-                        document.fonts.check('12px "Source Sans 3 Variable"'),
+                    equalScores: Math.max(...[...row.cells].slice(4).map(c => c.offsetWidth)) -
+                        Math.min(...[...row.cells].slice(4).map(c => c.offsetWidth)) <= 1,
+                    phoneFont: getComputedStyle(row.cells[2]).fontFamily.includes("PT Sans") &&
+                        document.fonts.check('12px "PT Sans"'),
                     textSize: parseFloat(getComputedStyle(row.cells[2]).fontSize),
                     pointsVisible: row.cells[3].getBoundingClientRect().right <= viewport,
                     pageOverflow: document.documentElement.scrollWidth > viewport,
@@ -374,7 +376,8 @@ async fn chrome_dark_theme_checks_rendered_text_on_desktop_and_mobile() {
     assert_eq!(standings["misfitWords"], json!([]), "{standings}");
     assert_eq!(standings["distortedNames"], json!([]), "{standings}");
     assert_eq!(standings["hostLabels"], true, "{standings}");
-    assert_eq!(standings["sourceSans"], true, "{standings}");
+    assert_eq!(standings["phoneFont"], true, "{standings}");
+    assert_eq!(standings["equalScores"], true, "{standings}");
     assert_eq!(
         standings["breakdown"],
         json!({

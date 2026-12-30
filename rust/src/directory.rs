@@ -528,6 +528,14 @@ impl Filters {
     }
 }
 
+fn contains_pattern(text: &str) -> FilterValue {
+    let literal = text
+        .replace('!', "!!")
+        .replace('%', "!%")
+        .replace('_', "!_");
+    FilterValue::Text(format!("%{literal}%"))
+}
+
 fn filter(kind: Kind, query: &HashMap<&str, &str>, current: i32, user_id: Option<i64>) -> Filters {
     let mut result = Filters {
         query: kind.count().to_owned(),
@@ -569,17 +577,25 @@ fn filter(kind: Kind, query: &HashMap<&str, &str>, current: i32, user_id: Option
     };
     for (field, column) in text_fields {
         if !value(field).is_empty() {
-            let literal = value(field)
-                .replace('!', "!!")
-                .replace('%', "!%")
-                .replace('_', "!_");
             result.add(
                 &format!("LOWER({column}) LIKE LOWER({{}}) ESCAPE '!'"),
-                FilterValue::Text(format!("%{literal}%")),
+                contains_pattern(value(field)),
             );
         }
     }
     if matches!(kind, Kind::Debaters | Kind::Outreach { .. }) {
+        // Search the same school that is shown in this directory, including
+        // linked profiles. The older, field-specific URLs still narrow the set.
+        let search = value("q");
+        if let Ok(id) = search.parse::<i64>() {
+            result.add("x.id = {}", FilterValue::Number(id));
+        } else if !search.is_empty() {
+            let phrase = search.split_whitespace().collect::<Vec<_>>().join(" ");
+            result.add(
+                "(LOWER(x.first_name || ' ' || x.last_name) LIKE LOWER({}) ESCAPE '!' OR LOWER(s.name) LIKE LOWER({}) ESCAPE '!')",
+                contains_pattern(&phrase),
+            );
+        }
         for (label, column) in [("school", "s.id"), ("status", "x.status")] {
             if let Ok(number) = value(label).parse::<i64>() {
                 result.add(&format!("{column} = {{}}"), FilterValue::Number(number));
@@ -1427,6 +1443,7 @@ pub(crate) async fn page(
             ))
         }));
         fields.extend([
+            input("q", "Debater or school", false, Vec::new()),
             input("first_name__icontains", "First name", false, Vec::new()),
             input("last_name__icontains", "Last name", false, Vec::new()),
             input("school", "School", false, options),
@@ -1608,9 +1625,7 @@ pub(crate) async fn page(
     // Keep the common lookup fields in view above the rows on phones.
     let (quick_fields, mut more_fields): (Vec<_>, Vec<_>) =
         fields.into_iter().partition(|field| match kind {
-            Kind::Debaters | Kind::Outreach { .. } => {
-                matches!(field.name, "first_name__icontains" | "last_name__icontains")
-            }
+            Kind::Debaters | Kind::Outreach { .. } => field.name == "q",
             Kind::Tournaments => matches!(field.name, "name__icontains" | "season"),
             Kind::Videos => field.name == "tournament__name__icontains",
             Kind::Motions => field.name == "text__icontains",
@@ -1684,6 +1699,7 @@ pub(crate) async fn page(
     let page_values = context! {
         school_abbreviations,
         messages, quick_fields, more_fields, show_more, season_filters,
+        directory_lookup => matches!(kind, Kind::Debaters | Kind::Outreach { .. } | Kind::Schools | Kind::Teams),
         title => kind.title(), buttons, rows, columns, pagination,
         random_videos => if user.can_view_video { "all" } else if user.can_view_private_videos { "accounts" } else { "public" },
         count, first => offset + 1, last => offset + rows.len() as i64,

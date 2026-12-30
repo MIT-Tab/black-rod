@@ -8,6 +8,7 @@ import "../css/app.scss";
 import "../css/dark-mode.scss";
 import "../css/league.scss";
 import initPublicRecord from "./public_record";
+import initDirectoryLookup from "./directory_lookup";
 
 import initHoverPrefetch from "./prefetch";
 import initLeaderboard from "./grid_leaderboard";
@@ -60,7 +61,11 @@ function initPageModules() {
       .querySelectorAll("select.scoped-search, select.resolver-search")
       .forEach(labelAutocomplete);
   });
-  const filters = document.querySelector(".directory .more-fields");
+  if (directory?.classList.contains("lookup-directory"))
+    initDirectoryLookup(directory);
+  const filters = document.querySelector(
+    ".directory:not(.lookup-directory) .more-fields",
+  );
   if (filters) {
     const desktop = window.matchMedia("(min-width: 992px)");
     let mobileOpen = filters.open;
