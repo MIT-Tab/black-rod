@@ -18,8 +18,12 @@ body
   border-color: var(--nav-background);
   color: #fff;
 }
+// The page number's active state belongs to its parent list item.
+body .page-item:not(.active, .disabled) .page-link:not(:hover),
 body
-  :is(.btn-outline-primary, .btn-link, .nav-link, .page-link):not(.dropdown-toggle):not(.active):not(
+  :is(.btn-outline-primary, .btn-link, .nav-link):not(
+    .dropdown-toggle,
+    .active,
     :hover
   ) {
   color: var(--link);
@@ -831,8 +835,14 @@ body .standings-controls .nav .nav-link.dropdown-toggle {
 body .ready-record .record-results .nav-link.dropdown-toggle {
   color: white;
 }
-body .standings-controls .nav .nav-link.dropdown-toggle:is(:hover,:focus-visible),
-body .standings-page .standings-controls .nav-link.dropdown-toggle[aria-expanded="true"] {
+body
+  .standings-controls
+  .nav
+  .nav-link.dropdown-toggle:is(:hover, :focus-visible),
+body
+  .standings-page
+  .standings-controls
+  .nav-link.dropdown-toggle[aria-expanded="true"] {
   background: var(--nav-background);
   color: white;
   text-decoration: underline;
