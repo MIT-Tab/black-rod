@@ -21,7 +21,8 @@
           table.tHead?.rows.length === 1 &&
           !table.closest(
             `.standings-scroll, .marker-standings, .team-places, .speaker-places,
-             .formset-table, .speaks-statistics-table, .infinite-rankings`,
+             .formset-table, .speaks-statistics-table, .infinite-rankings,
+             .team-history, .school-seasons, .paired-results`,
           ),
       );
     const schedule = document.getElementById("scheduling-latest-schedule-body");

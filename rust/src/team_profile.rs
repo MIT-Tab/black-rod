@@ -753,6 +753,15 @@ pub(crate) async fn render_page(
         .as_array()
         .map(Vec::as_slice)
         .unwrap_or_default();
+    // Annotate only finishes that already count in the published standings.
+    // Other results may have earned points outside the best five.
+    let markers = data["toty_history"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .flat_map(|season| season["markers"].as_array().into_iter().flatten())
+        .filter_map(|mark| Some((mark["tournament"]["id"].as_i64()?, &mark["points"])))
+        .collect::<HashMap<_, _>>();
     let results = rounds
         .iter()
         .filter(|row| row["kind"] == "award")
@@ -760,6 +769,9 @@ pub(crate) async fn render_page(
         .map(|row| {
             json!({
                 "type":row["kind"],"result":row["team_result"],"record":row["record"],
+                "counted_points":row["tournament"]["id"].as_i64()
+                    .filter(|_| row["team_result"]["type_code"] == 1)
+                    .and_then(|event|markers.get(&event)),
                 "tab_card":row["tab_card"],"tournament":row["tournament"],
             })
         })

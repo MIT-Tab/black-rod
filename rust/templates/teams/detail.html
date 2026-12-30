@@ -1,5 +1,6 @@
 {% extends "base/detail.html" %}
 {% load tags %}
+{% block record_class %}team-record{% endblock %}
 {% block extra_head %}
     {{ block.super }}
     <meta name="llm:api:team" content="{% url 'api:team_detail' object.id %}">

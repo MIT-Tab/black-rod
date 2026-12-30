@@ -8,7 +8,7 @@
   --ui-accent: var(--link, #204282);
   --ui-focus: #2474cc;
   --ui-radius: 3px;
-  --ui-stripe: color-mix(in srgb, var(--surface-hover) 50%, var(--page-background));
+  --ui-stripe: var(--surface-alt, #f2f2f2);
   --ui-control-border: #8296ac;
 }
 

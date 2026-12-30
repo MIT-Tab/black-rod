@@ -30,6 +30,12 @@ async fn video_directory_paginates_and_filters_and_displays_a_one_time_empty_not
     }
     let app = support::router(pool.clone());
     let get = async |path: &str| support::send(&app, "GET", path, &[], "").await;
+    let index = get("/core/videos/?browse=1").await;
+    assert_eq!(index.0, StatusCode::OK);
+    assert_eq!(index.1[header::CACHE_CONTROL], "private, no-store");
+    assert!(!index.2.contains("example.invalid/round"));
+    let body: serde_json::Value = serde_json::from_str(&index.2).unwrap();
+    assert_eq!(body["rows"].as_array().unwrap().len(), 26);
     let mut invitational_videos = Vec::new();
     for (round, label) in [
         (8, "Varsity Semifinals"),
