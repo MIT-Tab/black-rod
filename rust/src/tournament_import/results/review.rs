@@ -121,9 +121,9 @@ async fn insert_person(
     Ok(sqlx::query_scalar::<_,i64>(
         "INSERT INTO core_debater (first_name,last_name,school_id,first_season,latest_season,status,region,
             dino_to_contact_opt_in,dino_judge_contact_opt_in,elo_manual_opt,temporary,synthetic)
-        VALUES ($1,$2,$3,$4,$4,$5,'[]',FALSE,FALSE,'',$6,FALSE) RETURNING CAST(id AS BIGINT)")
+        VALUES ($1,$2,$3,$4,$4,0,'[]',FALSE,FALSE,'',$5,FALSE) RETURNING CAST(id AS BIGINT)")
         .bind(first).bind(last).bind(school).bind(season.to_string())
-        .bind(i64::from(!temporary)).bind(temporary).fetch_one(conn).await?)
+        .bind(temporary).fetch_one(conn).await?)
 }
 
 async fn lookup_person(
