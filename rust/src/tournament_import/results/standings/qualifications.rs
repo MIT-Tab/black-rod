@@ -249,7 +249,7 @@ async fn recompute_for(
                 }
                 _ => {}
             }
-            if !online && total >= 12.0 {
+            if !online && total >= points::qualification_bar(season) {
                 add_qual(conn, season, id, 0, None, false).await?;
             }
         }

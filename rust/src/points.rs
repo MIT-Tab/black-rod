@@ -79,5 +79,11 @@ pub(crate) fn historical_qualification_bar(season: &str) -> Option<f64> {
     })
 }
 
+/// The qualification-by-points bar for a season such as "2017" or "2017-18".
+/// Seasons without a historical entry, including the current one, use 12.
+pub(crate) fn qualification_bar(season: &str) -> f64 {
+    historical_qualification_bar(season.split('-').next().unwrap_or_default()).unwrap_or(12.0)
+}
+
 #[cfg(test)]
 mod tests;
