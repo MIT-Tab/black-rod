@@ -2368,6 +2368,126 @@ async fn profile_claims_require_the_matching_school_and_a_privileged_review() {
 }
 
 #[tokio::test]
+async fn pending_claims_are_counted_for_reviewers_and_can_be_withdrawn() {
+    let (_directory, pool) = support::empty_sqlite().await;
+    support::create_staff(&pool).await;
+    let claimant = support::create_user(&pool, "claim-owner").await;
+    support::create_user(&pool, "claim-bystander").await;
+    let campus = support::school(&pool, "Withdrawal College").await;
+    let subject = support::profile(&pool, "Withdrawn ClaimTarget", campus, None).await;
+    let app = support::router(pool.clone());
+    let (reviewer, _) = Browser::signin(&app, false, "/").await;
+    let (owner, _) = Browser::signin_as(&app, "claim-owner", false, "/").await;
+    let (bystander, _) = Browser::signin_as(&app, "claim-bystander", false, "/").await;
+    let queue_link = |markup: &str| {
+        let page = scraper::Html::parse_document(markup);
+        let links = scraper::Selector::parse("a[href='/core/claim-debater/review/']").unwrap();
+        page.select(&links)
+            .map(|link| link.text().collect::<String>().trim().to_owned())
+            .collect::<Vec<_>>()
+    };
+    let profile = "/core/my-profile/";
+    let before = reviewer.get(&app, profile).await;
+    assert_eq!(before.0, StatusCode::OK);
+    assert!(
+        queue_link(&before.2)
+            .iter()
+            .all(|name| name == "Claim Debater Requests")
+    );
+
+    let fields = [
+        ("school", campus.to_string()),
+        ("debater", subject.to_string()),
+    ];
+    let fields: Vec<_> = fields.iter().map(|(k, v)| (*k, v.as_str())).collect();
+    let submitted = owner
+        .submit(&app, "/core/claim-debater/request/", &fields)
+        .await;
+    assert_eq!(submitted.0, StatusCode::FOUND);
+    assert_redirect_notices(
+        &app,
+        &owner,
+        &submitted.1,
+        profile,
+        &["You will get an email when a site administrator approves or denies it"],
+    )
+    .await;
+    let claim = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(id AS BIGINT) FROM core_claimdebaterrequest
+         WHERE requested_by_id=$1 AND status='pending'",
+    )
+    .bind(claimant)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let counted = reviewer.get(&app, profile).await;
+    assert!(
+        queue_link(&counted.2).contains(&"Claim Debater Requests (1 pending)".to_owned()),
+        "{:?}",
+        queue_link(&counted.2)
+    );
+    assert!(
+        queue_link(&owner.get(&app, profile).await.2).is_empty(),
+        "only superusers see the review queue"
+    );
+
+    let mine = owner.get(&app, profile).await;
+    let page = scraper::Html::parse_document(&mine.2);
+    let form = scraper::Selector::parse(&format!(
+        "form[action='/core/claim-debater/withdraw/'] input[name='request_id'][value='{claim}']"
+    ))
+    .unwrap();
+    assert_eq!(page.select(&form).count(), 1);
+
+    let withdraw = "/core/claim-debater/withdraw/";
+    let claim_id = claim.to_string();
+    let refused = bystander
+        .submit(&app, withdraw, &[("request_id", &claim_id)])
+        .await;
+    assert_eq!(refused.0, StatusCode::FOUND);
+    assert_redirect_notices(
+        &app,
+        &bystander,
+        &refused.1,
+        profile,
+        &["This claim request can no longer be withdrawn."],
+    )
+    .await;
+    let remaining = || {
+        sqlx::query_scalar::<_, i64>("SELECT COUNT(*) FROM core_claimdebaterrequest WHERE id=$1")
+            .bind(claim)
+            .fetch_one(&pool)
+    };
+    assert_eq!(remaining().await.unwrap(), 1);
+    let withdrawn = owner
+        .submit(&app, withdraw, &[("request_id", &claim_id)])
+        .await;
+    assert_eq!(withdrawn.0, StatusCode::FOUND);
+    assert_redirect_notices(
+        &app,
+        &owner,
+        &withdrawn.1,
+        profile,
+        &["Claim request withdrawn."],
+    )
+    .await;
+    assert_eq!(remaining().await.unwrap(), 0);
+    assert!(
+        queue_link(&reviewer.get(&app, profile).await.2)
+            .iter()
+            .all(|name| name == "Claim Debater Requests")
+    );
+    let again = bystander
+        .submit(&app, "/core/claim-debater/request/", &fields)
+        .await;
+    assert_eq!(
+        again.0,
+        StatusCode::FOUND,
+        "the withdrawn claim no longer blocks others"
+    );
+}
+
+#[tokio::test]
 async fn round_amendments_update_ballots_and_roll_back_failed_batches() {
     use serde_json::json;
 

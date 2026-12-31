@@ -12,7 +12,7 @@ static TRANSPORT: LazyLock<Option<AsyncSmtpTransport<Tokio1Executor>>> = LazyLoc
         .map(|options| options.timeout(Some(Duration::from_secs(10))).build())
 });
 
-pub(super) async fn site(state: &AppState) -> Result<String, ApiError> {
+pub(crate) async fn site(state: &AppState) -> Result<String, ApiError> {
     Ok(
         sqlx::query_scalar::<_, String>("SELECT name FROM django_site WHERE id=1")
             .fetch_optional(&state.pool)
@@ -21,7 +21,7 @@ pub(super) async fn site(state: &AppState) -> Result<String, ApiError> {
     )
 }
 
-pub(super) async fn send(
+pub(crate) async fn send(
     to: &str,
     site: &str,
     subject: &str,

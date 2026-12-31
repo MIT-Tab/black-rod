@@ -166,6 +166,69 @@ async fn legacy_password_recovery(
     );
 }
 
+async fn claim_decision_mail(
+    client: &Client,
+    base: &str,
+    pool: &sqlx::AnyPool,
+    session: &str,
+    csrf: &str,
+    messages: &mut mpsc::Receiver<String>,
+) {
+    let campus = support::school(pool, "Mail Claim College").await;
+    let debater = support::profile(pool, "Mail ClaimTarget", campus, None).await;
+    let user = sqlx::query_scalar::<_, i64>(
+        "SELECT CAST(id AS BIGINT) FROM core_user WHERE username='native_mail_fixture'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let claim = sqlx::query_scalar::<_, i64>(
+        "INSERT INTO core_claimdebaterrequest (requested_by_id,debater_id,status,created_at,denial_reason)
+         VALUES ($1,$2,'pending',CURRENT_TIMESTAMP,'') RETURNING CAST(id AS BIGINT)",
+    )
+    .bind(user)
+    .bind(debater)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    let superuser = |flag: bool| {
+        sqlx::query("UPDATE core_user SET is_superuser=$2 WHERE id=$1")
+            .bind(user)
+            .bind(flag)
+            .execute(pool)
+    };
+    superuser(true).await.unwrap();
+    let fields = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("csrfmiddlewaretoken", csrf)
+        .append_pair("request_id", &claim.to_string())
+        .append_pair("action", "deny")
+        .append_pair("denial_reason", "Different school")
+        .finish();
+    let denied = client
+        .post(format!("{base}/core/claim-debater/review/"))
+        .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+        .header(header::ORIGIN, base)
+        .header(
+            header::COOKIE,
+            format!("csrftoken={csrf}; sessionid={session}"),
+        )
+        .body(fields)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status(), StatusCode::FOUND);
+    superuser(false).await.unwrap();
+    let message = timeout(Duration::from_secs(5), messages.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let unfolded = message.replace("=\r\n", "");
+    assert!(unfolded.contains("recipient@example.invalid"));
+    assert!(unfolded.contains("Mail ClaimTarget was not approved."));
+    assert!(unfolded.contains("Reason given: Different school"));
+    assert!(unfolded.contains(&format!("{base}/core/my-profile/")));
+}
+
 #[tokio::test]
 async fn signup_email_confirmation_and_password_recovery_use_real_delivery() {
     let (directory, pool) = support::sqlite_fixture().await;
@@ -288,6 +351,7 @@ async fn signup_email_confirmation_and_password_recovery_use_real_delivery() {
         "SELECT COUNT(*) FROM account_emailaddress WHERE email='recipient@example.invalid' AND NOT verified",
     ).fetch_one(&pool).await.unwrap();
     assert_eq!(pending, 1);
+    claim_decision_mail(&client, &base, &pool, &session, &csrf, &mut messages).await;
 
     let confirmed = client
         .post(link)
