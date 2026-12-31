@@ -108,49 +108,58 @@ async fn password_changes_rotate_the_session_and_require_the_current_password() 
     let app = support::router(pool);
     let (browser, _) = Browser::signin(&app, true, "/").await;
     let (other, _) = Browser::signin(&app, false, "/").await;
-    let legacy = "/auth/password_change/";
     let current = "/accounts/password/change/";
-    let done = "/auth/password_change/done/";
-    let anonymous = support::send(&app, "GET", legacy, &[], "").await;
+    for (legacy, target) in [
+        ("/auth/password_change/", current),
+        ("/auth/password_change/done/", current),
+        ("/auth/password_reset/", "/accounts/password/reset/"),
+        (
+            "/auth/password_reset/done/",
+            "/accounts/password/reset/done/",
+        ),
+        ("/auth/reset/done/", "/accounts/password/reset/key/done/"),
+        ("/auth/reset/MQ/old-token/", "/accounts/password/reset/"),
+    ] {
+        let moved = support::send(&app, "GET", legacy, &[], "").await;
+        assert_eq!(moved.0, StatusCode::MOVED_PERMANENTLY, "{legacy}");
+        assert_eq!(moved.1[header::LOCATION], target, "{legacy}");
+    }
+    let anonymous = support::send(&app, "GET", current, &[], "").await;
     assert_eq!(anonymous.0, StatusCode::FOUND);
     assert!(
         anonymous.1[header::LOCATION]
             .to_str()
             .unwrap()
-            .contains("next=/auth/password_change/")
+            .contains("next=/accounts/password/change/")
     );
-    assert_eq!(browser.get(&app, legacy).await.0, StatusCode::OK);
+    assert_eq!(browser.get(&app, current).await.0, StatusCode::OK);
     let legacy_secret = "Climbing!7412-Ridge";
     let wrong = browser
         .submit(
             &app,
-            legacy,
+            current,
             &[
-                ("old_password", "wrong"),
-                ("new_password1", legacy_secret),
-                ("new_password2", legacy_secret),
+                ("oldpassword", "wrong"),
+                ("password1", legacy_secret),
+                ("password2", legacy_secret),
             ],
         )
         .await;
     assert_eq!(wrong.0, StatusCode::OK);
-    assert!(
-        wrong
-            .2
-            .contains("Your old password was entered incorrectly.")
-    );
+    assert!(wrong.2.contains("Please type your current password."));
     let changed = browser
         .submit(
             &app,
-            legacy,
+            current,
             &[
-                ("old_password", "password"),
-                ("new_password1", legacy_secret),
-                ("new_password2", legacy_secret),
+                ("oldpassword", "password"),
+                ("password1", legacy_secret),
+                ("password2", legacy_secret),
             ],
         )
         .await;
     assert_eq!(changed.0, StatusCode::FOUND);
-    assert_eq!(changed.1[header::LOCATION], done);
+    assert_eq!(changed.1[header::LOCATION], current);
     assert!(
         cookie(&changed.1, "sessionid")
             .unwrap()
@@ -162,9 +171,7 @@ async fn password_changes_rotate_the_session_and_require_the_current_password() 
     for previous in [&browser, &other] {
         assert_eq!(previous.get(&app, "/admin/").await.0, StatusCode::FOUND);
     }
-    let page = updated.get(&app, done).await;
-    assert_eq!(page.0, StatusCode::OK);
-    assert!(page.2.contains("Password change successful"));
+    assert_eq!(updated.get(&app, current).await.0, StatusCode::OK);
 
     let misplaced = updated.get(&app, "/accounts/password/set/").await;
     assert_eq!(misplaced.0, StatusCode::FOUND);
